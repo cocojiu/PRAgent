@@ -229,7 +229,7 @@ class ProductionDeploymentContractTest {
                 "provenance: false",
                 "name: Generate backend SBOM",
                 "name: Generate frontend SBOM",
-                "anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c",
+                "anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56",
                 "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
                 "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
                 "subject-digest: ${{ steps.backend_image.outputs.digest }}",
@@ -484,7 +484,7 @@ class ProductionDeploymentContractTest {
                 "cron: '30 */6 * * *'",
                 "permissions:",
                 "id-token: write",
-                "aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd",
+                "aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5",
                 "Copy verified encrypted backup off host",
                 "Persist to immutable primary and replica storage",
                 "steps.object_storage.outputs.verified == 'true'"
