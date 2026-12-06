@@ -189,6 +189,7 @@ export interface GithubFeedbackDiagnostics {
 export interface FeedbackSummary {
   windowStart: string; windowEnd: string; examinedCount: number; excludedOrDuplicateCount: number;
   truncated: boolean; sampleSize: number;
+  windowFeedbackCount?: number; windowEligibleCount?: number;
   sources: Array<{ source: string; reviewed: number; valid: number; falsePositive: number; fixed: number; ignored: number; evidenceStatus: string }>;
   details: Array<{ findingId: number; taskId: number; source: string; status: string; actor: string; feedbackAt: string; repository: string; prNumber: number; headSha: string }>;
 }

@@ -328,6 +328,19 @@ export type ChangedFileViewModel = Omit<
   deletions: number;
 };
 
+export interface AttemptSummary {
+  taskId: number;
+  attemptId: number;
+  inputCommit: string | null;
+  workerRevision: string | null;
+  status: string;
+  durationMs: number | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  findingCount: number | null;
+  modelCalls: Array<{ provider: string; model: string; operation: string; accountingStatus: string; calls: number }>;
+}
+
 export interface ReviewExecutionAttempt {
   id: number;
   taskId: number;

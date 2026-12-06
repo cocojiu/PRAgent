@@ -70,6 +70,7 @@ GET /api/v1/reviews/{taskId}/attempts query=[] body=- bodyRequired=false
 GET /api/v1/reviews/{taskId}/attempts/{attemptId} query=[page, pageSize] body=- bodyRequired=false
 GET /api/v1/reviews/{taskId}/attempts/{attemptId}/changed-files query=[cursor, limit] body=- bodyRequired=false
 GET /api/v1/reviews/{taskId}/attempts/{attemptId}/findings query=[cursor, limit] body=- bodyRequired=false
+GET /api/v1/reviews/{taskId}/attempts/{attemptId}/summary query=[] body=- bodyRequired=false
 GET /api/v1/reviews/{taskId}/attempts/{candidateAttemptId}/comparison query=[baselineAttemptId, page, pageSize] body=- bodyRequired=false
 GET /api/v1/reviews/{taskId}/github-comments/publications/batches query=[page, pageSize, status] body=- bodyRequired=false
 GET /api/v1/reviews/{taskId}/github-comments/publications/{batchId}/items query=[afterId, pageSize] body=- bodyRequired=false

@@ -146,6 +146,26 @@ class ReviewExecutionAttemptQueryServiceTest {
             .hasMessageContaining("Invalid attempt findings page");
     }
 
+    @Test
+    void summaryKeepsRetryUsageSeparateAndUnknownTokensNull() {
+        when(taskMapper.selectById(42L)).thenReturn(new ReviewTask());
+        var first = attempt(101L, 42L, 1);
+        var retry = attempt(102L, 42L, 2);
+        retry.setWorkerRevision("b".repeat(40));
+        retry.setPromptTokens(12);
+        when(attemptMapper.selectById(101L)).thenReturn(first);
+        when(attemptMapper.selectById(102L)).thenReturn(retry);
+        when(attemptMapper.selectModelCalls(42L, 102L)).thenReturn(List.of(
+            new ReviewExecutionAttemptMapper.ModelCallCount("provider", "model", "review", "SETTLED", 2)));
+        assertThat(service.summary(42L, 101L).inputTokens()).isNull();
+        var summary = service.summary(42L, 102L);
+        assertThat(summary.inputTokens()).isEqualTo(12);
+        assertThat(summary.workerRevision()).isEqualTo("b".repeat(40));
+        assertThat(summary.modelCalls().getFirst().calls()).isEqualTo(2);
+        when(attemptMapper.selectById(103L)).thenReturn(attempt(103L, 99L, 1));
+        assertThatThrownBy(() -> service.summary(42L, 103L)).isInstanceOf(BusinessException.class);
+    }
+
     private ReviewExecutionAttempt attempt(Long id, Long taskId, int attemptNo) {
         ReviewExecutionAttempt attempt = new ReviewExecutionAttempt();
         attempt.setId(id);

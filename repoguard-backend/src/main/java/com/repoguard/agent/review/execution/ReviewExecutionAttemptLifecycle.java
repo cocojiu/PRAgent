@@ -96,6 +96,10 @@ public class ReviewExecutionAttemptLifecycle {
         attempt.setInputFingerprint(inputFingerprint(task));
         attempt.setClaimId(claimId);
         attempt.setWorkerId(workerId);
+        String revision = System.getenv("REPOGUARD_RUNTIME_REVISION");
+        if (revision != null && revision.matches("[0-9a-fA-F]{40}")) {
+            attempt.setWorkerRevision(revision);
+        }
         attempt.setStatus(RUNNING);
         attempt.setDiffFetchMs(0L);
         attempt.setReviewMs(0L);

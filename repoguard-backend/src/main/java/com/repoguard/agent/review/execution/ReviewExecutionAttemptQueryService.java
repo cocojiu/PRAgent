@@ -1,5 +1,6 @@
 package com.repoguard.agent.review.execution;
 
+import com.repoguard.agent.dto.AttemptSummary;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.repoguard.agent.common.BusinessException;
@@ -146,6 +147,17 @@ public class ReviewExecutionAttemptQueryService {
             nextCursor,
             hasMore
         );
+    }
+
+    @Transactional(readOnly = true)
+    public AttemptSummary summary(Long taskId, Long attemptId) {
+        requireTask(taskId);
+        ReviewExecutionAttempt attempt = requireAttempt(taskId, attemptId);
+        return new AttemptSummary(taskId, attemptId, attempt.getCommitSha(),
+            attempt.getWorkerRevision(), attempt.getStatus(), attempt.getTotalMs(), attempt.getPromptTokens(),
+            attempt.getCompletionTokens(), attempt.getPayloadPurgedAt() == null ? countFindings(attemptId) : null,
+            attemptMapper.selectModelCalls(taskId, attemptId).stream().map(row -> new AttemptSummary.ModelCalls(
+                row.provider(), row.model(), row.operation(), row.accountingStatus(), row.calls())).toList());
     }
 
     private ReviewTask requireTask(Long taskId) {

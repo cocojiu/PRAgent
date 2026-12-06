@@ -110,6 +110,7 @@ reviewExecutionAttemptCollectionControllerFindings(input: { path: { attemptId: n
 reviewExecutionAttemptComparisonControllerCompare(input: { path: { candidateAttemptId: number; taskId: number }; query?: { baselineAttemptId?: number; page?: number; pageSize?: number } }): Promise<ReviewAttemptComparison>; // GET /api/v1/reviews/{taskId}/attempts/{candidateAttemptId}/comparison
 reviewExecutionAttemptControllerGetResult(input: { path: { attemptId: number; taskId: number }; query?: { page?: number; pageSize?: number } }): Promise<ReviewExecutionAttemptResult>; // GET /api/v1/reviews/{taskId}/attempts/{attemptId}
 reviewExecutionAttemptControllerList(input: { path: { taskId: number } }): Promise<ReviewExecutionAttempt[]>; // GET /api/v1/reviews/{taskId}/attempts
+reviewExecutionAttemptControllerSummary(input: { path: { attemptId: number; taskId: number } }): Promise<AttemptSummary>; // GET /api/v1/reviews/{taskId}/attempts/{attemptId}/summary
 reviewMemberAssignmentControllerConfirm(input: { path: { taskId: number }; body: ReviewMemberAssignmentRequest }): Promise<ReviewMemberAssignment>; // POST /api/v1/review-workflow/tasks/{taskId}/assignment/confirm
 reviewMemberAssignmentControllerOptions(input: { path: { taskId: number }; query?: { search?: string } }): Promise<ReviewAssignmentOptions>; // GET /api/v1/review-workflow/tasks/{taskId}/assignment-options
 reviewWorkflowControllerAssign(input: { path: { taskId: number }; body: ReviewAssignmentRequest }): Promise<ReviewWorkflowItem>; // PUT /api/v1/review-workflow/tasks/{taskId}/assignment
