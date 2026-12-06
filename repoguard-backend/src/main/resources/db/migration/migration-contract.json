@@ -7,7 +7,7 @@
     "externalDatabaseSupported": true,
     "publishedMigrationPolicy": "IMMUTABLE",
     "newInstallationStrategy": "VALIDATED_SCHEMA_SNAPSHOT_THEN_BASELINE",
-    "candidateVersion": 109,
+    "candidateVersion": 110,
     "requiredEvidence": [
       "empty database migration to the candidate version",
       "schema structure diff against the supported production shape",
@@ -16,9 +16,9 @@
     ],
     "decisionEvidence": [
       "application-prod.yml requires an externally supplied datasource",
-      "FlywayMigrationUpgradePathIntegrationTest verifies the supported incremental upgrade path through V109"
+      "FlywayMigrationUpgradePathIntegrationTest verifies the supported incremental upgrade path through V110"
     ],
-    "reconsiderWhen": "A V109 schema snapshot and all required rehearsal evidence are versioned together.",
+    "reconsiderWhen": "A V110 schema snapshot and all required rehearsal evidence are versioned together.",
     "rollbackStrategy": "restore a validated backup and apply a forward fix; never rewrite or delete a published migration"
   },
   "defaults": {
@@ -476,6 +476,19 @@
       "compatibilityNote": "existing columns, constraints, indexes and writer behavior retained; task-first lookup serves both editions",
       "interruptedRecovery": "inspect Flyway history and index existence before reviewed forward repair; never blind retry or checksum repair",
       "rollbackStrategy": "retain additive index and data; run the previous application with its supported explicit expected-schema override after compatibility validation"
+    },
+    {
+      "version": 110,
+      "file": "V110__attempt_worker_revision.sql",
+      "phase": "EXPAND",
+      "estimatedRows": "metadata-only nullable column on review_execution_attempt",
+      "lockType": "brief metadata lock; INSTANT required",
+      "maxDurationSeconds": 300,
+      "maxDiskMegabytes": 256,
+      "nMinusOneCompatible": true,
+      "compatibilityNote": "older writers omit nullable worker_revision; retained attempts remain unknown",
+      "interruptedRecovery": "inspect column and Flyway history before forward repair",
+      "rollbackStrategy": "retain nullable column when rolling back the application"
     }
   ]
 }

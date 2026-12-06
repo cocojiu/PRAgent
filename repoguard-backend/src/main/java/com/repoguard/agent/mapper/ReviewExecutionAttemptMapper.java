@@ -10,6 +10,18 @@ import org.apache.ibatis.annotations.Update;
 
 public interface ReviewExecutionAttemptMapper extends BaseMapper<ReviewExecutionAttempt> {
 
+    record ModelCallCount(String provider, String model, String operation, String accountingStatus, long calls) { }
+
+    @Select("""
+        select provider, model_name as model, operation, status as accountingStatus, count(*) as calls
+          from llm_usage_call
+         where tenant_id = (select tenant_id from review_task where id = #{taskId}) and task_id = #{taskId} and attempt_id = #{attemptId} and status <> 'LEGACY'
+         group by provider, model_name, operation, status
+         order by provider, model_name, operation, status
+        """)
+    List<ModelCallCount> selectModelCalls(
+        @Param("taskId") Long taskId, @Param("attemptId") Long attemptId);
+
     @Select("""
         select * from review_execution_attempt
         where task_id = #{taskId} and attempt_no < #{beforeAttemptNo}

@@ -33,6 +33,7 @@ import {
   isReviewTaskSummary
 } from "@/api/responseValidation";
 import type {
+  AttemptSummary,
   GithubCommentPreview,
   GithubCommentPublicationHistory,
   GithubCommentPublicationItems,
@@ -98,6 +99,7 @@ export type ReviewApiContract = {
   fetchReviewMissingTests: ApiOperation<ReviewDetailPageInput, PageResponse<MissingTest>>;
   fetchReviewTimeline: ApiOperation<{ id: number; limit?: number }, TimelineItem[]>;
   fetchReviewExecutionAttempts: ApiOperation<{ taskId: number }, ReviewExecutionAttempt[]>;
+  fetchReviewExecutionSummary: ApiOperation<{ taskId: number; attemptId: number }, AttemptSummary>;
   fetchReviewExecutionAttemptResult: ApiOperation<
     { taskId: number; attemptId: number; page?: number; pageSize?: number },
     ReviewExecutionAttemptResult
@@ -220,6 +222,9 @@ export const reviewEndpoints: ApiEndpointMap<ReviewApiContract> = {
   }),
   fetchReviewExecutionAttempts: generatedEndpoint("reviewExecutionAttemptControllerList", {
     path: input => ({ taskId: input.taskId })
+  }),
+  fetchReviewExecutionSummary: generatedEndpoint("reviewExecutionAttemptControllerSummary", {
+    path: input => ({ taskId: input.taskId, attemptId: input.attemptId })
   }),
   fetchReviewExecutionAttemptResult: generatedEndpoint("reviewExecutionAttemptControllerGetResult", {
     path: input => ({ taskId: input.taskId, attemptId: input.attemptId }),

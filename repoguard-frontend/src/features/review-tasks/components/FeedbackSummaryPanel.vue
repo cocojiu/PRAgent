@@ -5,7 +5,8 @@
     <el-button :loading="loading" @click="load">刷新反馈统计</el-button>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <template v-if="summary">
-      <p>已检查 {{ summary.examinedCount }} 条，去除无效或重复记录 {{ summary.excludedOrDuplicateCount }} 条，纳入 {{ summary.sampleSize }} 条。</p>
+      <p v-if="summary.windowFeedbackCount != null">近 30 天共 {{ summary.windowFeedbackCount }} 条反馈，完整窗口内有效且去重后共 {{ summary.windowEligibleCount }} 条。</p>
+      <p>最近样本已检查 {{ summary.examinedCount }} 条，去除无效或重复记录 {{ summary.excludedOrDuplicateCount }} 条，纳入 {{ summary.sampleSize }} 条。</p>
       <el-alert v-if="summary.truncated" title="反馈超过观察上限，仅展示最近样本，不代表全部反馈。" type="info" :closable="false" />
       <el-table :data="summary.sources" aria-label="反馈来源统计">
         <el-table-column prop="source" label="来源" />

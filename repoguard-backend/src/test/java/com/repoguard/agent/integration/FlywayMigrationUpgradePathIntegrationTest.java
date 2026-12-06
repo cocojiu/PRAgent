@@ -20,7 +20,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  * Exercises the supported rolling-upgrade path against a real MySQL instance.
  *
  * <p>The test is opt-in because local unit-test runs do not provision a database. CI enables it
- * with an isolated database and verifies V76 through the V109 fingerprint history index.
+ * with an isolated database and verifies V76 through V110 worker revision capture.
  */
 @EnabledIfEnvironmentVariable(named = "REPOGUARD_RUN_INTEGRATION_TESTS", matches = "true")
 class FlywayMigrationUpgradePathIntegrationTest {
@@ -481,6 +481,15 @@ class FlywayMigrationUpgradePathIntegrationTest {
                         assertThat(rows.next()).isFalse();
                     }
                 }
+            }
+            migrateTo(url, username, password, "110");
+            try (Connection connection = open(url, username, password);
+                 PreparedStatement statement = connection.prepareStatement(
+                     "select count(*) from review_execution_attempt where worker_revision is not null");
+                 ResultSet rows = statement.executeQuery()) {
+                assertThat(latestSuccessfulMigration(connection)).isEqualTo("110");
+                assertThat(rows.next()).isTrue();
+                assertThat(rows.getLong(1)).isZero();
             }
         } finally {
             cleanup(url, username, password, tenantId, taskId, attemptId);

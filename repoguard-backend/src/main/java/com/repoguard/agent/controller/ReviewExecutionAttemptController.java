@@ -1,5 +1,6 @@
 package com.repoguard.agent.controller;
 
+import com.repoguard.agent.dto.AttemptSummary;
 import com.repoguard.agent.common.ApiResponse;
 import com.repoguard.agent.dto.ReviewExecutionAttemptDto;
 import com.repoguard.agent.dto.ReviewExecutionAttemptResultDto;
@@ -28,6 +29,12 @@ public class ReviewExecutionAttemptController {
     @GetMapping
     public ApiResponse<List<ReviewExecutionAttemptDto>> list(@PathVariable @Min(1) Long taskId) {
         return ApiResponse.ok(queryService.list(taskId));
+    }
+
+    @GetMapping("/{attemptId}/summary")
+    public ApiResponse<AttemptSummary> summary(
+        @PathVariable @Min(1) Long taskId, @PathVariable @Min(1) Long attemptId) {
+        return ApiResponse.ok(queryService.summary(taskId, attemptId));
     }
 
     @GetMapping("/{attemptId}")
