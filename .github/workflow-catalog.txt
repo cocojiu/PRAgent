@@ -38,6 +38,7 @@ Maintenance | .github/workflows/production-mysql-legacy-backups.yml | workflow_d
 Maintenance | .github/workflows/production-observability-inventory.yml | workflow_dispatch | read-only SSH inventory | observability compose, Alloy and Grafana assets
 Release | .github/workflows/production-observability-log-stack-upgrade.yml | manual signed-source preflight, approved main upgrade or retained-volume rollback | loki-release.py, loki_snapshot.py, loki-deploy.py, current CVE gate, protected SSH and signed results | production environment, encrypted log-stack snapshots, retained original volumes
 Maintenance | .github/workflows/production-observability-grafana-upgrade.yml | workflow_dispatch | preflight/prefetch/canary/upgrade/recover with confirmation | Grafana compose and production SSH action
+Maintenance | .github/workflows/pr350-model-evidence.yml | manual dispatch on main | single generation for the fixed PR 345 request | scripts/pr350-evidence and production SSH action
 Maintenance | .github/workflows/real-chain-smoke.yml | workflow_dispatch | isolated GitHub/LLM review chain smoke | remote smoke scripts, production SSH action, seeded sample inputs
 Maintenance | .github/workflows/worker-concurrency-retest.yml | workflow_dispatch | controlled worker concurrency retest | production SSH action and performance scripts
 Maintenance | .github/workflows/secret-history-scan.yml | schedule; workflow_dispatch | full-history gitleaks scan | .gitleaksignore and fetch-depth: 0
