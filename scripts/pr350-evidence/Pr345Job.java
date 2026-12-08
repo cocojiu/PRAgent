@@ -20,7 +20,7 @@ import org.springframework.web.client.RestClient;
 
 public final class Pr345Job {
     static final String HASH = "a9ef6f996e592eb334e0ee45a5f8cf56c0459137b7ea849ac925da427446216e";
-    static final String KEY = "pr345-generation-" + HASH;
+    static final String CALL_ID = "pr345-generation-" + HASH;
     static String secret(String name) throws Exception {
         return Files.readString(Path.of("/run/secrets", name)).strip();
     }
@@ -50,7 +50,7 @@ public final class Pr345Job {
             var crypto=new SecretCryptoService(secret("repoguard.security.encryption-key"),System.getenv("REPOGUARD_SECURITY_ENCRYPTION_KEY_ID"),secret("repoguard.security.encryption-salt"),false,metrics,env);
             var settings=new ReviewPolicyProvider(session.getMapper(ReviewPolicyConfigMapper.class),crypto).getSettings();
             if(!settings.readyForLlmReview() || !"qwen3.7-plus".equals(settings.modelName()) || !"https://dashscope.aliyuncs.com/compatible-mode/v1".equals(settings.baseUrl())) throw new IllegalStateException("policy");
-            int prior=db.queryForObject("select count(*) from llm_usage_call where tenant_id=? and call_key=?",Integer.class,tenant,KEY);
+            int prior=db.queryForObject("select count(*) from llm_usage_call where tenant_id=? and call_key=?",Integer.class,tenant,CALL_ID);
             if(prior!=0) throw new IllegalStateException("already claimed");
             System.out.println("POLICY_AND_DIGEST_MATCH");
             var inputPrice = settings.conservativeInputTokenPricePerMillion();
@@ -71,8 +71,8 @@ public final class Pr345Job {
                 return execution.execute(req,body);
             });
             var transport=new LlmChatTransport(client,new ExternalHttpJsonResponseReader(json,new ExternalHttpResponseReader()),extractor,ledger);
-            var result=transport.execute(new LlmEvaluationBudget(36701,new BigDecimal("0.10")),settings,tree.at("/messages/0/content").asText(),tree.at("/messages/1/content").asText(),1024,data,new LlmProviderCapability("dashscope",LlmStructuredOutputMode.JSON_SCHEMA),null,KEY,"chat_completions");
-            if(!"SETTLED".equals(db.queryForObject("select status from llm_usage_call where tenant_id=? and call_key=?",String.class,tenant,KEY))) throw new IllegalStateException("unsettled");
+            var result=transport.execute(new LlmEvaluationBudget(36701,new BigDecimal("0.10")),settings,tree.at("/messages/0/content").asText(),tree.at("/messages/1/content").asText(),1024,data,new LlmProviderCapability("dashscope",LlmStructuredOutputMode.JSON_SCHEMA),null,CALL_ID,"chat_completions");
+            if(!"SETTLED".equals(db.queryForObject("select status from llm_usage_call where tenant_id=? and call_key=?",String.class,tenant,CALL_ID))) throw new IllegalStateException("unsettled");
             var reply = result.at("/choices/0/message/content").asText();
             System.out.println(json.writeValueAsString(Map.of("content", reply))); // Private host receipt
             var receipt = json.createObjectNode();
