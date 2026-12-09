@@ -19,6 +19,7 @@ import org.springframework.jdbc.datasource.*;
 import org.springframework.web.client.RestClient;
 
 public final class Pr345Job {
+    static final BigDecimal COST_CAP = new BigDecimal("0.11");
     static final String ORIGINAL_HASH = "a9ef6f996e592eb334e0ee45a5f8cf56c0459137b7ea849ac925da427446216e";
     static final String HASH = "470f56e2ba48eed4c9a2158a8cf4498f9c89028174a8496b630c231ab329b370";
     static final String CALL_ID = "pr345-generation-" + HASH;
@@ -67,7 +68,7 @@ public final class Pr345Job {
                 throw new IllegalStateException("unknown price");
             var required = inputPrice.multiply(BigDecimal.valueOf(35667)).add(outputPrice.multiply(BigDecimal.valueOf(4106))).movePointLeft(6);
             System.out.println("prior_calls=0 evaluation_reservation_tokens=39773 estimated_cost_upper_bound=" + required.toPlainString());
-            if (required.compareTo(new BigDecimal("0.10")) > 0) throw new IllegalStateException("cost cap");
+            if (required.compareTo(COST_CAP) > 0) throw new IllegalStateException("cost cap");
             if(args[0].equals("inspect")) return;
             var ledger=new LlmUsageBudgetLedger(db,new DataSourceTransactionManager(source),json,new TenantProperties(),metrics,BigDecimal.ZERO);
             var extractor=new LlmChatCompletionResponseExtractor(json);
@@ -79,7 +80,7 @@ public final class Pr345Job {
                 return execution.execute(req,body);
             });
             var transport=new LlmChatTransport(client,new ExternalHttpJsonResponseReader(json,new ExternalHttpResponseReader()),extractor,ledger);
-            var result=transport.execute(new LlmEvaluationBudget(39773,new BigDecimal("0.10")),settings,tree.at("/messages/0/content").asText(),tree.at("/messages/1/content").asText(),4096,data,new LlmProviderCapability("dashscope",LlmStructuredOutputMode.JSON_SCHEMA),null,CALL_ID,"chat_completions");
+            var result=transport.execute(new LlmEvaluationBudget(39773,COST_CAP),settings,tree.at("/messages/0/content").asText(),tree.at("/messages/1/content").asText(),4096,data,new LlmProviderCapability("dashscope",LlmStructuredOutputMode.JSON_SCHEMA),null,CALL_ID,"chat_completions");
             if(!"SETTLED".equals(db.queryForObject("select status from llm_usage_call where tenant_id=? and call_key=?",String.class,tenant,CALL_ID))) throw new IllegalStateException("unsettled");
             var reply = result.at("/choices/0/message/content").asText();
             System.out.println(json.writeValueAsString(Map.of("content", reply))); // Private host receipt
