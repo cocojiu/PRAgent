@@ -30,6 +30,8 @@ jobs:
           ./mvnw -B -q -DskipTests compile dependency:build-classpath -Dmdep.outputFile="$RUNNER_TEMP/cp"
           mkdir "$RUNNER_TEMP/evidence"
           javac -proc:none -cp "target/classes:$(cat "$RUNNER_TEMP/cp")" -d "$RUNNER_TEMP/evidence" ../scripts/pr350-evidence/Pr345Job.java
+          javac -proc:none -cp "$RUNNER_TEMP/evidence:target/classes:$(cat "$RUNNER_TEMP/cp")" -d "$RUNNER_TEMP/evidence" ../scripts/pr350-evidence/ReceiptTest.java
+          java -cp "$RUNNER_TEMP/evidence:target/classes:$(cat "$RUNNER_TEMP/cp")" com.repoguard.agent.review.ReceiptTest
           tar -czf "$RUNNER_TEMP/classes.tgz" -C "$RUNNER_TEMP/evidence" com
       - uses: ./.github/actions/bootstrap-production-ssh
         with:
@@ -54,3 +56,4 @@ jobs:
             cat scripts/pr350-evidence/run.sh
           } | ssh -T -p "${PORT:-22}" -- "$DEPLOY_USER@$HOST" 'bash -s' > "$RUNNER_TEMP/evidence.json"
           jq -e 'select(.stage == "generation" and .ledger == "SETTLED")' "$RUNNER_TEMP/evidence.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -e '.line_check_passed == true' "$RUNNER_TEMP/evidence.json" > /dev/null
