@@ -8526,6 +8526,66 @@
         }
       }
     },
+    "/api/v1/reviews/{taskId}/attempts/{attemptId}/summary" : {
+      "get" : {
+        "tags" : [ "ReviewExecutionAttempt" ],
+        "operationId" : "reviewExecutionAttemptControllerSummary",
+        "x-controller-operation" : "ReviewExecutionAttemptController#summary",
+        "parameters" : [ {
+          "name" : "taskId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "minimum" : 1
+          }
+        }, {
+          "name" : "attemptId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "minimum" : 1
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "x-java-response-envelope" : "ApiResponse",
+            "x-java-response-data" : "AttemptSummary",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "object",
+                  "x-java-type" : "ApiResponse",
+                  "properties" : {
+                    "success" : {
+                      "type" : "boolean"
+                    },
+                    "code" : {
+                      "type" : "string"
+                    },
+                    "message" : {
+                      "type" : "string"
+                    },
+                    "data" : {
+                      "$ref" : "#/components/schemas/AttemptSummary"
+                    },
+                    "timestamp" : {
+                      "type" : "string",
+                      "format" : "date-time"
+                    }
+                  },
+                  "required" : [ "success", "code", "message", "timestamp" ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/reviews/{taskId}/attempts/{candidateAttemptId}/comparison" : {
       "get" : {
         "tags" : [ "ReviewExecutionAttemptComparison" ],
@@ -10212,6 +10272,52 @@
             }
           }
         }
+      },
+      "AttemptSummary" : {
+        "type" : "object",
+        "x-java-type" : "AttemptSummary",
+        "properties" : {
+          "taskId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "attemptId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "inputCommit" : {
+            "type" : "string"
+          },
+          "workerRevision" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "durationMs" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "inputTokens" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "outputTokens" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "findingCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "modelCalls" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ModelCalls"
+            }
+          }
+        },
+        "required" : [ "taskId", "attemptId" ]
       },
       "AuthCurrentUserDto" : {
         "type" : "object",
@@ -14332,6 +14438,29 @@
             "type" : "string"
           }
         }
+      },
+      "ModelCalls" : {
+        "type" : "object",
+        "x-java-type" : "ModelCalls",
+        "properties" : {
+          "provider" : {
+            "type" : "string"
+          },
+          "model" : {
+            "type" : "string"
+          },
+          "operation" : {
+            "type" : "string"
+          },
+          "accountingStatus" : {
+            "type" : "string"
+          },
+          "calls" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        },
+        "required" : [ "calls" ]
       },
       "NotificationBindingDto" : {
         "type" : "object",

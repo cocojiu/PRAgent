@@ -17,6 +17,8 @@ public class ReviewExecutionAttempt {
     private String inputFingerprint;
     private String claimId;
     private String workerId;
+    private String workerRevision;
+
     private String status;
     private String failureCategory;
     private String budgetExhaustedStage;
@@ -55,6 +57,8 @@ public class ReviewExecutionAttempt {
     public void setInputFingerprint(String inputFingerprint) { this.inputFingerprint = inputFingerprint; }
     public String getClaimId() { return claimId; }
     public void setClaimId(String claimId) { this.claimId = claimId; }
+    public String getWorkerRevision() { return workerRevision; }
+    public void setWorkerRevision(String workerRevision) { this.workerRevision = workerRevision; }
     public String getWorkerId() { return workerId; }
     public void setWorkerId(String workerId) { this.workerId = workerId; }
     public String getStatus() { return status; }

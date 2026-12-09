@@ -160,6 +160,37 @@ class GithubFeedbackMysqlIntegrationTest {
     }
 
     @Test
+    void completeWindowIncludesOlderFeedbackAndDeduplicatesWithinTenant() {
+        jdbc.update("update review_task set source='GITHUB_WEBHOOK' where id=?", task);
+        jdbc.update("""
+            update review_finding set feedback_at=?, feedback_status='VALID', feedback_by='alice',
+                finding_fingerprint='older-unique' where id=?
+            """, firstTime.minusDays(1), finding);
+        jdbc.batchUpdate("""
+            insert into review_finding(tenant_id,task_id,attempt_id,category,current_attempt,file_path,severity,
+                source,confidence,is_blocking,enforcement_mode,feedback_at,feedback_status,feedback_by,finding_fingerprint)
+            select tenant_id,task_id,attempt_id,category,current_attempt,file_path,severity,source,confidence,
+                is_blocking,enforcement_mode,?,feedback_status,feedback_by,'recent-duplicate'
+            from review_finding where id=?
+            """, java.util.stream.IntStream.range(0, 1001)
+                .mapToObj(i -> new Object[]{firstTime, finding}).toList());
+        var tenancy = new TenantProperties();
+        tenancy.setEnabled(true);
+        var summaries = new com.repoguard.agent.dashboard.FeedbackSummaryService(jdbc, tenancy);
+        try (var _ = TenantContext.withTenant(tenant)) {
+            var result = summaries.summary();
+            assertThat(result.truncated()).isTrue();
+            assertThat(result.examinedCount()).isEqualTo(1000);
+            assertThat(result.sampleSize()).isEqualTo(1);
+            assertThat(result.windowFeedbackCount()).isEqualTo(1002);
+            assertThat(result.windowEligibleCount()).isEqualTo(2);
+        }
+        try (var _ = TenantContext.withTenant(otherTenant)) {
+            assertThat(summaries.summary().windowFeedbackCount()).isZero();
+        }
+    }
+
+    @Test
     void laterQueuedDecisionWinsInOccurrenceOrder() {
         receive(4001, "false-positive earlier reason", firstTime);
         receive(4002, "ignore later reason", firstTime.plusMinutes(1));

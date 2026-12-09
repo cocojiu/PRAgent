@@ -58,6 +58,9 @@ export const fetchReviewTimeline = (
   options?: ApiRequestOptions
 ) => apiRequest("fetchReviewTimeline", { id, ...params }, options);
 
+export const fetchReviewExecutionSummary = (taskId: number, attemptId: number) =>
+  apiRequest("fetchReviewExecutionSummary", { taskId, attemptId });
+
 export const fetchReviewExecutionAttempts = (taskId: number, options?: ApiRequestOptions) =>
   apiRequest("fetchReviewExecutionAttempts", { taskId }, options);
 

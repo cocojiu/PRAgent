@@ -33,6 +33,17 @@ const currentAdminUser = {
   status: "ACTIVE"
 };
 
+// Resolve real page modules before measuring navigation. Vitest charges cold Vite
+// transforms to the first test that imports a page, even on an idle runner.
+for (const name of [routeNames.overview, routeNames.tasks, routeNames.taskDetail, routeNames.integrations, routeNames.settings]) {
+  const component = router.getRoutes().find(route => route.name === name)?.components?.default;
+  if (typeof component !== "function") throw new Error(`Expected a lazy route for ${name}`);
+  const start = performance.now();
+  await (component as () => Promise<unknown>)();
+  if (import.meta.env.VITE_PROFILE_ROUTE_SMOKE === "true") {
+    console.info("route-module", name, performance.now() - start);
+  }
+}
 describe("application route smoke", () => {
   beforeEach(async () => {
     window.history.pushState({}, "", "/");
@@ -56,12 +67,13 @@ describe("application route smoke", () => {
     expect(route.query.redirect).toBe("/repoguard/tasks");
   });
 
-  it("loads core authenticated routes", async () => {
+  it.each([
+    ["/repoguard/overview", routeNames.overview],
+    ["/repoguard/tasks", routeNames.tasks],
+    ["/repoguard/tasks/42", routeNames.taskDetail]
+  ])("loads authenticated route %s", async (path, name) => {
     saveAuthToken("access-token", false);
-
-    await expectResolvedRoute("/repoguard/overview", routeNames.overview);
-    await expectResolvedRoute("/repoguard/tasks", routeNames.tasks);
-    await expectResolvedRoute("/repoguard/tasks/42", routeNames.taskDetail);
+    await expectResolvedRoute(path, name);
   }, 10_000);
 
   it("restores only safe internal redirects for authenticated users", async () => {
@@ -74,15 +86,19 @@ describe("application route smoke", () => {
     expect(external.fullPath).toBe("/repoguard/overview");
   });
 
-  it("keeps enterprise operations out of the personal route surface", async () => {
-    saveAuthToken("access-token", false);
+  it.each(["message-queue", "notifications", "users", "tenants"])(
+    "redirects enterprise route %s in personal edition", async (segment) => {
+      saveAuthToken("access-token", false);
+      expect((await navigate(`/repoguard/${segment}`)).name).toBe(routeNames.overview);
+    }
+  );
 
-    expect((await navigate("/repoguard/message-queue")).name).toBe(routeNames.overview);
-    expect((await navigate("/repoguard/notifications")).name).toBe(routeNames.overview);
-    expect((await navigate("/repoguard/users")).name).toBe(routeNames.overview);
-    expect((await navigate("/repoguard/tenants")).name).toBe(routeNames.overview);
-    await expectResolvedRoute("/repoguard/integrations", routeNames.integrations);
-    await expectResolvedRoute("/repoguard/settings", routeNames.settings);
+  it.each([
+    ["/repoguard/integrations", routeNames.integrations],
+    ["/repoguard/settings", routeNames.settings]
+  ])("opens personal route %s", async (path, name) => {
+    saveAuthToken("access-token", false);
+    await expectResolvedRoute(path, name);
   });
 
   it("keeps advanced pages behind lazy route boundaries", async () => {
@@ -123,8 +139,23 @@ describe("application route smoke", () => {
 });
 
 const navigate = async (path: string) => {
-  await router.push(path);
-  await router.isReady();
+  const profile = import.meta.env.VITE_PROFILE_ROUTE_SMOKE === "true";
+  const start = performance.now();
+  let guardsDone = start;
+  let componentsReady = start;
+  const removeGuard = profile ? router.beforeEach(() => { guardsDone = performance.now(); }) : undefined;
+  const removeResolve = profile ? router.beforeResolve(() => { componentsReady = performance.now(); }) : undefined;
+  try {
+    await router.push(path);
+    await router.isReady();
+    if (profile && componentsReady >= guardsDone && guardsDone !== start) {
+      console.info("route-smoke", path, { guardMs: guardsDone - start,
+        componentLoadMs: componentsReady - guardsDone, finalizeMs: performance.now() - componentsReady });
+    }
+  } finally {
+    removeGuard?.();
+    removeResolve?.();
+  }
   return router.currentRoute.value;
 };
 

@@ -17,6 +17,16 @@
       <span v-if="attempts.length > 5" class="attempt-dot more">+{{ attempts.length - 5 }} 次</span>
     </div>
 
+    <div v-if="attempts.length">
+      <label>执行摘要
+        <select v-model="selectedAttemptId">
+          <option :value="null" disabled>选择审查尝试</option>
+          <option v-for="attempt in attempts" :key="attempt.id" :value="attempt.id">#{{ attempt.attemptNo }}</option>
+        </select>
+      </label>
+      <el-button :disabled="!selectedAttempt || exporting" @click="exportSummary">导出 JSON</el-button>
+      <p v-if="exportError" role="alert">{{ exportError }}</p>
+    </div>
     <el-alert v-if="error" type="warning" :title="error" show-icon :closable="false" />
     <el-skeleton v-else-if="loading" :rows="3" animated />
     <p v-else-if="!comparison" class="attempt-comparison-empty">
@@ -81,7 +91,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
+import { fetchReviewExecutionSummary } from "@/api/reviews";
 import type { ReviewAttemptComparison, ReviewExecutionAttempt } from "@/types";
 
 const props = defineProps<{
@@ -92,6 +103,30 @@ const props = defineProps<{
   page: number;
   pageSize: number;
 }>();
+
+const selectedAttemptId = ref<number | null>(null);
+const selectedAttempt = computed(() => props.attempts.find(item => item.id === selectedAttemptId.value));
+const exporting = ref(false);
+const exportError = ref("");
+async function exportSummary() {
+  const attempt = selectedAttempt.value;
+  if (!attempt || exporting.value) return;
+  exporting.value = true;
+  exportError.value = "";
+  try {
+    const summary = await fetchReviewExecutionSummary(attempt.taskId, attempt.id);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(summary, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `review-${attempt.taskId}-attempt-${attempt.id}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch {
+    exportError.value = "执行摘要导出失败，请重试。";
+  } finally {
+    exporting.value = false;
+  }
+}
 
 defineEmits<{
   "page-change": [page: number];

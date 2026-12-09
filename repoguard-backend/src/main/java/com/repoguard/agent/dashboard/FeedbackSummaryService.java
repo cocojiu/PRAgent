@@ -25,6 +25,7 @@ public class FeedbackSummaryService {
         this.jdbc = jdbc; this.tenancy = tenancy;
     }
 
+    @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public FeedbackSummary summary() {
         LocalDateTime end = LocalDateTime.now();
         LocalDateTime start = end.minusDays(30);
@@ -44,7 +45,25 @@ public class FeedbackSummaryService {
                 rs.getObject("feedback_at", LocalDateTime.class), rs.getString("organization"),
                 rs.getString("repository"), rs.getInt("pr_number"), rs.getString("commit_sha"),
                 rs.getString("task_source")), tenancy.currentTenantId(), start, end);
-        return summarize(rows, start, end);
+        FeedbackSummary recent = summarize(rows, start, end);
+        if (!recent.truncated()) return recent;
+        return jdbc.queryForObject("""
+            select count(*) as window_rows,
+                   count(distinct case when f.current_attempt and f.attempt_id > 0
+                        and f.attempt_id = t.current_attempt_id and binary f.category = 'FINDING'
+                        and upper(f.source) in ('RULE','LLM')
+                        and upper(f.feedback_status) in ('VALID','FALSE_POSITIVE','FIXED','IGNORED')
+                        and upper(t.source) in ('MANUAL_INPUT','GITHUB_PR_PICKER','GITHUB_WEBHOOK','EXISTING_REUSED')
+                        and trim(f.feedback_by) <> '' and upper(f.feedback_by) not in ('UNKNOWN','SYSTEM','DEMO')
+                        and trim(f.finding_fingerprint) <> '' and regexp_like(t.commit_sha,'^[a-fA-F0-9]{40}$','c')
+                        and trim(t.organization) <> '' and trim(t.repository) <> '' and t.pr_number > 0
+                        then binary lower(concat(t.organization,'/',t.repository,'/',t.pr_number,'/',t.commit_sha,'/',f.finding_fingerprint))
+                        end) as window_eligible
+              from review_finding f left join review_task t on t.id=f.task_id and t.tenant_id=f.tenant_id
+             where f.tenant_id=? and f.feedback_at >= ? and f.feedback_at <= ?
+            """, (rs, index) -> new FeedbackSummary(start, end, recent.examinedCount(),
+                recent.excludedOrDuplicateCount(), true, recent.sampleSize(), recent.sources(), recent.details(),
+                rs.getLong("window_rows"), rs.getLong("window_eligible")), tenancy.currentTenantId(), start, end);
     }
 
     static FeedbackSummary summarize(List<Observation> rows, LocalDateTime start, LocalDateTime end) {
@@ -62,7 +81,7 @@ public class FeedbackSummaryService {
         }
         List<FeedbackSourceCount> sources = List.of(count("RULE", accepted), count("LLM", accepted));
         return new FeedbackSummary(start, end, candidates, candidates - accepted.size(), rows.size() > LIMIT,
-            accepted.size(), sources, accepted.stream().limit(20).toList());
+            accepted.size(), sources, accepted.stream().limit(20).toList(), candidates, accepted.size());
     }
 
     private static FeedbackSourceCount count(String source, List<FeedbackDetail> rows) {
@@ -93,7 +112,7 @@ public class FeedbackSummaryService {
 
     public record FeedbackSummary(LocalDateTime windowStart, LocalDateTime windowEnd, int examinedCount,
         int excludedOrDuplicateCount, boolean truncated, int sampleSize, List<FeedbackSourceCount> sources,
-        List<FeedbackDetail> details) { }
+        List<FeedbackDetail> details, long windowFeedbackCount, long windowEligibleCount) { }
     public record FeedbackSourceCount(String source, int reviewed, long valid, long falsePositive, long fixed,
         long ignored, String evidenceStatus) { }
     public record FeedbackDetail(long findingId, long taskId, String source, String status, String actor,
