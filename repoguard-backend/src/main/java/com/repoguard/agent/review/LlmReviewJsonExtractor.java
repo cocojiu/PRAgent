@@ -41,7 +41,7 @@ public class LlmReviewJsonExtractor {
                 }
             }
         }
-        throw new IllegalArgumentException("LLM result contains an incomplete JSON object");
+        throw new IllegalArgumentException("incomplete_json: LLM result contains an incomplete JSON object");
     }
 
     private String stripJsonFence(String content) {
