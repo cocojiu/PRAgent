@@ -21,9 +21,12 @@ public class LlmChatCompletionResponseExtractor {
         if (root == null || root.isMissingNode() || root.isNull()) {
             throw new IllegalStateException("Empty LLM HTTP response");
         }
-        if ("length".equalsIgnoreCase(root.at("/choices/0/finish_reason").asText())) {
+        String finish = root.at("/choices/0/finish_reason").asText("").trim();
+        boolean outputLimited = "incomplete".equals(root.path("status").asText())
+            && "max_output_tokens".equals(root.at("/incomplete_details/reason").asText());
+        if ("length".equalsIgnoreCase(finish) || "max_tokens".equalsIgnoreCase(finish) || outputLimited) {
             throw new ExternalCallException(
-                "LLM", "llm_response_truncated", false, null, "finishReason=length", null
+                "LLM", "llm_response_truncated", false, null, outputLimited ? "finishReason=max_output_tokens" : "finishReason=" + finish, null
             );
         }
         LlmCallResult usage = extractUsage(root);

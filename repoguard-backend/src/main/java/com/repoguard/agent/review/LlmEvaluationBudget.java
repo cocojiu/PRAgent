@@ -42,20 +42,25 @@ public final class LlmEvaluationBudget {
         BigDecimal outputPricePerMillion
     ) {
         requireAvailable();
-        long inputUpperBound = saturatedAdd(
+        if (inputPricePerMillion == null || outputPricePerMillion == null
+            || inputPricePerMillion.signum() < 0 || outputPricePerMillion.signum() < 0) {
+            exhausted = true;
+            throw new BudgetExceededException();
+        }
+        long inputUpperBound = LlmUsageBudgetMath.add(
             utf8Length(systemPrompt),
             utf8Length(userPrompt),
             MESSAGE_OVERHEAD_TOKENS
         );
         long outputUpperBound = Math.max(0L, maxOutputTokens == null ? 0L : maxOutputTokens.longValue());
-        long tokenUpperBound = saturatedAdd(inputUpperBound, outputUpperBound);
+        long tokenUpperBound = LlmUsageBudgetMath.add(inputUpperBound, outputUpperBound);
         BigDecimal costUpperBound = estimateCost(
             inputUpperBound,
             outputUpperBound,
             inputPricePerMillion,
             outputPricePerMillion
         );
-        long nextTokens = saturatedAdd(accountedTokens, tokenUpperBound);
+        long nextTokens = LlmUsageBudgetMath.add(accountedTokens, tokenUpperBound);
         BigDecimal nextCost = accountedCost.add(costUpperBound);
         if (nextTokens > maxTokens || nextCost.compareTo(maxCost) > 0) {
             exhausted = true;
@@ -121,7 +126,7 @@ public final class LlmEvaluationBudget {
         long actualPromptTokens = Math.max(0L, promptTokens == null ? 0L : promptTokens.longValue());
         long actualCompletionTokens = Math.max(0L, completionTokens == null ? 0L : completionTokens.longValue());
         long reportedTotal = Math.max(0L, totalTokens == null ? 0L : totalTokens.longValue());
-        long actualTokens = Math.max(reportedTotal, saturatedAdd(actualPromptTokens, actualCompletionTokens));
+        long actualTokens = Math.max(reportedTotal, LlmUsageBudgetMath.add(actualPromptTokens, actualCompletionTokens));
         BigDecimal actualCost = estimateCost(
             actualPromptTokens,
             actualCompletionTokens,
@@ -130,7 +135,7 @@ public final class LlmEvaluationBudget {
         );
         if (promptTokens == null || completionTokens == null
             || promptTokens < 0 || completionTokens < 0
-            || reportedTotal > saturatedAdd(actualPromptTokens, actualCompletionTokens)) {
+            || reportedTotal > LlmUsageBudgetMath.add(actualPromptTokens, actualCompletionTokens)) {
             // A total without a complete split cannot establish a billed amount. Keep the
             // reservation and price any reported excess at the more expensive token rate.
             BigDecimal worstCase = BigDecimal.valueOf(actualTokens)
@@ -139,7 +144,7 @@ public final class LlmEvaluationBudget {
             actualCost = reservedCost.max(worstCase);
             actualTokens = Math.max(reservedTokens, actualTokens);
         }
-        accountedTokens = Math.max(0L, saturatedAdd(accountedTokens - reservedTokens, actualTokens));
+        accountedTokens = Math.max(0L, LlmUsageBudgetMath.add(accountedTokens - reservedTokens, actualTokens));
         accountedCost = accountedCost.subtract(reservedCost).add(actualCost).max(BigDecimal.ZERO);
         if (accountedTokens > maxTokens || accountedCost.compareTo(maxCost) > 0) {
             exhausted = true;
@@ -166,20 +171,6 @@ public final class LlmEvaluationBudget {
 
     private static long utf8Length(String value) {
         return value == null ? 0L : value.getBytes(StandardCharsets.UTF_8).length;
-    }
-
-    private static long saturatedAdd(long... values) {
-        long result = 0L;
-        for (long value : values) {
-            if (value <= 0) {
-                continue;
-            }
-            if (Long.MAX_VALUE - result < value) {
-                return Long.MAX_VALUE;
-            }
-            result += value;
-        }
-        return result;
     }
 
     public static final class Reservation implements AutoCloseable {

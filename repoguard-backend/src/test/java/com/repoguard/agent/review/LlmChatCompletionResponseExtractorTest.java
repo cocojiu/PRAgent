@@ -14,6 +14,19 @@ class LlmChatCompletionResponseExtractorTest {
     );
 
     @Test
+    void rejectsTokenLimitedObjectsEvenIfThePartialContentLooksComplete() throws Exception {
+        for (String response : new String[] {
+            "{\"choices\":[{\"finish_reason\":\" MAX_TOKENS \",\"message\":{\"content\":\"{}\"}}]}",
+            "{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output_text\":\"{}\"}"
+        }) {
+            assertThatThrownBy(() -> extractor.extract(response))
+                .isInstanceOf(ExternalCallException.class)
+                .hasMessageContaining("llm_response_truncated");
+        }
+        assertThat(extractor.extract("{\"status\":\"completed\",\"output_text\":\"ok\"}").content()).isEqualTo("ok");
+    }
+
+    @Test
     void extractReadsChatCompletionContentAndUsage() throws Exception {
         LlmChatCompletionResponse response = extractor.extract("""
             {

@@ -19,6 +19,15 @@ class LlmReviewResultParserTest {
     );
 
     @Test
+    void reportsIncompleteJsonWithoutGuessingTokenExhaustionOrLoggingContent() {
+        assertThatThrownBy(() -> parser.parse("{\"findings\":[{\"message\":\"private fragment"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("incomplete_json")
+            .hasMessageNotContaining("private fragment")
+            .hasMessageNotContaining("llm_response_truncated");
+    }
+
+    @Test
     void constructorRejectsMissingExplicitDependencies() {
         assertMissing("objectMapper", () -> parser(
             null,

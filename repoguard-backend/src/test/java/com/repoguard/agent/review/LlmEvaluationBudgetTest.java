@@ -9,6 +9,36 @@ import org.junit.jupiter.api.Test;
 class LlmEvaluationBudgetTest {
 
     @Test
+    void rejectsUnknownOrNegativePricesBeforeDispatchButAllowsExplicitZero() {
+        for (BigDecimal price : new BigDecimal[] {null, BigDecimal.ONE.negate()}) {
+            for (boolean input : new boolean[] {true, false}) {
+                var budget = new LlmEvaluationBudget(10_000, BigDecimal.ONE);
+                assertThatThrownBy(() -> budget.execute("s", "u", 20,
+                    input ? price : BigDecimal.ONE, input ? BigDecimal.ONE : price,
+                    () -> { throw new AssertionError("unexpected provider call"); }, ignored -> null))
+                    .isInstanceOf(LlmEvaluationBudget.BudgetExceededException.class);
+                assertThat(budget.accountedTokens()).isZero();
+                assertThat(budget.accountedCost()).isZero();
+                assertThatThrownBy(budget::requireAvailable).isInstanceOf(LlmEvaluationBudget.BudgetExceededException.class);
+            }
+        }
+        var free = new LlmEvaluationBudget(2_000, BigDecimal.ZERO);
+        free.reserve("", "", 1, BigDecimal.ZERO, BigDecimal.ZERO).close();
+        assertThat(free.accountedTokens()).isEqualTo(1025);
+    }
+
+    @Test
+    void checksTheReplayCostBoundaryBeforeSending() {
+        String prompt = "x".repeat(34_643);
+        var low = new LlmEvaluationBudget(39_773, new BigDecimal("0.10"));
+        assertThatThrownBy(() -> low.reserve("", prompt, 4106, BigDecimal.valueOf(2), BigDecimal.valueOf(8)))
+            .isInstanceOf(LlmEvaluationBudget.BudgetExceededException.class);
+        var allowed = new LlmEvaluationBudget(39_773, new BigDecimal("0.104182"));
+        allowed.reserve("", prompt, 4106, BigDecimal.valueOf(2), BigDecimal.valueOf(8)).close();
+        assertThat(allowed.accountedCost()).isEqualByComparingTo("0.104182");
+    }
+
+    @Test
     void refusesAProviderCallBeforeItsConservativeReservationExceedsTokenLimit() {
         LlmEvaluationBudget budget = new LlmEvaluationBudget(1_100, BigDecimal.TEN);
 
