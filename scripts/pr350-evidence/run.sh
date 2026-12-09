@@ -4,7 +4,8 @@ work=/root/repoguard-pr345-a9ef6f99
 cd "$work"
 exec 9>job.lock
 flock -n 9
-test ! -e result36701.log
+test ! -e result39773.log
+grep -q '^{"stage":"generation","ledger":"SETTLED","request_sha256":"a9ef6f996e592eb334e0ee45a5f8cf56c0459137b7ea849ac925da427446216e",' result36701.log
 grep -Fxq 'JOB_FAILED BudgetExceededException' result.log
 echo 'a9ef6f996e592eb334e0ee45a5f8cf56c0459137b7ea849ac925da427446216e  generation-body.json' | sha256sum -c --status
 tar -xzf "$stage/classes.tgz" -C "$stage"
@@ -32,6 +33,6 @@ docker run --rm --name repoguard-pr345-once --memory 256m --memory-swap 256m --c
   -e SPRING_DATASOURCE_URL -e SPRING_DATASOURCE_USERNAME -e REPOGUARD_SECURITY_ENCRYPTION_KEY_ID \
   --entrypoint java "$image" -Xmx80m -XX:MaxMetaspaceSize=96m -XX:ActiveProcessorCount=1 \
   -cp '/job:/app/BOOT-INF/classes:/app/BOOT-INF/lib/*' com.repoguard.agent.review.Pr345Job send /job/body.json \
-  > result36701.log 2>&1 || { echo 'Generation stopped. Inspect the protected host receipt before any retry.' >&2; exit 1; }
+  > result39773.log 2>&1 || { echo 'Generation stopped. Inspect the protected host receipt before any retry.' >&2; exit 1; }
 # Only the fixed-schema receipt can leave the production host.
-grep '^{"stage":"generation",' result36701.log
+grep '^{"stage":"generation",' result39773.log
