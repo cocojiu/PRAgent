@@ -3,6 +3,10 @@ name: Real Chain Smoke
 on:
   workflow_dispatch:
     inputs:
+      pause_grafana:
+        description: Temporarily stop the dashboard during a preflight-only run with automatic recovery
+        type: boolean
+        default: false
       preflight_only:
         description: Verify the GitHub diff without starting review workers
         type: boolean
@@ -102,6 +106,7 @@ jobs:
           ALIYUN_REGISTRY_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
           ALIYUN_REGISTRY_USERNAME: ${{ secrets.ALIYUN_REGISTRY_USERNAME || vars.ALIYUN_REGISTRY_USERNAME }}
           ALIYUN_REPOSITORY: ${{ secrets.ALIYUN_REPOSITORY || vars.ALIYUN_REPOSITORY }}
+          PAUSE_GRAFANA: ${{ inputs.pause_grafana }}
           PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
           BACKUP_PATH: ${{ inputs.backup_path }}
           BACKEND_IMAGE: ${{ inputs.backend_image }}
@@ -254,7 +259,7 @@ jobs:
               printf 'smoke_exit_status=%s\n' "${smoke_exit_status}"
               printf 'policy_probe_exit_status=%s\n' "${policy_probe_exit_status}"
               LC_ALL=C grep -E \
-                '^smoke_(host_mem_gate=|github_diff=|backend_revision=|review_policy_source=|stale_tasks_neutralized=|created |result=|progress |summary |stop=|finding=|finding_count=|observe_violations=|cleanup )' \
+                '^smoke_(grafana=|host_mem_gate=|github_diff=|backend_revision=|review_policy_source=|stale_tasks_neutralized=|created |result=|progress |summary |stop=|finding=|finding_count=|observe_violations=|cleanup )' \
                 "${smoke_output_log}" \
                 | LC_ALL=C grep -E '^[a-zA-Z0-9_.+ =|:/-]+$' || true
               LC_ALL=C grep -E '^smoke_strategy_policy=[a-zA-Z0-9_.|/-]+$' \
@@ -319,12 +324,14 @@ jobs:
             "${RISK_SAMPLE_PR_NUMBER}" \
             "${RISK_SAMPLE_COMMIT}" \
             "${RISK_SAMPLE_BRANCH}" \
-            "${PREFLIGHT_ONLY}"
+            "${PREFLIGHT_ONLY}" \
+            "${PAUSE_GRAFANA}"
           set +e
           ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "IFS= read -r SMOKE_GITHUB_TOKEN && export SMOKE_GITHUB_TOKEN && exec bash -s --${smoke_args}" < <(
               printf '%s\n' "${GITHUB_TOKEN}"
               printf 'isolated_script=%q\n' "$(cat performance/remote/run-isolated-real-chain-smoke.sh)"
+              printf 'alert_inventory=%q\n' "$(cat scripts/observability-alert-inventory.py)"
               cat <<'ISOLATED_SMOKE'
           set -euo pipefail
           deploy_path="$1"
@@ -338,6 +345,7 @@ jobs:
           risk_sample_pr_number="$9"
           risk_sample_commit="${10}"
           risk_sample_branch="${11}"
+          pause_grafana="${13}"
           preflight_only="${12}"
           case "$preflight_only" in true|false) ;; *) exit 2 ;; esac
           production_env="${deploy_path}/.env"
@@ -356,10 +364,31 @@ jobs:
             done
           }
 
+          restore_grafana=false
+          grafana_healthy() {
+            curl -fsS --max-time 5 http://127.0.0.1:3000/api/health | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("database") != "ok")'
+          }
           cleanup_runtime_compatibility() {
+            local outcome=$?
+            trap - EXIT
+            if [ "$restore_grafana" = true ]; then
+              if "$real_docker_bin" start "$grafana_id" >/dev/null; then
+                for _ in $(seq 1 30); do
+                  if grafana_healthy; then
+                    echo "smoke_grafana=restored"
+                    systemctl stop "$restore_unit.timer" || true
+                    restore_grafana=false
+                    break
+                  fi
+                  sleep 2
+                done
+              fi
+              if [ "$restore_grafana" = true ]; then outcome=1; fi
+            fi
             if [ -n "${docker_compat_dir}" ]; then
               rm -rf -- "${docker_compat_dir}"
             fi
+            exit "$outcome"
           }
           trap cleanup_runtime_compatibility EXIT
 
@@ -546,6 +575,23 @@ jobs:
           export SMOKE_RISK_SPEC="${risk_sample_pr_number}|${risk_sample_commit}|${risk_sample_branch}|risk"
           export PATH="${docker_compat_dir}:${PATH}"
           hash -r
+
+          if [ "$pause_grafana" = true ]; then
+            [ "$preflight_only" = true ] || exit 2
+            inventory="$(python3 -c "$alert_inventory")"
+            echo "$inventory"
+            grep -q '^GRAFANA_ORG=' <<<"$inventory"
+            if grep '^GRAFANA_ORG=' <<<"$inventory" | grep -v ' RULES=0 ENABLED=0$'; then exit 1; fi
+            if grep -Eq 'STATE=(pending|firing)' <<<"$inventory"; then exit 1; fi
+            grafana_id="$("$real_docker_bin" inspect -f '{{if .State.Running}}{{.Id}}{{end}}' repoguard-grafana)"
+            [ -n "$grafana_id" ] && grafana_healthy || exit 1
+            restore_unit="repoguard-grafana-restore-${smoke_run_id}-${smoke_run_attempt}"
+            systemd-run --unit="$restore_unit" --on-active=12m "$real_docker_bin" start "$grafana_id"
+            systemctl is-active --quiet "$restore_unit.timer"
+            restore_grafana=true
+            "$real_docker_bin" stop --time 30 "$grafana_id" >/dev/null
+            echo "smoke_grafana=stopped"
+          fi
 
           "${real_bash_bin}" -c "$isolated_script" "${deploy_path}/performance/remote/run-isolated-real-chain-smoke.sh" \
             "${backup_path}" "${max_total_tokens}" "${backend_image}" \
