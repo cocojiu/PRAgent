@@ -174,6 +174,35 @@ if [ "$stale_task_count" -gt 0 ]; then
 fi
 echo "smoke_stale_tasks_neutralized=$stale_task_count"
 
+admin_key="$(sed -n 's/^SMOKE_ADMIN_API_KEY=//p' "$env_file")"
+SMOKE_ADMIN_KEY="$admin_key" python3 - "$smoke_port" <<'GITHUB_PREFLIGHT'
+import json
+import os
+import sys
+from urllib.request import Request, urlopen
+
+token = os.environ["SMOKE_GITHUB_TOKEN"]
+base = "https://api.github.com"
+headers = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}
+with urlopen(Request(base + "/repos/cocojiu/PRAgent/pulls/11/files", headers=headers), timeout=45) as response:
+    files = json.load(response)
+if not any(f.get("filename") == "README.md" and f.get("patch") for f in files):
+    sys.exit("PR 11 README diff missing")
+
+url = "http://127.0.0.1:" + sys.argv[1] + "/api/v1/config/integrations/github"
+config = {"baseUrl": base, "defaultOwner": "cocojiu", "defaultRepo": "PRAgent", "token": token}
+headers = {"Content-Type": "application/json", "X-RepoGuard-Admin-Key": os.environ["SMOKE_ADMIN_KEY"]}
+with urlopen(Request(url, data=json.dumps(config).encode(), method="PUT", headers=headers), timeout=30) as response:
+    if not json.load(response).get("success"):
+        sys.exit("Isolated GitHub configuration update failed")
+GITHUB_PREFLIGHT
+unset SMOKE_GITHUB_TOKEN
+
+echo "smoke_github_diff=passed pr=11"
+if [ "${6:-false}" = true ]; then
+  exit 0
+fi
+
 sed -i 's/^SMOKE_WORKER_ENABLED=false$/SMOKE_WORKER_ENABLED=true/' "$env_file"
 compose up -d --force-recreate backend
 wait_for_backend || {
