@@ -552,3 +552,13 @@ jobs:
             cat "${inventory_file}"
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Verify live Grafana and Loki alert inventory
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            'python3 -' < scripts/observability-alert-inventory.py
