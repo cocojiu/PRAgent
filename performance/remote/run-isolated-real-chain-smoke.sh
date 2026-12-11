@@ -195,6 +195,10 @@ headers = {"Content-Type": "application/json", "X-RepoGuard-Admin-Key": os.envir
 with urlopen(Request(url, data=json.dumps(config).encode(), method="PUT", headers=headers), timeout=30) as response:
     if not json.load(response).get("success"):
         sys.exit("Isolated GitHub configuration update failed")
+with urlopen(Request(url + "/test", method="POST", headers=headers), timeout=45) as response:
+    result = json.load(response)
+    if not result.get("success") or not (result.get("data") or {}).get("success"):
+        sys.exit("Isolated backend could not use its saved GitHub configuration")
 GITHUB_PREFLIGHT
 unset SMOKE_GITHUB_TOKEN
 
