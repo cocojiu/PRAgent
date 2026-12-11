@@ -77,6 +77,8 @@ class IsolatedRealChainSmokeContractTest {
         String release = read(".github/workflows/release-images.yml");
         String smoke = read(".github/workflows/real-chain-smoke.yml");
 
+        assertThat(read("performance/remote/run-isolated-real-chain-smoke.sh"))
+            .contains("smoke_min_available_memory_kib=1200000").containsPattern("(?m)^wait_for_memory\\s+stack_started=1");
         assertThat(release)
             .contains("docker-compose.smoke.yml")
             .contains("performance/remote/run-isolated-real-chain-smoke.sh")
@@ -106,8 +108,6 @@ class IsolatedRealChainSmokeContractTest {
             .contains("exec \"${REAL_DOCKER_BIN}\" exec")
             .contains("exec \"${REAL_BASH_BIN}\" \"$@\"")
             .contains("cleanup_runtime_compatibility")
-            .contains("smoke_min_available_memory_kib=1200000")
-            .contains("smoke_host_mem_available_kib=")
             .contains("diagnose_isolated_stack")
             .contains("smoke_remote_diagnostics=from_captured_output")
             .contains("diagnose_isolated_stack() {")

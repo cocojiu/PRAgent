@@ -116,6 +116,41 @@ echo "smoke_backup=$(basename "$backup_path")"
 echo "smoke_backend_image=$backend_image"
 echo "smoke_port=$smoke_port"
 
+# Wait for stable headroom before starting the first isolated containers.
+smoke_min_available_memory_kib=1200000
+sample_memory() {
+  available="$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo)"
+  case "$available" in ''|*[!0-9]*) return 1 ;; esac
+  if [ -z "$minimum" ] || [ "$available" -lt "$minimum" ]; then minimum="$available"; fi
+  if [ -z "$maximum" ] || [ "$available" -gt "$maximum" ]; then maximum="$available"; fi
+  echo "smoke_host_mem_available_kib=$available"
+}
+
+wait_for_memory() {
+  local available minimum="" maximum="" consecutive=0 sample
+  for ((sample=0; sample<=20; sample++)); do
+    if ! sample_memory; then break; fi
+    if [ "$available" -ge "$smoke_min_available_memory_kib" ]; then
+      consecutive=$((consecutive + 1))
+      if [ "$consecutive" -eq 3 ]; then
+        if ! sample_memory; then break; fi
+        if [ "$available" -ge "$smoke_min_available_memory_kib" ]; then return 0; fi
+        consecutive=0
+      fi
+    else
+      consecutive=0
+    fi
+    if [ "$sample" -lt 20 ]; then sleep 15; fi
+  done
+  echo "smoke_host_mem_gate=failed min_kib=${minimum:-unknown} max_kib=${maximum:-unknown} required_kib=$smoke_min_available_memory_kib"
+  free -h || true
+  timeout 10 docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' || true
+  ps -eo pid,comm,rss --sort=-rss | head -n 11 || true
+  return 75
+}
+
+wait_for_memory
+
 stack_started=1
 compose up -d mysql rabbitmq
 for _ in $(seq 1 60); do
