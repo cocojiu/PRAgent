@@ -78,7 +78,7 @@ class IsolatedRealChainSmokeContractTest {
         String smoke = read(".github/workflows/real-chain-smoke.yml");
 
         assertThat(read("performance/remote/run-isolated-real-chain-smoke.sh"))
-            .contains("smoke_min_available_memory_kib=1200000", "wait_for_memory\nstack_started=1");
+            .contains("smoke_min_available_memory_kib=1200000").containsPattern("(?m)^wait_for_memory\\s+stack_started=1");
         assertThat(release)
             .contains("docker-compose.smoke.yml")
             .contains("performance/remote/run-isolated-real-chain-smoke.sh")
@@ -158,8 +158,6 @@ class IsolatedRealChainSmokeContractTest {
             .contains("- Maven：3.9.9+（低于 4.0.0）；无需全局安装，仓库内 Wrapper 固定使用 3.10.2")
             .doesNotContain("Java 26")
             .doesNotContain("JDK：26");
-        assertThat(read("performance/remote/run-isolated-real-chain-smoke.sh"))
-            .contains("smoke_min_available_memory_kib=1200000", "wait_for_memory\nstack_started=1");
         assertThat(release)
             .contains("java-version: \"25\"")
             .contains("name: Build backend after PR quality")
@@ -201,8 +199,6 @@ class IsolatedRealChainSmokeContractTest {
     void releaseWorkflowSerializesProductionDeployments() throws IOException {
         String release = read(".github/workflows/release-images.yml");
 
-        assertThat(read("performance/remote/run-isolated-real-chain-smoke.sh"))
-            .contains("smoke_min_available_memory_kib=1200000", "wait_for_memory\nstack_started=1");
         assertThat(release)
             .contains("group: release-images-${{ github.ref }}")
             .contains("group: production-deploy")
