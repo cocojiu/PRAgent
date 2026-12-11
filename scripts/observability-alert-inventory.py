@@ -24,11 +24,23 @@ def grafana_counts():
             continue
     else:
         raise ValueError("Could not confirm active SQLite database")
-    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=3) as db:
+    # SQLite resolves paths itself; use the host volume path for journal lookups.
+    source = subprocess.check_output(
+        ["docker", "inspect", "--format",
+         '{{range .Mounts}}{{if eq .Destination "/var/lib/grafana"}}{{.Source}}{{end}}{{end}}',
+         "repoguard-grafana"], text=True
+    ).strip()
+    mounted = Path(source) / "grafana.db"
+    if not mounted.is_absolute() or not os.path.samestat(mounted.stat(), identity):
+        raise ValueError("Mounted database identity mismatch")
+    with sqlite3.connect(mounted.as_uri() + "?mode=ro", uri=True, timeout=3) as db:
         db.execute("PRAGMA query_only=ON")
-        rows = db.execute("""
+        columns = {row[1] for row in db.execute("PRAGMA table_info(alert_rule)")}
+        # Count every rule as potentially enabled when pause metadata is unavailable.
+        active = "COALESCE(r.is_paused,0)=0" if "is_paused" in columns else "1=1"
+        rows = db.execute(f"""
             SELECT o.id, COUNT(r.id),
-                   COUNT(CASE WHEN r.id IS NOT NULL AND COALESCE(r.is_paused,0)=0 THEN 1 END)
+                   COUNT(CASE WHEN r.id IS NOT NULL AND {active} THEN 1 END)
             FROM org o LEFT JOIN alert_rule r ON r.org_id=o.id
             GROUP BY o.id ORDER BY o.id
         """).fetchall()
