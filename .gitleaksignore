@@ -27,3 +27,7 @@ a313b628313b2f31fde7e160a5599477e423f432:repoguard-backend/src/test/java/com/rep
 
 # Historical PR 350 ledger identifier: public request digest prefixed with pr345-generation-.
 0ea128d29b3b62468e4ccfe7daabb9c0e56e4500:scripts/pr350-evidence/Pr345Job.java:generic-api-key:23
+
+# Staging configuration reads the Actions runtime token from the environment.
+5522ccc1e437d8e36ab494d39c230bdc814840b9:.github/workflows/staging-real-chain.yml:generic-api-key:63
+fa97a401462e0917d46301102af8716c6197cb66:.github/workflows/real-chain-smoke.yml:generic-api-key:702
