@@ -506,7 +506,9 @@ class ProductionConfigurationContractTest {
             "1907d4525bb09428d7b4fd6b7d8c90d9582891e0:repoguard-backend/src/test/java/com/repoguard/agent/common/SensitiveTextSanitizerTest.java:private-key:72",
             "c32da764242d4ff2ed8ebaae26bf2056a1696fff:repoguard-backend/src/test/java/com/repoguard/agent/review/config/DeclarativeRuleDryRunServiceTest.java:generic-api-key:110",
             "a313b628313b2f31fde7e160a5599477e423f432:repoguard-backend/src/test/java/com/repoguard/agent/review/config/DeclarativeRuleDryRunServiceTest.java:generic-api-key:110",
-            "0ea128d29b3b62468e4ccfe7daabb9c0e56e4500:scripts/pr350-evidence/Pr345Job.java:generic-api-key:23"
+            "0ea128d29b3b62468e4ccfe7daabb9c0e56e4500:scripts/pr350-evidence/Pr345Job.java:generic-api-key:23",
+            "5522ccc1e437d8e36ab494d39c230bdc814840b9:.github/workflows/staging-real-chain.yml:generic-api-key:63",
+            "fa97a401462e0917d46301102af8716c6197cb66:.github/workflows/real-chain-smoke.yml:generic-api-key:702"
         );
     }
 
