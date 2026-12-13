@@ -51,6 +51,10 @@ class LlmReviewContextBuilder {
 
     LlmReviewContext build(PullRequestDiff diff) {
         List<PullRequestChangedFile> files = diff == null || diff.files() == null ? List.of() : diff.files();
+        int contextBudget = properties.getMaxTotalChars();
+        if (files.size() == 1 && "README.md".equalsIgnoreCase(files.getFirst().filename())) {
+            contextBudget = Math.min(contextBudget, properties.getMaxReadmeChars());
+        }
         List<PullRequestChangedFile> prioritized = files.stream()
             .sorted(Comparator
                 .comparingInt(riskClassifier::priority)
@@ -94,7 +98,7 @@ class LlmReviewContextBuilder {
                 continue;
             }
             int nextChars = slice.numberedContent().length();
-            if (retainedChars + nextChars > properties.getMaxTotalChars()) {
+            if (retainedChars + nextChars > contextBudget) {
                 truncated = true;
                 continue;
             }
@@ -109,7 +113,7 @@ class LlmReviewContextBuilder {
             }
             for (LlmContextSlice slice : semanticContext.slices()) {
                 int nextChars = slice.numberedContent().length();
-                if (retainedChars + nextChars > properties.getMaxTotalChars()) {
+                if (retainedChars + nextChars > contextBudget) {
                     truncated = true;
                     continue;
                 }
@@ -122,7 +126,7 @@ class LlmReviewContextBuilder {
             rulePolicyContext(),
             limitations,
             truncated,
-            properties.getMaxTotalChars(),
+            contextBudget,
             properties.getMaxRelatedFiles(),
             semanticContext == null ? "" : semanticContext.summary()
         );

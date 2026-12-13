@@ -15,6 +15,11 @@ public class LlmReviewContextProperties {
     @Max(100_000)
     private int maxTotalChars = 24_000;
 
+    // The default leaves the global budget in effect.
+    @Min(4_096)
+    @Max(100_000)
+    private int maxReadmeChars = 100_000;
+
     @Min(512)
     @Max(20_000)
     private int maxSliceChars = 6_000;
@@ -63,6 +68,14 @@ public class LlmReviewContextProperties {
 
     public void setMaxTotalChars(int maxTotalChars) {
         this.maxTotalChars = maxTotalChars;
+    }
+
+    public int getMaxReadmeChars() {
+        return maxReadmeChars;
+    }
+
+    public void setMaxReadmeChars(int maxReadmeChars) {
+        this.maxReadmeChars = maxReadmeChars;
     }
 
     public int getMaxSliceChars() {

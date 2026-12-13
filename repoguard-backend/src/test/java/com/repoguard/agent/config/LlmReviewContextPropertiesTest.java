@@ -14,6 +14,7 @@ class LlmReviewContextPropertiesTest {
         LlmReviewContextProperties properties = new LlmReviewContextProperties();
 
         assertThat(properties.getMaxTotalChars()).isEqualTo(24_000);
+        assertThat(properties.getMaxReadmeChars()).isEqualTo(100_000);
         assertThat(properties.getMaxSliceChars()).isEqualTo(6_000);
         assertThat(properties.getMaxRelatedFiles()).isEqualTo(8);
         assertThat(properties.getMaxRulePolicies()).isEqualTo(20);
@@ -36,6 +37,8 @@ class LlmReviewContextPropertiesTest {
         assertThat(properties).isNotNull();
         assertThat(properties.getProperty("repoguard.review.llm-context.max-total-chars"))
             .isEqualTo("${REPOGUARD_LLM_CONTEXT_MAX_TOTAL_CHARS:24000}");
+        assertThat(properties.getProperty("repoguard.review.llm-context.max-readme-chars"))
+            .isEqualTo("${REPOGUARD_LLM_CONTEXT_MAX_README_CHARS:100000}");
         assertThat(properties.getProperty("repoguard.review.llm-context.max-slice-chars"))
             .isEqualTo("${REPOGUARD_LLM_CONTEXT_MAX_SLICE_CHARS:6000}");
         assertThat(properties.getProperty("repoguard.review.llm-context.max-related-files"))

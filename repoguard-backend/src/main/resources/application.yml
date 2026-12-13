@@ -116,6 +116,7 @@ repoguard:
       cache-ttl-seconds: ${REPOGUARD_REVIEW_CONTEXT_CACHE_TTL_SECONDS:600}
     llm-context:
       max-total-chars: ${REPOGUARD_LLM_CONTEXT_MAX_TOTAL_CHARS:24000}
+      max-readme-chars: ${REPOGUARD_LLM_CONTEXT_MAX_README_CHARS:100000}
       max-slice-chars: ${REPOGUARD_LLM_CONTEXT_MAX_SLICE_CHARS:6000}
       max-related-files: ${REPOGUARD_LLM_CONTEXT_MAX_RELATED_FILES:8}
       max-rule-policies: ${REPOGUARD_LLM_CONTEXT_MAX_RULE_POLICIES:20}
