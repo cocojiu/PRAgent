@@ -235,6 +235,22 @@ class IsolatedRealChainSmokeContractTest {
             [[ -z "$(calibrate_authorization 132 "$docs" 42)" ]]
             mysql_exec() { return 2; }
             if calibrate_authorization 11 "$docs" 42; then exit 5; fi
+            mysql_exec() {
+              [[ "$1" == *"task_id = 42 AND current_attempt = 1"* ]] || return 2
+              printf '%s' "$fixture_counts"
+            }
+            fixture_counts='2|2|1|1|0'
+            result=$(check_task_risk 132 42 INFO)
+            [[ "$result" == *"observe=2 capped_observe=1 high_or_critical=1 observe_blocking=0" ]]
+            if check_task_risk 132 42 HIGH; then exit 6; fi
+            fixture_counts='2|1|1|1|0'
+            check_task_risk 132 42 HIGH
+            fixture_counts='2|1|1|1|1'
+            if check_task_risk 132 42 INFO; then exit 7; fi
+            fixture_counts='0|0|0|0|0'
+            check_task_risk 11 42 INFO
+            fixture_counts=''
+            if check_task_risk 11 42 INFO; then exit 8; fi
             echo calibration_ok
             """;
         Process process = new ProcessBuilder("bash", "-c", checks, "test",

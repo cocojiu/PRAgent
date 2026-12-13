@@ -725,7 +725,7 @@ jobs:
         if: always() && github.event.action == 'staging-real-chain-review'
         run: |
           if [[ -f "$RUNNER_TEMP/staging-review.log" ]]; then
-            grep -E '^smoke_(usage|calibration|stop=|summary)[A-Za-z0-9_ =-]+$' "$RUNNER_TEMP/staging-review.log" >> "$GITHUB_STEP_SUMMARY" || true
+            grep -E '^smoke_(usage|calibration|risk|stop=|summary)[A-Za-z0-9_ =-]+$' "$RUNNER_TEMP/staging-review.log" >> "$GITHUB_STEP_SUMMARY" || true
           fi
       - name: Remove temporary containers and volumes
         if: always()

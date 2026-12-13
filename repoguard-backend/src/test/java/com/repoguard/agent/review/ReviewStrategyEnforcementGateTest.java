@@ -47,6 +47,27 @@ class ReviewStrategyEnforcementGateTest {
     }
 
     @Test
+    void mergedAuthorizationEvidenceKeepsSeverityWhileTaskRiskFollowsReleaseMode() {
+        var merged = new ReviewFindingSemanticDeduplicator().deduplicate(List.of(
+            finding("LLM", "RG-AUTH-001", "COMMENT", false, true),
+            finding("RULE", "RG-AUTH-001", "BLOCK", true, true)
+        ));
+        ReviewResult input = ReviewResult.completed(new ServerRiskAggregator().aggregate(merged), merged);
+        assertThat(input.riskLevel()).isEqualTo("HIGH");
+
+        ReviewResult observed = gate.apply(input, release(EnforcementMode.OBSERVE));
+        assertThat(observed.findings()).singleElement().satisfies(finding -> {
+            assertThat(finding.source()).isEqualTo("LLM+RULE");
+            assertThat(finding.severity()).isEqualTo("HIGH");
+            assertThat(finding.isBlocking()).isFalse();
+            assertThat(finding.policyReason()).contains("strategy_enforcement_cap_observe");
+        });
+        assertThat(observed.riskLevel()).isEqualTo("INFO");
+        assertThat(gate.apply(input, release(EnforcementMode.COMMENT)).riskLevel()).isEqualTo("MEDIUM");
+        assertThat(gate.apply(input, release(EnforcementMode.BLOCK)).riskLevel()).isEqualTo("HIGH");
+    }
+
+    @Test
     void commentReleaseCapsBlockButNeverPromotesObserve() {
         ReviewResult input = ReviewResult.completed(
             "HIGH",
