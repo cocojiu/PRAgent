@@ -128,7 +128,7 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="样本 / 分片" width="130">
+      <el-table-column label="清单样本 / 分片" width="130">
         <template #default="{ row }">{{ row.sampleCount }} / {{ row.fixedRegressionSamples }}+{{ row.rollingObservationSamples }}</template>
       </el-table-column>
       <el-table-column label="精确率 / 召回率" width="180">

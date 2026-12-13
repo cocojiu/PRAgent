@@ -1,28 +1,73 @@
 import { describe, expect, it } from "vitest";
 import { createApp } from "vue";
-import type { LlmEvaluationReport } from "@/types";
 import Metrics from "./components/LlmEvaluationReportMetrics.vue";
-import { evaluationRate, reportRate } from "./evaluationRate";
+import { evaluationRate, observedCount, reportRate } from "./evaluationRate";
 
 const emptyPredictions = {
-  sampleCount: 2, expectedFindings: 1, predictedFindings: 0,
+  sampleCount: 2, blockers: [], expectedFindings: 1, predictedFindings: 0,
   precision: 0, recall: 0, anchorRate: 0, duplicateRate: 0, parseFailureRate: 0
 };
+
+function checkReport(report: Record<string, unknown>, check: (host: HTMLDivElement) => void) {
+  const host = document.createElement("div");
+  const app = createApp(Metrics, { report });
+  try {
+    app.mount(host);
+    check(host);
+  } finally {
+    app.unmount();
+  }
+}
 
 describe("evaluation report rates", () => {
   it("renders the denominator explanation alongside execution failures", () => {
     const report = { ...emptyPredictions, id: 1, metrics: { transportFailures: 1, transportFailureRate: 0.5 } };
-    const host = document.createElement("div");
-    const app = createApp(Metrics, { report: report as LlmEvaluationReport });
-    app.mount(host);
-    try {
+    checkReport(report, host => {
       expect(host.textContent).toContain("没有样本产生发现");
       expect(host.textContent).toContain("无法计算 / 0.0%");
       expect(host.textContent).toContain("请核对失败记录");
       expect(host.textContent).toContain("1 / 50.0%");
-    } finally {
-      app.unmount();
-    }
+    });
+  });
+
+  it("uses the observed sample count for costs and reports mismatched splits", () => {
+    const report = {
+      ...emptyPredictions, sampleCount: 4, totalTokens: 123, totalCost: 0.03,
+      sourceRepositoryCount: 2, fixedRegressionSamples: 3, rollingObservationSamples: 1,
+      blockers: ["DATASET_SAMPLE_COUNT_MISMATCH:2/4", "DATASET_FIXED_SPLIT_COUNT_MISMATCH:1/3",
+        "DATASET_REPOSITORY_COUNT_MISMATCH:1/2", "DATASET_FINGERPRINT_MISMATCH"]
+    };
+    checkReport(report, host => {
+      expect(host.textContent).toContain("2 / 4");
+      expect(host.textContent).toContain("1 / 3");
+      expect(host.textContent).toContain("样本指纹与清单不一致");
+      expect(host.querySelectorAll("strong")).toHaveLength(3);
+      expect(host.textContent).toContain("61.5 / ¥0.015000（估算）");
+    });
+  });
+
+  it("does not infer a valid denominator from incomplete or conflicting evidence", () => {
+    const mismatch = "DATASET_SAMPLE_COUNT_MISMATCH:1/2";
+    expect(observedCount(2, undefined)).toBeUndefined();
+    expect(observedCount(2, [])).toBe(2);
+    expect(observedCount(2, [mismatch, mismatch])).toBeUndefined();
+    expect(observedCount(4, [mismatch])).toBeUndefined();
+    expect(observedCount(2, ["DATASET_SAMPLE_COUNT_MISMATCH:bad"])).toBeUndefined();
+    expect(observedCount(2, ["DATASET_SAMPLE_COUNT_MISMATCH:3/2"])).toBe(3);
+    expect(reportRate({ ...emptyPredictions, blockers: ["DATASET_SAMPLE_COUNT_MISMATCH:0/2"] },
+      "parseFailureRate")).toBe("无法计算");
+  });
+
+  it.each([
+    [0, 0, "无法计算 / 无法计算"],
+    [2, 0, "0.0 / 未计价或无可确认费用"],
+    [2, 0.000001, "0.0 / 低于 ¥0.000001（估算）"]
+  ] as const)("renders average usage for %i observations at cost %f", (sampleCount, totalCost, expected) => {
+    const report = { ...emptyPredictions, sampleCount, totalCost, totalTokens: 0 };
+    checkReport(report, host => {
+      expect(host.textContent).toContain(expected);
+      expect(host.textContent).not.toContain("¥0.000000");
+    });
   });
 
   it("distinguishes a missed positive from rates without predictions", () => {

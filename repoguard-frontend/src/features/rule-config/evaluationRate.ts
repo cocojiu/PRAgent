@@ -9,7 +9,19 @@ const bases = {
 } as const;
 
 type Metric = keyof typeof bases;
-type ReportCounts = Pick<LlmEvaluationReport, Metric | (typeof bases)[Metric]>;
+type ReportCounts = Pick<LlmEvaluationReport, Metric | (typeof bases)[Metric]> & { blockers?: string[] };
+
+// Stored counts come from the manifest. The evaluator records actual/declared pairs on mismatch.
+export function observedCount(declared: number, blockers: string[] | undefined, dimension = "SAMPLE") {
+  if (!Number.isSafeInteger(declared) || declared < 0 || !Array.isArray(blockers)) return undefined;
+  const prefix = `DATASET_${dimension}_COUNT_MISMATCH`;
+  const mismatches = blockers.filter(code => code === prefix || code.startsWith(`${prefix}:`));
+  if (!mismatches.length) return declared;
+  if (mismatches.length !== 1) return undefined;
+  const pair = /^(\d+)\/(\d+)$/.exec(mismatches[0]!.slice(prefix.length + 1));
+  if (!pair || Number(pair[2]) !== declared || !Number.isSafeInteger(Number(pair[1]))) return undefined;
+  return Number(pair[1]);
+}
 
 export function evaluationRate(value: number | undefined, base: number | undefined): string {
   if (base === undefined || !Number.isSafeInteger(base) || base < 0) return "未记录";
@@ -19,5 +31,8 @@ export function evaluationRate(value: number | undefined, base: number | undefin
 }
 
 export function reportRate(report: ReportCounts, metric: Metric): string {
-  return evaluationRate(report[metric], report[bases[metric]]);
+  const base = metric === "parseFailureRate"
+    ? observedCount(report.sampleCount, report.blockers)
+    : report[bases[metric]];
+  return evaluationRate(report[metric], base);
 }
