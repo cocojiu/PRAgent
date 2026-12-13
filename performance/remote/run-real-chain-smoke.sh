@@ -58,10 +58,19 @@ test "${github_token_length:-0}" -gt 0 && test "${llm_key_length:-0}" -gt 0 || {
 cumulative_tokens=0
 completed_tasks=0
 for specification in "$@"; do
-  IFS='|' read -r pr_number commit_sha branch_name sample_type <<<"$specification"
+  IFS='|' read -r pr_number commit_sha branch_name sample_type estimated_tokens <<<"$specification"
   if [ "$cumulative_tokens" -ge "$max_total_tokens" ]; then
     echo "smoke_stop=token_budget_reached cumulative_tokens=$cumulative_tokens"
     break
+  fi
+
+  if [ -n "$estimated_tokens" ]; then
+    [[ "$estimated_tokens" =~ ^[1-9][0-9]{0,8}$ ]] || exit 2
+    remaining=$((max_total_tokens - cumulative_tokens))
+    if (( estimated_tokens > remaining )); then
+      echo "smoke_stop=insufficient_estimated_budget pr=$pr_number remaining=$remaining estimate=$estimated_tokens"
+      break
+    fi
   fi
 
   payload="$(python3 - "$pr_number" "$commit_sha" "$branch_name" "$sample_type" <<'PY'
@@ -114,11 +123,27 @@ PY
     FROM review_task WHERE id = ${task_id};
   ")"
   echo "smoke_result=$result"
-  IFS='|' read -r _ _ _ _ llm_status llm_provider llm_model _ _ task_tokens _ _ changed_files findings <<<"$result"
+  IFS='|' read -r _ _ _ _ llm_status llm_provider llm_model prompt_tokens completion_tokens task_tokens _ _ changed_files findings <<<"$result"
   test "$llm_status" = "COMPLETED" || { echo "Real LLM review did not complete task_id=$task_id status=$llm_status" >&2; exit 1; }
   test -n "$llm_provider" && test -n "$llm_model" || { echo "LLM provider/model missing task_id=$task_id" >&2; exit 1; }
   test "${task_tokens:-0}" -gt 0 || { echo "LLM token usage missing task_id=$task_id" >&2; exit 1; }
   test "${changed_files:-0}" -gt 0 || { echo "Changed files missing task_id=$task_id" >&2; exit 1; }
+  if [ -n "$estimated_tokens" ]; then
+    echo "smoke_usage pr=$pr_number task=$task_id input=$prompt_tokens output=$completion_tokens total=$task_tokens estimate=$estimated_tokens findings=$findings"
+    if [ "$pr_number" = 132 ] && [ "$commit_sha" = c8bcd39760bf8ce75128873b61acf7793fe0b372 ]; then
+      hits="$(mysql_exec "
+        SELECT CONCAT_WS('|', COUNT(*), COUNT(CASE WHEN source = 'LLM' THEN 1 END)) FROM review_finding
+        WHERE task_id = ${task_id} AND current_attempt = 1
+          AND file_path = 'repoguard-backend/src/main/java/com/repoguard/agent/controller/EmergencyConfigController.java'
+          AND line_number = 11
+          AND rule_id REGEXP '(^|[^A-Za-z0-9_-])RG-AUTH-001([^A-Za-z0-9_-]|$)';
+      ")"
+      IFS="|" read -r hits llm_hits <<<"$hits"
+      echo "smoke_calibration pr=132 rule=RG-AUTH-001 line=11 matches=$hits llm_source=$llm_hits"
+      test "$hits" -gt 0 || { echo "Expected authorization rule anchor missing" >&2; exit 1; }
+    fi
+  fi
+
   if [ "$sample_type" = "risk" ]; then
     test "${findings:-0}" -gt 0 || { echo "Risk sample produced no findings task_id=$task_id" >&2; exit 1; }
   fi

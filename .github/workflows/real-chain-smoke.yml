@@ -659,6 +659,7 @@ jobs:
       COMPOSE_PROJECT_NAME: staging-review
       SMOKE_BACKEND_IMAGE: staging-backend:local
       SMOKE_BACKEND_PORT: 18081
+      SMOKE_CONTEXT_CHARS: 12000
       SMOKE_WORKER_ENABLED: ${{ github.event.action == 'staging-real-chain-review' }}
       REPOGUARD_SECURITY_ENCRYPTION_KEY_ID: staging-001
     steps:
@@ -710,11 +711,20 @@ jobs:
       - name: Run pinned review samples
         if: github.event.action == 'staging-real-chain-review'
         run: |
+          set -o pipefail
+          # Fifth field is observed usage from run 49108622334. Prioritize the positive control.
           export REPOGUARD_ADMIN_API_KEY="$SMOKE_ADMIN_API_KEY"
           bash performance/remote/run-real-chain-smoke.sh http://127.0.0.1:18081 "$(docker compose ps -q mysql)" "$COMPOSE_PROJECT_NAME" 25000 \
-            '11|9db67be5669fc43a1dc94fa680677c1ea26f1d6c|codex/e2e-smoke-small-20260621|small' \
-            '12|c12901123ad1d21a2d5591c41bce51fc9ce5e50a|codex/e2e-smoke-medium-20260621|medium' \
-            '132|c8bcd39760bf8ce75128873b61acf7793fe0b372|codex/e2e-smoke-risk-v2-20260731|risk'
+            '132|c8bcd39760bf8ce75128873b61acf7793fe0b372|codex/e2e-smoke-risk-v2-20260731|risk|8295' \
+            '12|c12901123ad1d21a2d5591c41bce51fc9ce5e50a|codex/e2e-smoke-medium-20260621|medium|8730' \
+            '11|9db67be5669fc43a1dc94fa680677c1ea26f1d6c|codex/e2e-smoke-small-20260621|small|8537' \
+            | tee "$RUNNER_TEMP/staging-review.log"
+      - name: Preserve staging usage and calibration
+        if: always() && github.event.action == 'staging-real-chain-review'
+        run: |
+          if [[ -f "$RUNNER_TEMP/staging-review.log" ]]; then
+            grep -E '^smoke_(usage|calibration|stop=|summary)[A-Za-z0-9_ =-]+$' "$RUNNER_TEMP/staging-review.log" >> "$GITHUB_STEP_SUMMARY" || true
+          fi
       - name: Remove temporary containers and volumes
         if: always()
         run: docker compose down -v --remove-orphans
