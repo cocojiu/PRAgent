@@ -313,6 +313,28 @@ class LlmReviewContextBuilderTest {
             .contains("[REPOSITORY_SEMANTIC_CONTEXT]", "OrderFacade.java", "[DIRECT_CALLER]");
     }
 
+    @Test
+    void limitsOnlyRootReadmeContextAndNeverExpandsTheGlobalBudget() {
+        LlmReviewContextProperties properties = new LlmReviewContextProperties();
+        properties.setMaxTotalChars(12_000);
+        PullRequestChangedFile readme = available("README.md", "Title", "@@ -0,0 +1 @@\n+Title");
+        PullRequestDiff docs = diff(List.of(readme));
+        RepositorySemanticContextProvider provider = mock(RepositorySemanticContextProvider.class);
+        when(provider.load(docs)).thenReturn(RepositorySemanticContext.empty("x".repeat(10_000)));
+        LlmReviewContextBuilder builder = new LlmReviewContextBuilder(null, properties, new DiffRiskClassifier(), provider);
+
+        assertThat(builder.build(docs).maxTotalChars()).isEqualTo(12_000);
+        properties.setMaxReadmeChars(6_144);
+        assertThat(builder.build(docs).renderFor(docs)).hasSize(6_144);
+        PullRequestChangedFile code = available("App.java", "class App {}", "@@ -0,0 +1 @@\n+class App {}");
+        assertThat(builder.build(diff(List.of(readme, code))).maxTotalChars()).isEqualTo(12_000);
+        assertThat(builder.build(diff(List.of(code))).maxTotalChars()).isEqualTo(12_000);
+        assertThat(builder.build(diff(List.of(available("docs/README.md", "Title", "+Title")))).maxTotalChars())
+            .isEqualTo(12_000);
+        properties.setMaxTotalChars(4_096);
+        assertThat(builder.build(docs).maxTotalChars()).isEqualTo(4_096);
+    }
+
     private PullRequestChangedFile available(String path, String content, String patch) {
         return new PullRequestChangedFile(
             path,

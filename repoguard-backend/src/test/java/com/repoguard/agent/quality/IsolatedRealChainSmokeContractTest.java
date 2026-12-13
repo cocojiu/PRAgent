@@ -245,6 +245,21 @@ class IsolatedRealChainSmokeContractTest {
         assertThat(output).contains("calibration_ok");
     }
 
+    @Test
+    void stagingEstimatesLeaveRoomForTheReadmeAfterObservedCodeUsage() throws IOException {
+        String workflow = read(".github/workflows/real-chain-smoke.yml");
+        assertThat(workflow).contains("SMOKE_README_CHARS: 6144", "\"$COMPOSE_PROJECT_NAME\" 25000");
+        assertThat(read("docker-compose.smoke.yml"))
+            .contains("REPOGUARD_LLM_CONTEXT_MAX_README_CHARS: ${SMOKE_README_CHARS:-100000}");
+        var estimates = java.util.regex.Pattern.compile("'(132|12|11)\\|[^']+\\|(\\d+)'").matcher(workflow)
+            .results().toList();
+        assertThat(estimates).extracting(match -> match.group(1)).containsExactly("132", "12", "11");
+        int[] tokens = estimates.stream().mapToInt(match -> Integer.parseInt(match.group(2))).toArray();
+        assertThat(tokens[0] + tokens[1] + tokens[2]).isLessThanOrEqualTo(25_000);
+        // Run 49115947418 stopped here. Run 49111894574 spent 5933 on README.
+        assertThat(tokens[2]).isBetween(5_933, 25_000 - 8_223 - 8_762);
+    }
+
     private static String read(String relativePath) throws IOException {
         return Files.readString(repositoryRoot().resolve(relativePath), StandardCharsets.UTF_8);
     }

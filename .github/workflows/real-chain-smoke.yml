@@ -660,6 +660,7 @@ jobs:
       SMOKE_BACKEND_IMAGE: staging-backend:local
       SMOKE_BACKEND_PORT: 18081
       SMOKE_CONTEXT_CHARS: 12000
+      SMOKE_README_CHARS: 6144
       SMOKE_WORKER_ENABLED: ${{ github.event.action == 'staging-real-chain-review' }}
       REPOGUARD_SECURITY_ENCRYPTION_KEY_ID: staging-001
     steps:
@@ -712,12 +713,13 @@ jobs:
         if: github.event.action == 'staging-real-chain-review'
         run: |
           set -o pipefail
-          # Fifth field is observed usage from run 49108622334. Prioritize the positive control.
+          # Code estimates round up the high-water marks of runs 49111894574 and 49115947418.
+          # README used 5933 in 49111894574. Reserve 7000 with the tighter context cap.
           export REPOGUARD_ADMIN_API_KEY="$SMOKE_ADMIN_API_KEY"
           bash performance/remote/run-real-chain-smoke.sh http://127.0.0.1:18081 "$(docker compose ps -q mysql)" "$COMPOSE_PROJECT_NAME" 25000 \
-            '132|c8bcd39760bf8ce75128873b61acf7793fe0b372|codex/e2e-smoke-risk-v2-20260731|risk|8295' \
-            '12|c12901123ad1d21a2d5591c41bce51fc9ce5e50a|codex/e2e-smoke-medium-20260621|medium|8730' \
-            '11|9db67be5669fc43a1dc94fa680677c1ea26f1d6c|codex/e2e-smoke-small-20260621|small|8537' \
+            '132|c8bcd39760bf8ce75128873b61acf7793fe0b372|codex/e2e-smoke-risk-v2-20260731|risk|8600' \
+            '12|c12901123ad1d21a2d5591c41bce51fc9ce5e50a|codex/e2e-smoke-medium-20260621|medium|8800' \
+            '11|9db67be5669fc43a1dc94fa680677c1ea26f1d6c|codex/e2e-smoke-small-20260621|small|7000' \
             | tee "$RUNNER_TEMP/staging-review.log"
       - name: Preserve staging usage and calibration
         if: always() && github.event.action == 'staging-real-chain-review'
