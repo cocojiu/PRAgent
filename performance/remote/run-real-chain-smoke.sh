@@ -41,7 +41,28 @@ calibrate_authorization() {
   fi
 }
 
-# Offline regression tests source the classifier with a stub mysql_exec.
+# Report current-attempt counts only; never print policy reasons or finding text.
+check_task_risk() {
+  local pr="$1" task="$2" level="$3" counts total observed capped severe violations
+  counts="$(mysql_exec "
+    SELECT CONCAT_WS('|', COUNT(*),
+      COUNT(CASE WHEN enforcement_mode = 'OBSERVE' THEN 1 END),
+      COUNT(CASE WHEN enforcement_mode = 'OBSERVE'
+        AND LOCATE('strategy_enforcement_cap_observe', policy_reason) > 0 THEN 1 END),
+      COUNT(CASE WHEN severity IN ('HIGH', 'CRITICAL') THEN 1 END),
+      COUNT(CASE WHEN enforcement_mode = 'OBSERVE' AND is_blocking = 1 THEN 1 END))
+    FROM review_finding WHERE task_id = ${task} AND current_attempt = 1;
+  ")" || return 1
+  [[ "$counts" =~ ^[0-9]+(\|[0-9]+){4}$ ]] || { echo "Invalid risk counts" >&2; return 1; }
+  IFS='|' read -r total observed capped severe violations <<<"$counts"
+  echo "smoke_risk pr=$pr level=$level findings=$total observe=$observed capped_observe=$capped high_or_critical=$severe observe_blocking=$violations"
+  if (( violations > 0 )) || [[ "$total" != 0 && "$total" == "$observed" && "$level" != INFO ]]; then
+    echo "Observation policy inconsistent with persisted review task_id=$task" >&2
+    return 1
+  fi
+}
+
+# Offline regression tests source the checks with a stub mysql_exec.
 if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 set -euo pipefail
 
@@ -167,13 +188,14 @@ PY
     FROM review_task WHERE id = ${task_id};
   ")"
   echo "smoke_result=$result"
-  IFS='|' read -r _ _ _ _ llm_status llm_provider llm_model prompt_tokens completion_tokens task_tokens _ _ changed_files findings <<<"$result"
+  IFS='|' read -r _ _ _ risk_level llm_status llm_provider llm_model prompt_tokens completion_tokens task_tokens _ _ changed_files findings <<<"$result"
   test "$llm_status" = "COMPLETED" || { echo "Real LLM review did not complete task_id=$task_id status=$llm_status" >&2; exit 1; }
   test -n "$llm_provider" && test -n "$llm_model" || { echo "LLM provider/model missing task_id=$task_id" >&2; exit 1; }
   test "${task_tokens:-0}" -gt 0 || { echo "LLM token usage missing task_id=$task_id" >&2; exit 1; }
   test "${changed_files:-0}" -gt 0 || { echo "Changed files missing task_id=$task_id" >&2; exit 1; }
   if [ -n "$estimated_tokens" ]; then
     echo "smoke_usage pr=$pr_number task=$task_id input=$prompt_tokens output=$completion_tokens total=$task_tokens estimate=$estimated_tokens findings=$findings"
+    check_task_risk "$pr_number" "$task_id" "$risk_level"
     calibrate_authorization "$pr_number" "$commit_sha" "$task_id"
   fi
 
