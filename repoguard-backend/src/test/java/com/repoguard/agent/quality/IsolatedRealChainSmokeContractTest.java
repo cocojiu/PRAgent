@@ -206,6 +206,45 @@ class IsolatedRealChainSmokeContractTest {
         assertThat(release.split("cancel-in-progress: false", -1).length - 1).isEqualTo(2);
     }
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    void stagingCalibrationSeparatesMergedSourcesAndRejectsFalsePositives() throws Exception {
+        String checks = """
+            set -euo pipefail
+            source "$1"
+            risk=c8bcd39760bf8ce75128873b61acf7793fe0b372
+            docs=9db67be5669fc43a1dc94fa680677c1ea26f1d6c
+            mysql_exec() {
+              [[ "$1" == *"task_id = 42 AND current_attempt = 1"* && "$1" == *"RG-AUTH-001"* ]] || return 2
+              if [[ "$pr" == 132 ]]; then
+                [[ "$1" == *"EmergencyConfigController.java'"*"line_number = 11"* ]] || return 2
+              else
+                [[ "$1" != *"file_path"* ]] || return 2
+              fi
+              printf '%s' "$rows"
+            }
+            rows=$'RULE\\nLLM\\nLLM+RULE\\nRULE+LLM\\nUNKNOWN'
+            result=$(calibrate_authorization 132 "$risk" 42)
+            [[ "$result" == *"line=11 matches=5 llm_source=1 rule_only=1 consensus=2 other=1" ]]
+            rows=LLM+RULE
+            [[ "$(calibrate_authorization 132 "$risk" 42)" == *"matches=1 llm_source=0 rule_only=0 consensus=1 other=0" ]]
+            if calibrate_authorization 11 "$docs" 42; then exit 3; fi
+            rows=''
+            if calibrate_authorization 132 "$risk" 42; then exit 4; fi
+            calibrate_authorization 11 "$docs" 42
+            [[ -z "$(calibrate_authorization 132 "$docs" 42)" ]]
+            mysql_exec() { return 2; }
+            if calibrate_authorization 11 "$docs" 42; then exit 5; fi
+            echo calibration_ok
+            """;
+        Process process = new ProcessBuilder("bash", "-c", checks, "test",
+            repositoryRoot().resolve("performance/remote/run-real-chain-smoke.sh").toString())
+            .redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(process.waitFor()).as(output).isZero();
+        assertThat(output).contains("calibration_ok");
+    }
+
     private static String read(String relativePath) throws IOException {
         return Files.readString(repositoryRoot().resolve(relativePath), StandardCharsets.UTF_8);
     }
