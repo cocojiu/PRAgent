@@ -2,7 +2,7 @@ import { createApp } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LlmEvaluationReport } from "@/types";
 import History from "./components/LlmEvaluationHistory.vue";
-import { checkExport, reportHistory, usageDelta } from "./evaluationHistory";
+import { blockerSummary, budgetHint, checkExport, reportHistory, usageDelta } from "./evaluationHistory";
 
 const report = (id: number, changes: Partial<LlmEvaluationReport> = {}) => ({
   id, model: "example", provider: "provider", datasetId: "fixed", datasetVersion: "v1",
@@ -10,6 +10,9 @@ const report = (id: number, changes: Partial<LlmEvaluationReport> = {}) => ({
   sampleCount: 2, blockers: [], totalCost: 0.1, totalTokens: 100, precision: 1, recall: 0,
   expectedFindings: 1, predictedFindings: 1, ...changes
 } as LlmEvaluationReport);
+
+const historyApp = (current: LlmEvaluationReport, reports: LlmEvaluationReport[]) =>
+  createApp(History, { current, reports });
 
 describe("evaluation history", () => {
   it("filters incomparable runs and orders by ID relative to the selection", () => {
@@ -25,7 +28,7 @@ describe("evaluation history", () => {
 
   it("shows the prior comparable run and treats unknown cost separately", () => {
     const host = document.createElement("div");
-    const app = createApp(History, { current: report(2, { totalTokens: 75, totalCost: 0 }), reports: [report(1)] });
+    const app = historyApp(report(2, { totalTokens: 75, totalCost: 0 }), [report(1)]);
     app.mount(host);
     try {
       expect(host.textContent).toContain("减少 25.0%");
@@ -56,6 +59,35 @@ describe("report export", () => {
 
   it("reports when Web Crypto is unavailable", async () => {
     vi.stubGlobal("crypto", {});
-    await expect(checkExport(data, 1, "json")).resolves.toBe(false);
+    await expect(checkExport(data, 1, "json")).rejects.toThrow("已取消下载");
   });
+});
+
+it("distinguishes legacy blockers from current measurements without changing release eligibility", () => {
+  const legacy = report(10, { blockers: ["TRANSPORT_FAILURE_RATE_ABOVE_5"] });
+  expect(blockerSummary(legacy)).toContain("无法复核");
+  expect(legacy.blockers).toEqual(["TRANSPORT_FAILURE_RATE_ABOVE_5"]);
+  for (const [rate, text] of [[0, "不一致"], [0.1, "超过"]] as const) {
+    legacy.metrics = { transportFailureRate: rate } as LlmEvaluationReport["metrics"];
+    expect(blockerSummary(legacy)).toContain(text);
+  }
+});
+
+it("compares configured limits and flags joint quality and usage regressions", () => {
+  const prior = report(9, { falsePositives: 0, totalTokens: 62401, codeRevision: "69856eb4" });
+  const current = report(10, { falsePositives: 3, totalTokens: 175278, totalCost: 0.495072, codeRevision: "fc536592" });
+  expect(budgetHint(current, 100000, 0.4)).toContain("Token和估算费用");
+  expect(budgetHint(current, 175278, 0.5)).toBe("");
+  expect(budgetHint(current, 175278, 0)).toContain("估算费用");
+  expect(budgetHint({ ...current, authorized: false }, 1, 1)).toBe("");
+  const host = document.createElement("div");
+  const app = historyApp(current, [prior, current]);
+  app.mount(host);
+  try {
+    expect(host.textContent).toContain("误报样本从 0 增至 3");
+    expect(host.textContent).toContain("112877 Token");
+    expect(host.textContent).toContain("69856eb4 → fc536592");
+  } finally {
+    app.unmount();
+  }
 });

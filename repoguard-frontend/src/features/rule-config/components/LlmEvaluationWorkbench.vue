@@ -43,6 +43,7 @@
         <strong>运行外部真实 PR 评估</strong>
         <span>数据目录必须由平台管理员预置在受控根目录下，系统不会上传或持久化源码。</span>
       </div>
+      <p v-if="selectedReport && !diagnosticMode" role="status">{{ budgetHint(selectedReport, runForm.maxTokens, runForm.maxCost) }}</p>
       <el-switch v-model="diagnosticMode" active-text="指定样本诊断（不生成质量报告）" />
       <el-input
         v-if="diagnosticMode" v-model="sampleIdsText" type="textarea"
@@ -179,7 +180,7 @@
 </template>
 
 <script setup lang="ts">
-import { checkExport } from "../evaluationHistory";
+import { blockerSummary, budgetHint, checkExport } from "../evaluationHistory";
 import LlmEvaluationHistory from "./LlmEvaluationHistory.vue";
 import { reportRate } from "../evaluationRate";
 import { selectedEvaluationSampleIds } from "../composables/useLlmModelReleaseCenter";
@@ -413,11 +414,11 @@ const reportDetailTitle = (report: LlmEvaluationReport) => {
   if (report.status === "PROVISIONAL") {
     const limitation = "小样本验收报告仅供观察、比较和导出，不能作为模型发布证据";
     return report.blockers.length
-      ? `${limitation}；当前质量阻断：${report.blockers.join("；")}`
+      ? `${limitation}；报告生成时的质量阻断：${blockerSummary(report)}`
       : limitation;
   }
   return report.blockers.length
-    ? report.blockers.join("；")
+    ? blockerSummary(report)
     : "报告满足当前质量门禁，可作为模型发布证据";
 };
 
@@ -428,17 +429,17 @@ const downloadReport = async (format: "json" | "html") => {
   exporting.value = true;
   try {
     const exported = await exportLlmEvaluationReport(report.id, format);
-    const verified = await checkExport(exported, report.id, format);
+    await checkExport(exported, report.id, format);
     if (disposed || selectedReport.value !== report) return;
-    if (!verified) ElMessage.warning("当前浏览器无法校验 SHA-256，下载内容未经本地校验");
-    const url = URL.createObjectURL(new Blob([exported.content], { type: format === "html" ? "text/html" : "application/json" }));
+    const urlApi = URL;
+    const url = urlApi.createObjectURL(new Blob([exported.content], { type: format === "html" ? "text/html" : "application/json" }));
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = `repoguard-evaluation-${exported.reportId}.${format}`;
     try {
       anchor.click();
     } finally {
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      window.setTimeout(() => urlApi.revokeObjectURL(url), 1000);
     }
   } catch (error) {
     if (!disposed) ElMessage.error(getErrorMessage(error, "评估报告导出失败"));
