@@ -2,6 +2,12 @@ name: Production Observability Inventory
 
 on:
   workflow_dispatch:
+    inputs:
+      capacity_only:
+        description: Check available resources and verify encrypted snapshot checksums only
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -28,7 +34,52 @@ jobs:
           deploy-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
           deploy-known-hosts: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
 
+      - name: Read production capacity and encrypted backup evidence
+        if: inputs.capacity_only
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || vars.DEPLOY_PATH }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_PATH" =~ ^/opt/repoguard(/[A-Za-z0-9_./-]*)?$ && "$DEPLOY_PATH" != *..* ]]
+          [[ "$DEPLOY_USER" =~ ^[A-Za-z0-9_.-]+$ ]]
+          ssh_args=(-i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" "${DEPLOY_USER}@${DEPLOY_HOST}")
+          ssh "${ssh_args[@]}" "cd '$DEPLOY_PATH' && python3 -" <<'CAPACITY'
+          from pathlib import Path
+          import shutil, subprocess
+          def output(*args):
+              return subprocess.check_output(args, text=True).strip()
+          docker = output("docker", "info", "--format", "{{.DockerRootDir}}")
+          for name, path in [("deploy", "."), ("temp", "/tmp"), ("docker", docker), ("containerd", "/var/lib/containerd")]:
+              if Path(path).exists():
+                  print("capacity_disk", name, "free_mib", shutil.disk_usage(path).free // 1048576)
+          mem = {line.split(":")[0]: int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()}
+          for key in ("MemTotal", "MemAvailable", "SwapFree"):
+              print("capacity_memory", key, "mib", mem[key] // 1024)
+          active = subprocess.run(["systemctl", "is-active", "--quiet", "repoguard-mysql-backup.timer"]).returncode
+          print("capacity_backup timer_active", active == 0)
+          for name in ("repoguard-backend", "repoguard-backend-worker", "repoguard-frontend"):
+              revision = output("docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', name)
+              if len(revision) != 40:
+                  import re
+                  image = output("docker", "inspect", "--format", "{{.Config.Image}}", name)
+                  tag = re.search(r":main-([a-f0-9]{12})$", image)
+                  print("capacity_tag", name, tag.group(1) if tag else "unknown")
+              print("capacity_revision", name, revision if len(revision) == 40 and all(c in "0123456789abcdef" for c in revision) else "unknown")
+          CAPACITY
+          export ENTRY="$RUNNER_TEMP/backup-entry.json"
+          # Run the existing read-only status and catalog commands. Never print the archive list.
+          ssh "${ssh_args[@]}" 'python3 - status' < scripts/scheduled-mysql-backup.py |
+            python3 -c 'import json,os,sys; s=json.load(sys.stdin); print("capacity_backup", s["status"], "age_seconds", s.get("ageSeconds"), "bytes", s.get("archive",{}).get("bytes"), "retained", s.get("retained")); json.dump(s.get("archive"),open(os.environ["ENTRY"],"w"))'
+          ssh "${ssh_args[@]}" 'python3 - catalog' < scripts/scheduled-mysql-backup.py |
+            python3 -c 'import json,os,sys; rows=json.load(sys.stdin); match=json.load(open(os.environ["ENTRY"])) in rows; print("capacity_backup checksum_verified",match); sys.exit(0 if match else 1)'
+
+
       - name: Inventory production observability
+        if: inputs.capacity_only == false
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
@@ -554,6 +605,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Verify live Grafana and Loki alert inventory
+        if: inputs.capacity_only == false
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
