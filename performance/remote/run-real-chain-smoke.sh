@@ -1,4 +1,48 @@
 #!/usr/bin/env bash
+
+# Classify persisted provenance only. A merged finding does not prove independent detection.
+calibrate_authorization() {
+  local pr="$1" sha="$2" task="$3" anchor='' sources source
+  local matches=0 rule_only=0 llm_only=0 consensus=0 other=0
+  case "$pr:$sha" in
+    132:c8bcd39760bf8ce75128873b61acf7793fe0b372)
+      anchor="AND file_path = 'repoguard-backend/src/main/java/com/repoguard/agent/controller/EmergencyConfigController.java'
+              AND line_number = 11" ;;
+    11:9db67be5669fc43a1dc94fa680677c1ea26f1d6c) ;; # README-only negative control
+    *) return 0 ;;
+  esac
+
+  sources="$(mysql_exec "
+    SELECT COALESCE(NULLIF(source, ''), 'UNKNOWN') FROM review_finding
+    WHERE task_id = ${task} AND current_attempt = 1
+      $anchor
+      AND rule_id REGEXP '(^|[^A-Za-z0-9_-])RG-AUTH-001([^A-Za-z0-9_-]|$)';
+  ")" || return 1
+  while IFS= read -r source; do
+    case "$source" in
+      '') continue ;;
+      RULE) ((++rule_only)) ;;
+      LLM) ((++llm_only)) ;;
+      LLM+RULE|RULE+LLM) ((++consensus)) ;;
+      *) ((++other)) ;;
+    esac
+    ((++matches))
+  done <<<"$sources"
+
+  local label="pr=$pr rule=RG-AUTH-001"
+  if [[ "$pr" == 132 ]]; then label+=" line=11"; fi
+  echo "smoke_calibration $label matches=$matches llm_source=$llm_only rule_only=$rule_only consensus=$consensus other=$other"
+  if [[ "$pr" == 132 && "$matches" == 0 ]]; then
+    echo "Expected authorization rule anchor missing" >&2
+    return 1
+  elif [[ "$pr" == 11 && "$matches" != 0 ]]; then
+    echo "Unexpected authorization finding on README sample" >&2
+    return 1
+  fi
+}
+
+# Offline regression tests source the classifier with a stub mysql_exec.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 set -euo pipefail
 
 base_url="${1:-}"
@@ -130,18 +174,7 @@ PY
   test "${changed_files:-0}" -gt 0 || { echo "Changed files missing task_id=$task_id" >&2; exit 1; }
   if [ -n "$estimated_tokens" ]; then
     echo "smoke_usage pr=$pr_number task=$task_id input=$prompt_tokens output=$completion_tokens total=$task_tokens estimate=$estimated_tokens findings=$findings"
-    if [ "$pr_number" = 132 ] && [ "$commit_sha" = c8bcd39760bf8ce75128873b61acf7793fe0b372 ]; then
-      hits="$(mysql_exec "
-        SELECT CONCAT_WS('|', COUNT(*), COUNT(CASE WHEN source = 'LLM' THEN 1 END)) FROM review_finding
-        WHERE task_id = ${task_id} AND current_attempt = 1
-          AND file_path = 'repoguard-backend/src/main/java/com/repoguard/agent/controller/EmergencyConfigController.java'
-          AND line_number = 11
-          AND rule_id REGEXP '(^|[^A-Za-z0-9_-])RG-AUTH-001([^A-Za-z0-9_-]|$)';
-      ")"
-      IFS="|" read -r hits llm_hits <<<"$hits"
-      echo "smoke_calibration pr=132 rule=RG-AUTH-001 line=11 matches=$hits llm_source=$llm_hits"
-      test "$hits" -gt 0 || { echo "Expected authorization rule anchor missing" >&2; exit 1; }
-    fi
+    calibrate_authorization "$pr_number" "$commit_sha" "$task_id"
   fi
 
   if [ "$sample_type" = "risk" ]; then
