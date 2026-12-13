@@ -131,11 +131,11 @@
       <el-table-column label="样本 / 分片" width="130">
         <template #default="{ row }">{{ row.sampleCount }} / {{ row.fixedRegressionSamples }}+{{ row.rollingObservationSamples }}</template>
       </el-table-column>
-      <el-table-column label="Precision / Recall" width="160">
-        <template #default="{ row }">{{ percent(row.precision) }} / {{ percent(row.recall) }}</template>
+      <el-table-column label="精确率 / 召回率" width="180">
+        <template #default="{ row }">{{ reportRate(row, 'precision') }} / {{ reportRate(row, 'recall') }}</template>
       </el-table-column>
-      <el-table-column label="锚点 / 重复 / 解析失败" width="205">
-        <template #default="{ row }">{{ percent(row.anchorRate) }} / {{ percent(row.duplicateRate) }} / {{ percent(row.parseFailureRate) }}</template>
+      <el-table-column label="锚点 / 重复 / 解析失败" width="245">
+        <template #default="{ row }">{{ reportRate(row, 'anchorRate') }} / {{ reportRate(row, 'duplicateRate') }} / {{ reportRate(row, 'parseFailureRate') }}</template>
       </el-table-column>
       <el-table-column label="门禁" width="110">
         <template #default="{ row }">
@@ -178,6 +178,7 @@
 </template>
 
 <script setup lang="ts">
+import { reportRate } from "../evaluationRate";
 import { selectedEvaluationSampleIds } from "../composables/useLlmModelReleaseCenter";
 import LlmEvaluationReportMetrics from "./LlmEvaluationReportMetrics.vue";
 import { estimatedCostText } from "@/utils/estimatedCost";
@@ -451,7 +452,6 @@ const transitionLifecycle = async (action: "FREEZE" | "REVOKE_AUTHORIZATION" | "
   }
 };
 
-const percent = (value: number) => `${(Number(value ?? 0) * 100).toFixed(1)}%`;
 const formatDate = (value?: string) => value ? new Date(value).toLocaleString() : "";
 const lifecycleTag = (status: string) => {
   if (status === "ACTIVE") return "success";

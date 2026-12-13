@@ -114,7 +114,7 @@
             :closable="false"
           >
             <template #default>
-              <span>Precision {{ percent(selectedReport.precision) }} · Recall {{ percent(selectedReport.recall) }} · P95 {{ selectedReport.metrics.p95LatencyMs }} ms</span>
+              <span>Precision {{ reportRate(selectedReport, 'precision') }} · Recall {{ reportRate(selectedReport, 'recall') }} · P95 {{ selectedReport.metrics.p95LatencyMs }} ms</span>
             </template>
           </el-alert>
         </el-collapse-item>
@@ -292,6 +292,7 @@
 </template>
 
 <script setup lang="ts">
+import { reportRate } from "../evaluationRate";
 import { computed, onMounted, ref } from "vue";
 import { ElMessageBox } from "element-plus/es/components/message-box/index.mjs";
 import { canManage, currentUser } from "@/stores/authState";
