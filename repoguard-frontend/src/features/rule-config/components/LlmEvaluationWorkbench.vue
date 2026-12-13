@@ -7,8 +7,8 @@
       </div>
       <div class="evaluation-actions">
         <el-button :loading="loading" @click="loadReports">刷新报告</el-button>
-        <el-button v-if="selectedReport" @click="downloadReport('json')">导出 JSON</el-button>
-        <el-button v-if="selectedReport" @click="downloadReport('html')">导出 HTML</el-button>
+        <el-button v-if="selectedReport && selectedReport.lifecycleStatus !== 'DELETED'" :disabled="exporting" @click="downloadReport('json')">导出 JSON</el-button>
+        <el-button v-if="selectedReport && selectedReport.lifecycleStatus !== 'DELETED'" :disabled="exporting" @click="downloadReport('html')">导出 HTML</el-button>
         <el-button
           v-if="selectedReport && selectedReport.lifecycleStatus !== 'FROZEN' && selectedReport.lifecycleStatus !== 'DELETED'"
           type="warning"
@@ -173,11 +173,14 @@
         </span>
       </template>
     </el-alert>
+    <LlmEvaluationHistory v-if="selectedReport" :current="selectedReport" :reports="reports" />
     <LlmEvaluationReportMetrics v-if="selectedReport" :report="selectedReport" />
   </section>
 </template>
 
 <script setup lang="ts">
+import { checkExport } from "../evaluationHistory";
+import LlmEvaluationHistory from "./LlmEvaluationHistory.vue";
 import { reportRate } from "../evaluationRate";
 import { selectedEvaluationSampleIds } from "../composables/useLlmModelReleaseCenter";
 import LlmEvaluationReportMetrics from "./LlmEvaluationReportMetrics.vue";
@@ -418,18 +421,29 @@ const reportDetailTitle = (report: LlmEvaluationReport) => {
     : "报告满足当前质量门禁，可作为模型发布证据";
 };
 
+const exporting = ref(false);
 const downloadReport = async (format: "json" | "html") => {
-  if (!selectedReport.value) return;
+  const report = selectedReport.value;
+  if (!report || report.lifecycleStatus === "DELETED" || exporting.value) return;
+  exporting.value = true;
   try {
-    const exported = await exportLlmEvaluationReport(selectedReport.value.id, format);
+    const exported = await exportLlmEvaluationReport(report.id, format);
+    const verified = await checkExport(exported, report.id, format);
+    if (disposed || selectedReport.value !== report) return;
+    if (!verified) ElMessage.warning("当前浏览器无法校验 SHA-256，下载内容未经本地校验");
     const url = URL.createObjectURL(new Blob([exported.content], { type: format === "html" ? "text/html" : "application/json" }));
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = `repoguard-evaluation-${exported.reportId}.${format}`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    try {
+      anchor.click();
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, "评估报告导出失败"));
+    if (!disposed) ElMessage.error(getErrorMessage(error, "评估报告导出失败"));
+  } finally {
+    exporting.value = false;
   }
 };
 
