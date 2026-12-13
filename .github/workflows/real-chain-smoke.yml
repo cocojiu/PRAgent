@@ -2,7 +2,7 @@ name: Real Chain Smoke
 
 on:
   repository_dispatch:
-    types: [staging-real-chain-preflight, staging-real-chain-review]
+    types: [staging-real-chain-preflight, staging-real-chain-review, staging-model-control]
   workflow_dispatch:
     inputs:
       pause_grafana:
@@ -649,8 +649,34 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+  model-control:
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.event.action == 'staging-model-control'
+    environment: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Compare independent model responses without project rules
+        working-directory: repoguard-backend
+        env:
+          REPOGUARD_MODEL_CONTROL: ${{ github.event.action }}
+          STAGING_LLM_API_KEY: ${{ secrets.STAGING_LLM_API_KEY }}
+        run: |
+          set -eo pipefail
+          bash mvnw -B -Dtest=ModelOnlyAuthorizationTest test | tee "$RUNNER_TEMP/model-control.log"
+          grep -E '^model_control guarded=(true|false) findings=[0-9]+ access_matches=[0-9]+ tokens=[0-9]+ cumulative=[0-9]+$' "$RUNNER_TEMP/model-control.log" >> "$GITHUB_STEP_SUMMARY"
+
   staging:
-    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.event.action != 'staging-model-control'
     environment: staging
     runs-on: ubuntu-latest
     timeout-minutes: 45
