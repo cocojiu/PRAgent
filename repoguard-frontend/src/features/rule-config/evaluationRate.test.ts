@@ -8,20 +8,26 @@ const emptyPredictions = {
   precision: 0, recall: 0, anchorRate: 0, duplicateRate: 0, parseFailureRate: 0
 };
 
+function checkReport(report: Record<string, unknown>, check: (host: HTMLDivElement) => void) {
+  const host = document.createElement("div");
+  const app = createApp(Metrics, { report });
+  try {
+    app.mount(host);
+    check(host);
+  } finally {
+    app.unmount();
+  }
+}
+
 describe("evaluation report rates", () => {
   it("renders the denominator explanation alongside execution failures", () => {
     const report = { ...emptyPredictions, id: 1, metrics: { transportFailures: 1, transportFailureRate: 0.5 } };
-    const host = document.createElement("div");
-    const app = createApp(Metrics, { report });
-    app.mount(host);
-    try {
+    checkReport(report, host => {
       expect(host.textContent).toContain("没有样本产生发现");
       expect(host.textContent).toContain("无法计算 / 0.0%");
       expect(host.textContent).toContain("请核对失败记录");
       expect(host.textContent).toContain("1 / 50.0%");
-    } finally {
-      app.unmount();
-    }
+    });
   });
 
   it("uses the observed sample count for costs and reports mismatched splits", () => {
@@ -31,18 +37,13 @@ describe("evaluation report rates", () => {
       blockers: ["DATASET_SAMPLE_COUNT_MISMATCH:2/4", "DATASET_FIXED_SPLIT_COUNT_MISMATCH:1/3",
         "DATASET_REPOSITORY_COUNT_MISMATCH:1/2", "DATASET_FINGERPRINT_MISMATCH"]
     };
-    const host = document.createElement("div");
-    const app = createApp(Metrics, { report });
-    app.mount(host);
-    try {
+    checkReport(report, host => {
       expect(host.textContent).toContain("2 / 4");
       expect(host.textContent).toContain("1 / 3");
       expect(host.textContent).toContain("样本指纹与清单不一致");
       expect(host.querySelectorAll("strong")).toHaveLength(3);
       expect(host.textContent).toContain("61.5 / ¥0.015000（估算）");
-    } finally {
-      app.unmount();
-    }
+    });
   });
 
   it("does not infer a valid denominator from incomplete or conflicting evidence", () => {
@@ -62,15 +63,11 @@ describe("evaluation report rates", () => {
     [2, 0, "0.0 / 未计价或无可确认费用"],
     [2, 0.000001, "0.0 / 低于 ¥0.000001（估算）"]
   ] as const)("renders average usage for %i observations at cost %f", (sampleCount, totalCost, expected) => {
-    const host = document.createElement("div");
-    const app = createApp(Metrics, { report: { ...emptyPredictions, sampleCount, totalCost, totalTokens: 0 } });
-    app.mount(host);
-    try {
+    const report = { ...emptyPredictions, sampleCount, totalCost, totalTokens: 0 };
+    checkReport(report, host => {
       expect(host.textContent).toContain(expected);
       expect(host.textContent).not.toContain("¥0.000000");
-    } finally {
-      app.unmount();
-    }
+    });
   });
 
   it("distinguishes a missed positive from rates without predictions", () => {
