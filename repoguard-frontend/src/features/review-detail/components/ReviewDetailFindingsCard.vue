@@ -32,7 +32,7 @@
     <div v-else-if="renderedFindings.length" class="finding-list">
       <section v-for="(finding, index) in renderedFindings" :key="`${finding.file}-${finding.line}-${index}`" class="finding-item">
         <div class="finding-head">
-          <span :class="`risk-pill ${finding.severity}`">{{ riskText(finding.severity) }}</span>
+          <span :class="`risk-pill ${finding.severity}`">严重度 · {{ riskText(finding.severity) }}</span>
           <code>{{ finding.file }}</code>
           <span class="line-badge">L{{ finding.line ?? "-" }}</span>
           <span v-if="finding.source" class="source-pill">{{ findingSourceText(finding.source) }}</span>
@@ -45,7 +45,9 @@
           <span v-if="finding.confidence" :class="`confidence-pill ${confidenceClass(finding.confidence)}`">
             {{ confidenceText(finding.confidence) }}
           </span>
-          <span v-if="finding.isBlocking" class="blocking-pill">阻断建议</span>
+          <span :class="finding.isBlocking ? 'blocking-pill' : 'dimension-pill'">
+            {{ findingPolicyText(finding.enforcementMode, finding.isBlocking) }}
+          </span>
           <span v-if="finding.reviewDimension" class="dimension-pill">
             {{ reviewDimensionText(finding.reviewDimension) }}
           </span>
@@ -140,6 +142,7 @@
 </template>
 
 <script setup lang="ts">
+import { findingPolicyText } from "@/utils/risk";
 import { formatDateTime } from "@/utils/dateTime";
 import { computed, watch } from "vue";
 import { RefreshCw } from "@lucide/vue";
@@ -207,7 +210,7 @@ const reviewDimensionText = (dimension?: string) => {
 };
 
 const findingSourceText = (source?: string) => {
-  const labels: Record<string, string> = { RULE: "规则", LLM: "LLM", SARIF: "SARIF" };
+  const labels: Record<string, string> = { RULE: "规则", LLM: "LLM", "LLM+RULE": "模型与规则共同命中", "RULE+LLM": "模型与规则共同命中", SARIF: "SARIF" };
   return source ? labels[source.toUpperCase()] ?? source : "未知来源";
 };
 

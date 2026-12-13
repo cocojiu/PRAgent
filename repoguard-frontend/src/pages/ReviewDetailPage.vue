@@ -21,7 +21,7 @@
           <div class="detail-title-row">
             <h1>PR #{{ selectedTask.prNumber }} - {{ selectedTask.title }}</h1>
             <span :class="`status-pill ${statusClass(selectedTask.status)}`">{{ statusText(selectedTask.status) }}</span>
-            <span :class="`risk-pill ${selectedTask.riskLevel}`">{{ riskText(selectedTask.riskLevel) }}</span>
+            <span :class="`risk-pill ${selectedTask.riskLevel}`">任务风险 · {{ riskText(selectedTask.riskLevel) }}</span>
             <el-tooltip :content="assessmentStatusDescription(selectedTask.assessmentStatus)" placement="top">
               <span :class="`status-pill ${assessmentStatusClass(selectedTask.assessmentStatus)}`">
                 {{ assessmentStatusText(selectedTask.assessmentStatus) }}
