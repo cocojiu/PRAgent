@@ -2,14 +2,10 @@ package com.repoguard.agent.config;
 
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import lombok.Getter;
-import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 import org.springframework.validation.annotation.Validated;
 
-@Getter
-@Setter
 @Component
 @Validated
 @ConfigurationProperties(prefix = "repoguard.review.llm-context")
@@ -65,4 +61,82 @@ public class LlmReviewContextProperties {
     @Min(10)
     @Max(86_400)
     private long semanticIndexCacheTtlSeconds = 900;
+
+    public int getMaxTotalChars() { return maxTotalChars; }
+
+    public void setMaxTotalChars(int maxTotalChars) {
+        this.maxTotalChars = maxTotalChars;
+    }
+
+    public int getMaxReadmeChars() { return maxReadmeChars; }
+
+    public void setMaxReadmeChars(int maxReadmeChars) {
+        this.maxReadmeChars = maxReadmeChars;
+    }
+
+    public int getMaxSliceChars() { return maxSliceChars; }
+
+    public void setMaxSliceChars(int maxSliceChars) {
+        this.maxSliceChars = maxSliceChars;
+    }
+
+    public int getMaxRelatedFiles() { return maxRelatedFiles; }
+
+    public void setMaxRelatedFiles(int maxRelatedFiles) {
+        this.maxRelatedFiles = maxRelatedFiles;
+    }
+
+    public int getMaxRulePolicies() { return maxRulePolicies; }
+
+    public void setMaxRulePolicies(int maxRulePolicies) {
+        this.maxRulePolicies = maxRulePolicies;
+    }
+
+    public int getMaxRuleTextChars() { return maxRuleTextChars; }
+
+    public void setMaxRuleTextChars(int maxRuleTextChars) {
+        this.maxRuleTextChars = maxRuleTextChars;
+    }
+
+    public boolean isSemanticIndexEnabled() { return semanticIndexEnabled; }
+
+    public void setSemanticIndexEnabled(boolean semanticIndexEnabled) {
+        this.semanticIndexEnabled = semanticIndexEnabled;
+    }
+
+    public int getSemanticIndexMaxFiles() { return semanticIndexMaxFiles; }
+
+    public void setSemanticIndexMaxFiles(int semanticIndexMaxFiles) {
+        this.semanticIndexMaxFiles = semanticIndexMaxFiles;
+    }
+
+    public int getSemanticIndexMaxFileBytes() { return semanticIndexMaxFileBytes; }
+
+    public void setSemanticIndexMaxFileBytes(int semanticIndexMaxFileBytes) {
+        this.semanticIndexMaxFileBytes = semanticIndexMaxFileBytes;
+    }
+
+    public int getSemanticIndexMaxTotalBytes() { return semanticIndexMaxTotalBytes; }
+
+    public void setSemanticIndexMaxTotalBytes(int semanticIndexMaxTotalBytes) {
+        this.semanticIndexMaxTotalBytes = semanticIndexMaxTotalBytes;
+    }
+
+    public long getSemanticIndexTimeoutMs() { return semanticIndexTimeoutMs; }
+
+    public void setSemanticIndexTimeoutMs(long semanticIndexTimeoutMs) {
+        this.semanticIndexTimeoutMs = semanticIndexTimeoutMs;
+    }
+
+    public long getSemanticIndexCacheMaximumSize() { return semanticIndexCacheMaximumSize; }
+
+    public void setSemanticIndexCacheMaximumSize(long semanticIndexCacheMaximumSize) {
+        this.semanticIndexCacheMaximumSize = semanticIndexCacheMaximumSize;
+    }
+
+    public long getSemanticIndexCacheTtlSeconds() { return semanticIndexCacheTtlSeconds; }
+
+    public void setSemanticIndexCacheTtlSeconds(long semanticIndexCacheTtlSeconds) {
+        this.semanticIndexCacheTtlSeconds = semanticIndexCacheTtlSeconds;
+    }
 }
