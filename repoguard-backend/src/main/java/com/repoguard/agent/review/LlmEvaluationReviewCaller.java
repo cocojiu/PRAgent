@@ -1,7 +1,6 @@
 package com.repoguard.agent.review;
 
 import com.repoguard.agent.entity.ReviewTask;
-import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
 import java.util.Objects;
 
 /** Routes evaluation-only review and verification calls through a shared hard budget. */
@@ -44,7 +43,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
             snapshot.estimatedAmount(), result.executionProvenance(), snapshot);
     }
 
-    private final java.util.function.Consumer<Truncation> limits;
+    private final LlmPullRequestReviewer.TruncationListener limits;
 
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
         LlmEvaluationBudget budget) {
@@ -52,7 +51,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     }
 
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
-        LlmEvaluationBudget budget, java.util.function.Consumer<Truncation> limits) {
+        LlmEvaluationBudget budget, LlmPullRequestReviewer.TruncationListener limits) {
         this.limits = limits;
         this.reviewer = Objects.requireNonNull(reviewer, "reviewer");
         this.promptBuilder = Objects.requireNonNull(promptBuilder, "promptBuilder");
@@ -63,7 +62,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
         return (usage, reason, limit, thinking) -> {
             recordUsage(usage);
             if (limits != null && reason != null)
-                limits.accept(new Truncation(stage, reason, limit, thinking, usage.completionTokens()));
+                limits.record(stage, reason, limit, thinking, usage.completionTokens());
         };
     }
 

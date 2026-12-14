@@ -2,7 +2,6 @@ package com.repoguard.agent.review;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.repoguard.agent.review.quality.LlmModelReleaseService;
-import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
 import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.external.ExternalCallErrorClassifier;
 import com.repoguard.agent.external.ExternalCallException;
@@ -159,8 +158,13 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
         return reviewForEvaluation(task, diff, deadline, provider, model, budget, null);
     }
 
+    @FunctionalInterface
+    public interface TruncationListener {
+        void record(String stage, String reason, int outputLimit, Integer thinkingBudget, Integer completionTokens);
+    }
+
     public ReviewResult reviewForEvaluation(ReviewTask task, PullRequestDiff diff, ReviewDeadline deadline,
-        String provider, String model, LlmEvaluationBudget budget, java.util.function.Consumer<Truncation> limits) {
+        String provider, String model, LlmEvaluationBudget budget, TruncationListener limits) {
         ReviewPolicySettings settings = evaluationSettings(task, provider, model);
         var caller = new LlmEvaluationReviewCaller(this, promptBuilder, budget, limits);
         try {

@@ -70,7 +70,8 @@ public class LlmEvaluationPreviewRunner {
             sample.prNumber(), sample.headSha(), files);
         ReviewResult result = budget == null
             ? reviewer.reviewForEvaluation(task, diff, deadline, provider, model)
-            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, limits);
+            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, limits == null ? null :
+                (stage, reason, limit, thinking, output) -> limits.accept(new Truncation(stage, reason, limit, thinking, output)));
         return observation(sample, result);
     }
 

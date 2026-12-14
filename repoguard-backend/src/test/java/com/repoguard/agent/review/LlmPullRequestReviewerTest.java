@@ -822,7 +822,7 @@ class LlmPullRequestReviewerTest {
             var limits = new java.util.concurrent.CopyOnWriteArrayList<Truncation>();
             if (exceedsBudget) {
                 assertThatThrownBy(() -> reviewer(provider, rules, null, null).reviewForEvaluation(task, diff,
-                    ReviewDeadline.unlimited(), "openai", "gpt-test", budget, limits::add))
+                    ReviewDeadline.unlimited(), "openai", "gpt-test", budget, collectLimits(limits)))
                     .isInstanceOfSatisfying(LlmEvaluationBudget.BudgetExceededException.class, failure -> {
                         assertThat(failure.tokens()).isEqualTo(100020);
                         assertThat(failure.snapshot().cachedInputTokens()).isEqualTo(40);
@@ -833,7 +833,7 @@ class LlmPullRequestReviewerTest {
                 return;
             }
             var result = reviewer(provider, rules, null, null).reviewForEvaluation(task, diff,
-                ReviewDeadline.unlimited(), "openai", "gpt-test", budget, limits::add);
+                ReviewDeadline.unlimited(), "openai", "gpt-test", budget, collectLimits(limits));
             assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20));
             assertThat(result.statusDetail()).contains("llmFailureCategories=llm_response_truncated")
                 .doesNotContain("private partial output");
@@ -888,13 +888,18 @@ class LlmPullRequestReviewerTest {
         assertThat(incomplete.llmEstimatedCost()).isNull();
     }
 
+    private LlmPullRequestReviewer.TruncationListener collectLimits(List<Truncation> limits) {
+        return (stage, reason, limit, thinking, output) ->
+            limits.add(new Truncation(stage, reason, limit, thinking, output));
+    }
+
     @Test
     void chunkAndVerificationTruncationsUseSeparateStageLabels() {
         var mock = org.mockito.Mockito.mock(LlmPullRequestReviewer.class);
         var settings = llmSettings();
         var limits = new java.util.ArrayList<Truncation>();
         var caller = new LlmEvaluationReviewCaller(mock, new LlmReviewPromptBuilder(),
-            new LlmEvaluationBudget(100000, BigDecimal.ONE), limits::add);
+            new LlmEvaluationBudget(100000, BigDecimal.ONE), collectLimits(limits));
         var task = new ReviewTask();
         var diff = new PullRequestDiff("demo", "repo", 67, List.of());
         var ctx = new LlmReviewPromptBuilder().buildContext(diff);
