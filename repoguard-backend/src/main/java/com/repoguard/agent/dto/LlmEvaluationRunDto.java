@@ -43,7 +43,15 @@ public record LlmEvaluationRunDto(
 
     public record SampleDiagnostic(String sampleId, String status, String failureCode,
         long totalTokens, BigDecimal estimatedCost, String usageSource, String costSource,
-        LlmUsageCostSnapshot costSnapshot) {
+        LlmUsageCostSnapshot costSnapshot, Boolean expectedFinding, Boolean predictedFinding,
+        Long ruleFindingCount, Long llmFindingCount) {
+        public SampleDiagnostic(String sampleId, String status, String failureCode,
+            long totalTokens, BigDecimal estimatedCost, String usageSource, String costSource,
+            LlmUsageCostSnapshot costSnapshot) {
+            this(sampleId, status, failureCode, totalTokens, estimatedCost, usageSource, costSource,
+                costSnapshot, null, null, null, null);
+        }
+
         public SampleDiagnostic(String sampleId, String status, String failureCode,
             long totalTokens, BigDecimal estimatedCost, String usageSource, String costSource) {
             this(sampleId, status, failureCode, totalTokens, estimatedCost, usageSource, costSource, null);

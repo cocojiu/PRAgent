@@ -89,6 +89,17 @@ class JdbcLlmEvaluationRunStoreTest {
         var updated = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null,
             new LlmEvaluationObservation("case-1", "java", false, "NONE", false, "NONE", true,
                 "", true, 1, 3, new BigDecimal("0.01")));
+        var sample = updated.samples().getFirst();
+        assertThat(sample.expectedFinding()).isFalse();
+        assertThat(sample.predictedFinding()).isFalse();
+        assertThat(sample.ruleFindingCount()).isZero();
+        assertThat(sample.llmFindingCount()).isZero();
+        assertThat(updated.samples().get(1).predictedFinding()).isNull();
+        var failure = LlmEvaluationDiagnostics.update(initial, "case-1", "FAILED", "PARSE_FAILED",
+            new LlmEvaluationObservation("case-1", "java", false, "NONE", false, "NONE", true,
+                "", false, 1, 3, new BigDecimal("0.01")));
+        assertThat(failure.samples().getFirst().predictedFinding()).isNull();
+        assertThat(failure.samples().getFirst().llmFindingCount()).isNull();
         String json = LlmEvaluationDiagnostics.encode(objectMapper, updated);
         assertThat(json).doesNotContain("patch", "prompt", "response", "dataDirectory");
         assertThat(LlmEvaluationDiagnostics.decode(objectMapper, json)).isEqualTo(updated);
@@ -98,6 +109,26 @@ class JdbcLlmEvaluationRunStoreTest {
         assertThat(recovered.samples().get(1).failureCode()).isEqualTo("RUN_INTERRUPTED");
         assertThatThrownBy(() -> LlmEvaluationDiagnostics.decode(objectMapper, "invalid"))
             .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void diagnosticsPreserveFalsePositiveCountsAndReadOldRowsWithoutGuessing() {
+        var legacy = LlmEvaluationDiagnostics.decode(objectMapper, """
+            {"sampleIds":["case-1"],"samples":[{"sampleId":"case-1","status":"SUCCEEDED","totalTokens":3}]}
+            """);
+        assertThat(legacy.samples().getFirst().expectedFinding()).isNull();
+        assertThat(legacy.samples().getFirst().predictedFinding()).isNull();
+        var result = LlmEvaluationDiagnostics.update(legacy, "case-1", "SUCCEEDED", null,
+            new LlmEvaluationObservation("case-1", "java", false, "NONE", true, "MEDIUM", false,
+                "private-key-not-for-export", true, 1, 3, new BigDecimal("0.01"),
+                null, false, null, null, null, 0, 3, 0));
+        String json = LlmEvaluationDiagnostics.encode(objectMapper, result);
+        assertThat(json).doesNotContain("private-key-not-for-export", "predictionKey");
+        var row = LlmEvaluationDiagnostics.decode(objectMapper, json).samples().getFirst();
+        assertThat(row.expectedFinding()).isFalse();
+        assertThat(row.predictedFinding()).isTrue();
+        assertThat(row.llmFindingCount()).isEqualTo(3L);
+        assertThat(row.ruleFindingCount()).isZero();
     }
 
     private LlmEvaluationRunStore.StoredRun candidate() {
