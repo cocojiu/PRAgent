@@ -58,6 +58,7 @@ final class LlmEvaluationDiagnostics {
         LlmEvaluationObservation observation) {
         if (value == null) return null;
         var snapshot = observation == null ? null : observation.costSnapshot();
+        boolean evaluated = observation != null && "SUCCEEDED".equals(status) && successful(observation);
         SampleDiagnostic next = new SampleDiagnostic(id, status, failure,
             observation == null ? 0 : observation.totalTokens(),
             snapshot != null ? snapshot.estimatedAmount()
@@ -66,7 +67,11 @@ final class LlmEvaluationDiagnostics {
                 : observation != null && observation.totalTokens() > 0 ? "RECORDED_USAGE" : "UNKNOWN",
             snapshot != null ? snapshot.costSource()
                 : observation != null && observation.estimatedCost().signum() > 0 ? "ESTIMATED" : "UNKNOWN",
-            snapshot);
+            snapshot,
+            evaluated ? observation.expectedFinding() : null,
+            evaluated ? observation.predictedFinding() : null,
+            evaluated ? observation.ruleFindingCount() : null,
+            evaluated ? observation.llmFindingCount() : null);
         return new Diagnostics(value.sampleIds(), value.samples().stream()
             .map(sample -> sample.sampleId().equals(id) ? next : sample).toList());
     }

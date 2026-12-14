@@ -111,6 +111,10 @@ export interface LlmEvaluationRun {
     sampleIds: string[];
     samples: {
       sampleId: string;
+      expectedFinding?: boolean | null;
+      predictedFinding?: boolean | null;
+      ruleFindingCount?: number | null;
+      llmFindingCount?: number | null;
       status: string;
       failureCode: string | null;
       totalTokens: number;

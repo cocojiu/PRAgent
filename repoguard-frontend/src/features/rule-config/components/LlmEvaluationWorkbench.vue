@@ -91,6 +91,12 @@
         <el-table :data="activeRun.diagnostics.samples" row-key="sampleId" aria-label="逐样本诊断">
           <el-table-column prop="sampleId" label="样本 ID" />
           <el-table-column prop="status" label="执行状态" />
+          <el-table-column label="标注对比" min-width="200">
+            <template #default="{ row }">{{ diagnosticOutcome(row) }}</template>
+          </el-table-column>
+          <el-table-column label="模型 / 规则发现" min-width="150">
+            <template #default="{ row }">{{ row.llmFindingCount ?? "—" }} / {{ row.ruleFindingCount ?? "—" }}</template>
+          </el-table-column>
           <el-table-column prop="failureCode" label="失败类型" />
           <el-table-column prop="totalTokens" label="记录 tokens" />
           <el-table-column label="用量来源"><template #default="{ row }">{{ llmUsageSourceText(row.usageSource) }}</template></el-table-column>
@@ -180,6 +186,7 @@
 </template>
 
 <script setup lang="ts">
+import { diagnosticOutcome } from "../diagnosticOutcome";
 import { blockerSummary, budgetHint, checkExport } from "../evaluationHistory";
 import LlmEvaluationHistory from "./LlmEvaluationHistory.vue";
 import { reportRate } from "../evaluationRate";

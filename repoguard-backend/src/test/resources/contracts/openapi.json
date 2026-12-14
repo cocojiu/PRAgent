@@ -17395,6 +17395,20 @@
           },
           "costSnapshot" : {
             "$ref" : "#/components/schemas/LlmUsageCostSnapshot"
+          },
+          "expectedFinding" : {
+            "type" : "boolean"
+          },
+          "predictedFinding" : {
+            "type" : "boolean"
+          },
+          "ruleFindingCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "llmFindingCount" : {
+            "type" : "integer",
+            "format" : "int64"
           }
         },
         "required" : [ "totalTokens" ]
