@@ -1,12 +1,15 @@
+/// <reference types="node" />
+import { createHash, webcrypto } from "node:crypto";
 import { createApp, defineComponent, h, nextTick, type App } from "vue";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as ConfigApi from "@/api/config";
 
 /* eslint-disable vue/one-component-per-file -- Lightweight component stubs for this workbench test. */
 
-const api = vi.hoisted(() => ({ load: vi.fn(), start: vi.fn(), cancel: vi.fn(), reports: vi.fn() }));
+const api = vi.hoisted(() => ({ load: vi.fn(), start: vi.fn(), cancel: vi.fn(), reports: vi.fn(), download: vi.fn() }));
 vi.mock("@/api/config", async (original) => ({
   ...await original<typeof ConfigApi>(),
+  exportLlmEvaluationReport: api.download,
   fetchLlmEvaluationRun: api.load,
   startLlmEvaluationRun: api.start,
   cancelLlmEvaluationRun: api.cancel,
@@ -215,4 +218,35 @@ it("does not regress a terminal run when manually refreshing its state", async (
   await vi.advanceTimersByTimeAsync(6000);
   expect(host.textContent).toContain("saved-diagnostic：COMPLETE");
   expect(api.load).toHaveBeenCalledTimes(2);
+});
+
+it.each(["json", "html"])("downloads only verified %s bytes and rejects altered content", async format => {
+  api.reports.mockResolvedValueOnce([{ id: 10, status: "PROVISIONAL", lifecycleStatus: "ACTIVE",
+    blockers: ["TRANSPORT_FAILURE_RATE_ABOVE_5"], metrics: {}, sampleCount: 20 }]);
+  const click = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name)!.click();
+  click("刷新报告");
+  await flush();
+  expect(host.textContent).toContain("无法复核");
+  const content = format === "json" ? '{"id":10,"name":"样本"}' : "<p>样本</p>";
+  const result = { reportId: 10, format, content, contentSha256: createHash("sha256").update(content).digest("hex") };
+  api.download.mockResolvedValueOnce(result).mockResolvedValueOnce({ ...result, content: content + "!" });
+  const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const create = vi.fn(() => "blob:verified");
+  vi.stubGlobal("crypto", webcrypto);
+  vi.stubGlobal("URL", { createObjectURL: create, revokeObjectURL: vi.fn() });
+  try {
+    vi.useRealTimers();
+    click("导出 " + format.toUpperCase());
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect((save.mock.instances[0] as HTMLAnchorElement).download).toBe("repoguard-evaluation-10." + format);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ size: new TextEncoder().encode(content).length }));
+    click("导出 " + format.toUpperCase());
+    const { ElMessage } = await import("element-plus/es/components/message/index.mjs");
+    await vi.waitFor(() => expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining("校验失败")));
+    expect(create).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledOnce();
+  } finally {
+    save.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });

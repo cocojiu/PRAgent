@@ -27,11 +27,32 @@ export function usageDelta(current: number, previous: number) {
   return (current > previous ? "增加 " : "减少 ") + (change < 0.1 ? "不足 0.1%" : change.toFixed(1) + "%");
 }
 
+export function blockerSummary(report: LlmEvaluationReport) {
+  return report.blockers.map(code => {
+    if (code !== "TRANSPORT_FAILURE_RATE_ABOVE_5") return code;
+    const rate = report.metrics?.transportFailureRate;
+    if (rate == null || !Number.isFinite(rate) || rate < 0 || rate > 1) {
+      return "历史门禁记录传输失败率超过 5%（具体比例未记录，无法复核）";
+    }
+    return rate > 0.05 ? "传输失败率超过 5%" : "传输失败门禁与记录比例不一致，请复核";
+  }).join("；");
+}
+
+export function budgetHint(report: LlmEvaluationReport, tokens: number, cost: number) {
+  if (!comparable(report)) return "";
+  const exceeded = [];
+  if (tokens > 0 && report.totalTokens > tokens) exceeded.push("Token");
+  if (cost >= 0 && report.totalCost > cost) exceeded.push("估算费用");
+  return exceeded.length
+    ? "所选报告 #" + report.id + " 的" + exceeded.join("和") + "超过当前输入上限。仅供同配置复跑参考，建议先做指定样本诊断。"
+    : "";
+}
+
 export async function checkExport(data: LlmEvaluationExport, id: number, format: "json" | "html") {
   if (data.reportId !== id || data.format !== format || !data.content || !/^[a-f0-9]{64}$/i.test(data.contentSha256)) {
     throw new Error("导出内容与所选报告不符，已取消下载");
   }
-  if (!globalThis.crypto?.subtle) return false;
+  if (!globalThis.crypto?.subtle) throw new Error("当前浏览器无法校验 SHA-256，已取消下载");
   const bytes = new TextEncoder().encode(data.content);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const actual = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
