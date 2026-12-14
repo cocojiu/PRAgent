@@ -859,6 +859,10 @@ class LlmPullRequestReviewerTest {
         assertThat(sample.withRecordedUsage(first, llmSettings())).isSameAs(first);
         sample.recordUsage(new LlmCallResult("", 25, 5, 30));
         var both = sample.withRecordedUsage(first, llmSettings());
+        var denied = new LlmEvaluationBudget.BudgetExceededException();
+        sample.captureUsage(denied, llmSettings());
+        assertThat(denied.tokens()).isEqualTo(150);
+        assertThat(denied.snapshot().estimatedAmount()).isEqualByComparingTo("0.000100");
         assertThat(both.llmTotalTokens()).isEqualTo(150);
         assertThat(both.llmEstimatedCost()).isEqualByComparingTo("0.000100");
         sample.recordUsage(new LlmCallResult("", null, null, 10));

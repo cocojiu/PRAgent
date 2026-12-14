@@ -1,5 +1,7 @@
 package com.repoguard.agent.review;
 
+import com.repoguard.agent.dto.LlmEvaluationRunDto.BudgetStop;
+import com.repoguard.agent.dto.LlmUsageCostSnapshot;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.nio.charset.StandardCharsets;
@@ -23,7 +25,7 @@ public final class LlmEvaluationBudget {
     private final long maxTokens;
     private final BigDecimal maxCost;
     private long accountedTokens;
-    private boolean exhausted;
+    private BudgetStop stop;
     private BigDecimal accountedCost = BigDecimal.ZERO;
 
     public LlmEvaluationBudget(long maxTokens, BigDecimal maxCost) {
@@ -44,8 +46,7 @@ public final class LlmEvaluationBudget {
         requireAvailable();
         if (inputPricePerMillion == null || outputPricePerMillion == null
             || inputPricePerMillion.signum() < 0 || outputPricePerMillion.signum() < 0) {
-            exhausted = true;
-            throw new BudgetExceededException();
+            throw stop("UNPRICED", accountedTokens, accountedCost);
         }
         long inputUpperBound = LlmUsageBudgetMath.add(
             utf8Length(systemPrompt),
@@ -63,8 +64,7 @@ public final class LlmEvaluationBudget {
         long nextTokens = LlmUsageBudgetMath.add(accountedTokens, tokenUpperBound);
         BigDecimal nextCost = accountedCost.add(costUpperBound);
         if (nextTokens > maxTokens || nextCost.compareTo(maxCost) > 0) {
-            exhausted = true;
-            throw new BudgetExceededException();
+            throw stop("RESERVE", nextTokens, nextCost);
         }
         accountedTokens = nextTokens;
         accountedCost = nextCost;
@@ -75,9 +75,16 @@ public final class LlmEvaluationBudget {
         return accountedTokens;
     }
 
+    public synchronized BudgetStop rejection() { return stop; }
+
+    private BudgetExceededException stop(String phase, long tokens, BigDecimal cost) {
+        if (stop == null) stop = new BudgetStop(phase, tokens, maxTokens, cost, maxCost);
+        return new BudgetExceededException();
+    }
+
     /** Remains exhausted even if a downstream fallback swallowed the original exception. */
     public synchronized void requireAvailable() {
-        if (exhausted) {
+        if (stop != null) {
             throw new BudgetExceededException();
         }
     }
@@ -114,18 +121,12 @@ public final class LlmEvaluationBudget {
         }
     }
 
-    private synchronized void reconcile(
-        long reservedTokens,
-        BigDecimal reservedCost,
-        Integer promptTokens,
-        Integer completionTokens,
-        Integer totalTokens,
-        BigDecimal inputPricePerMillion,
-        BigDecimal outputPricePerMillion
-    ) {
-        long actualPromptTokens = Math.max(0L, promptTokens == null ? 0L : promptTokens.longValue());
-        long actualCompletionTokens = Math.max(0L, completionTokens == null ? 0L : completionTokens.longValue());
-        long reportedTotal = Math.max(0L, totalTokens == null ? 0L : totalTokens.longValue());
+    private synchronized void reconcile(long reservedTokens, BigDecimal reservedCost, LlmCallResult result,
+        BigDecimal inputPricePerMillion, BigDecimal outputPricePerMillion) {
+        Integer promptTokens = result.promptTokens(), completionTokens = result.completionTokens();
+        long actualPromptTokens = Math.max(0L, promptTokens == null ? 0 : promptTokens);
+        long actualCompletionTokens = Math.max(0L, completionTokens == null ? 0 : completionTokens);
+        long reportedTotal = Math.max(0L, result.totalTokens() == null ? 0 : result.totalTokens());
         long actualTokens = Math.max(reportedTotal, LlmUsageBudgetMath.add(actualPromptTokens, actualCompletionTokens));
         BigDecimal actualCost = estimateCost(
             actualPromptTokens,
@@ -147,8 +148,7 @@ public final class LlmEvaluationBudget {
         accountedTokens = Math.max(0L, LlmUsageBudgetMath.add(accountedTokens - reservedTokens, actualTokens));
         accountedCost = accountedCost.subtract(reservedCost).add(actualCost).max(BigDecimal.ZERO);
         if (accountedTokens > maxTokens || accountedCost.compareTo(maxCost) > 0) {
-            exhausted = true;
-            throw new BudgetExceededException();
+            throw stop("RECONCILE", accountedTokens, accountedCost);
         }
     }
 
@@ -199,15 +199,7 @@ public final class LlmEvaluationBudget {
                 && result.totalTokens() == null) {
                 return;
             }
-            budget.reconcile(
-                reservedTokens,
-                reservedCost,
-                result.promptTokens(),
-                result.completionTokens(),
-                result.totalTokens(),
-                inputPricePerMillion,
-                outputPricePerMillion
-            );
+            budget.reconcile(reservedTokens, reservedCost, result, inputPricePerMillion, outputPricePerMillion);
         }
 
         private void releaseBeforeSend() {
@@ -229,5 +221,10 @@ public final class LlmEvaluationBudget {
 
     public static final class BudgetExceededException extends RuntimeException {
         private static final long serialVersionUID = 1L;
+        private transient LlmUsageCostSnapshot snapshot;
+        private long tokens;
+        void capture(long total, LlmUsageCostSnapshot value) { tokens = total; snapshot = value; }
+        public long tokens() { return tokens; }
+        public LlmUsageCostSnapshot snapshot() { return snapshot; }
     }
 }

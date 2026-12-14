@@ -25,6 +25,11 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
             priced ? usage.cachedInputTokens() : null, usage.usageSource()));
     }
 
+    synchronized void captureUsage(LlmEvaluationBudget.BudgetExceededException ex, ReviewPolicySettings settings) {
+        if (recorded != null && recorded.totalTokens() != null)
+            ex.capture(recorded.totalTokens(), new LlmReviewCostEstimator().snapshot(settings, recorded, true));
+    }
+
     synchronized ReviewResult withRecordedUsage(ReviewResult result, ReviewPolicySettings settings) {
         if (recorded == null || recorded.totalTokens() == null
             || (result.llmTotalTokens() != null && result.llmTotalTokens() >= recorded.totalTokens())) {

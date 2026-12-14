@@ -455,18 +455,27 @@ class LlmEvaluationRunServiceTest {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
             when(datasetLoader.validateDirectory(anyString())).thenReturn(Path.of("dataset"));
-            when(datasetLoader.load(anyString())).thenReturn(dataset(sample()));
+            var original = dataset(sample());
+            when(datasetLoader.load(anyString())).thenReturn(new LlmEvaluationDatasetLoader.Dataset(
+                original.metadata(), original.version(), List.of(sample(), sample("case-2")), 1));
             when(previewRunner.run(any(), anyString(), anyString(), any(), any())).thenAnswer(invocation -> {
                 var budget = invocation.<LlmEvaluationBudget>getArgument(4);
                 try { budget.reserve("system", "user", 2000, BigDecimal.ONE, BigDecimal.ONE); }
                 catch (LlmEvaluationBudget.BudgetExceededException ignored) { /* Production fallback. */ }
-                return observation(0, BigDecimal.ZERO);
+                return observation(42, new BigDecimal("0.0001"));
             });
             var service = new LlmEvaluationRunService(datasetLoader, previewRunner, modelReleaseService, store, executor);
             var failed = await(service, service.start(new LlmEvaluationRunRequest("budget-diagnostic", "dataset", 1,
-                100L, BigDecimal.ONE, 5, List.of("case-1")), "operator").runId(), "FAILED");
+                100L, BigDecimal.ONE, 5, List.of("case-1", "case-2")), "operator").runId(), "FAILED");
             assertThat(failed.completedSamples()).isZero();
-            assertThat(failed.diagnostics().samples().getFirst().failureCode()).isEqualTo("BUDGET_EXHAUSTED");
+            var first = failed.diagnostics().samples().getFirst();
+            assertThat(first.failureCode()).isEqualTo("BUDGET_EXHAUSTED");
+            assertThat(first.totalTokens()).isEqualTo(42);
+            assertThat(first.expectedFinding()).isNull();
+            assertThat(failed.diagnostics().samples().getLast().status()).isEqualTo("NOT_STARTED");
+            assertThat(failed.diagnostics().budgetStop().requiredTokens()).isEqualTo(3034);
+            assertThat(failed.diagnostics().budgetStop().phase()).isEqualTo("RESERVE");
+            org.mockito.Mockito.verify(previewRunner).run(any(), anyString(), anyString(), any(), any());
             assertThat(failed.reportId()).isNull();
         } finally { executor.shutdownNow(); }
     }

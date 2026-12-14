@@ -34,7 +34,14 @@ public record LlmEvaluationRunDto(
     }
 
     /** A diagnostic never produces a promotable evaluation report. */
-    public record Diagnostics(java.util.List<String> sampleIds, java.util.List<SampleDiagnostic> samples) {
+    public record BudgetStop(String phase, long requiredTokens, long maxTokens,
+        BigDecimal requiredCost, BigDecimal maxCost) { }
+
+    public record Diagnostics(java.util.List<String> sampleIds, java.util.List<SampleDiagnostic> samples,
+        BudgetStop budgetStop) {
+        public Diagnostics(java.util.List<String> sampleIds, java.util.List<SampleDiagnostic> samples) {
+            this(sampleIds, samples, null);
+        }
         public Diagnostics {
             sampleIds = java.util.List.copyOf(sampleIds);
             samples = java.util.List.copyOf(samples);

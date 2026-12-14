@@ -157,8 +157,12 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
     ) {
         ReviewPolicySettings settings = evaluationSettings(task, provider, model);
         var caller = new LlmEvaluationReviewCaller(this, promptBuilder, budget);
-        ReviewResult result = reviewWithSettings(task, diff, deadline, settings, caller);
-        return caller.withRecordedUsage(result, settings);
+        try {
+            return caller.withRecordedUsage(reviewWithSettings(task, diff, deadline, settings, caller), settings);
+        } catch (LlmEvaluationBudget.BudgetExceededException ex) {
+            caller.captureUsage(ex, settings);
+            throw ex;
+        }
     }
 
     /** Uses active server settings and quality gates without persisting a release assignment. */
@@ -305,9 +309,10 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
                     maxTokens,
                     structuredPayload,
                     capability,
-                    task, logicalCall + ":" + attempt.incrementAndGet(), operation, remaining
+                    task, logicalCall + ":" + attempt.incrementAndGet(), operation, remaining, usageSink
                 ));
             } catch (RuntimeException ex) {
+                if (ex instanceof LlmEvaluationBudget.BudgetExceededException) throw ex;
                 ExternalCallException classified = ExternalCallErrorClassifier.llm(ex);
                 if (!capability.supportsStructuredOutput() || !isStructuredOutputUnsupported(classified)) {
                     throw classified;
@@ -327,11 +332,9 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
                     maxTokens,
                     legacyPayload,
                     capability,
-                    task, logicalCall + ":" + attempt.incrementAndGet(), operation + "_legacy_format", remaining
+                    task, logicalCall + ":" + attempt.incrementAndGet(), operation + "_legacy_format", remaining, usageSink
                 ));
             }
-            // Provider usage is independent of whether the answer can be parsed.
-            if (usageSink != null) usageSink.accept(responseExtractor.extractUsage(response));
             LlmChatCompletionResponse extracted = responseExtractor.extract(response);
             metrics.llmRequestDuration(Duration.ofNanos(System.nanoTime() - startedAt), "success");
             metrics.llmStructuredOutput(

@@ -55,12 +55,13 @@ final class LlmChatTransport {
         String userPrompt, Integer maxTokens, Map<String, Object> payload, LlmProviderCapability capability,
         ReviewTask task, String callKey, String operation) {
         return execute(budget, settings, systemPrompt, userPrompt, maxTokens, payload, capability,
-            task, callKey, operation, () -> Long.MAX_VALUE);
+            task, callKey, operation, () -> Long.MAX_VALUE, null);
     }
 
     JsonNode execute(LlmEvaluationBudget budget, ReviewPolicySettings settings, String systemPrompt,
         String userPrompt, Integer maxTokens, Map<String, Object> payload, LlmProviderCapability capability,
-        ReviewTask task, String callKey, String operation, java.util.function.LongSupplier remaining) {
+        ReviewTask task, String callKey, String operation, java.util.function.LongSupplier remaining,
+        java.util.function.Consumer<LlmCallResult> usageSink) {
         int requestedOutputLimit = maxTokens == null ? 1024 : maxTokens;
         int outputLimit = usesCompleteOutputLimit(settings)
             ? Math.addExact(requestedOutputLimit, COMPLETE_OUTPUT_TOKEN_ALLOWANCE) : requestedOutputLimit;
@@ -79,7 +80,11 @@ final class LlmChatTransport {
             settings.conservativeInputTokenPricePerMillion(),
             settings.outputTokenPricePerMillion(),
             accounted,
-            responseExtractor::extractUsage
+            response -> {
+                var usage = responseExtractor.extractUsage(response);
+                if (usageSink != null) usageSink.accept(usage);
+                return usage;
+            }
         );
     }
 
