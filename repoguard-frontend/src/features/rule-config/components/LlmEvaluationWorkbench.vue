@@ -88,9 +88,14 @@
       <p v-if="activeRun?.payloadPurgedAt">该运行的过期诊断载荷已于 {{ formatDate(activeRun.payloadPurgedAt) }} 清理；汇总和幂等键仍保留，重复提交不会再次调用模型。</p>
       <template v-if="activeRun?.diagnostics">
         <p>诊断仅用于排查，不生成正式质量报告。逐样本用量为系统记录值；未知费用和中断请求不代表免费，运行合计可能包含保守预算预留。</p>
+        <p v-if="activeRun.diagnostics.budgetStop" role="status">
+          {{ budgetStopText(activeRun.diagnostics.budgetStop) }}
+        </p>
         <el-table :data="activeRun.diagnostics.samples" row-key="sampleId" aria-label="逐样本诊断">
           <el-table-column prop="sampleId" label="样本 ID" />
-          <el-table-column prop="status" label="执行状态" />
+          <el-table-column label="执行状态">
+            <template #default="{ row }">{{ sampleStatus(row) }}</template>
+          </el-table-column>
           <el-table-column label="标注对比" min-width="200">
             <template #default="{ row }">{{ diagnosticOutcome(row) }}</template>
           </el-table-column>
@@ -98,7 +103,9 @@
             <template #default="{ row }">{{ row.llmFindingCount ?? "—" }} / {{ row.ruleFindingCount ?? "—" }}</template>
           </el-table-column>
           <el-table-column prop="failureCode" label="失败类型" />
-          <el-table-column prop="totalTokens" label="记录 tokens" />
+          <el-table-column label="记录 tokens">
+            <template #default="{ row }">{{ row.usageSource === "UNKNOWN" && !row.totalTokens ? "—" : row.totalTokens }}</template>
+          </el-table-column>
           <el-table-column label="用量来源"><template #default="{ row }">{{ llmUsageSourceText(row.usageSource) }}</template></el-table-column>
           <el-table-column label="缓存输入"><template #default="{ row }">{{ row.costSnapshot?.cachedInputTokens ?? '未知' }}</template></el-table-column>
           <el-table-column label="估算费用"><template #default="{ row }">{{ estimatedCostText(row.estimatedCost) }}</template></el-table-column>
@@ -186,7 +193,7 @@
 </template>
 
 <script setup lang="ts">
-import { diagnosticOutcome } from "../diagnosticOutcome";
+import { budgetStopText, diagnosticOutcome, sampleStatus } from "../diagnosticOutcome";
 import { blockerSummary, budgetHint, checkExport } from "../evaluationHistory";
 import LlmEvaluationHistory from "./LlmEvaluationHistory.vue";
 import { reportRate } from "../evaluationRate";

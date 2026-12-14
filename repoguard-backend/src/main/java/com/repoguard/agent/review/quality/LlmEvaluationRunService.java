@@ -116,17 +116,9 @@ public class LlmEvaluationRunService {
             requireSameSelection(existing.diagnostics(), sampleIds);
             return existing.dto();
         }
-        LlmEvaluationRunState state = new LlmEvaluationRunState(
-            tenantId,
-            UUID.randomUUID().toString(),
-            runKey,
-            validatedDirectory.toString(),
-            request.maxConcurrency(),
-            request.maxTokens(),
-            request.maxCost(),
-            request.maxDurationSeconds(),
-            normalizeOperator(operator)
-        );
+        LlmEvaluationRunState state = new LlmEvaluationRunState(tenantId, UUID.randomUUID().toString(),
+            runKey, validatedDirectory.toString(), request.maxConcurrency(), request.maxTokens(),
+            request.maxCost(), request.maxDurationSeconds(), normalizeOperator(operator), LocalDateTime.now());
         state.initializeDiagnostics(sampleIds);
         LlmEvaluationRunStore.StoredRun stored = store.createOrGet(state.stored());
         if (!state.runId.equals(stored.runId())) {
@@ -242,8 +234,16 @@ public class LlmEvaluationRunService {
                 if (remaining <= 0) {
                     throw new TimeoutException("evaluation deadline exhausted");
                 }
-                LlmEvaluationObservation observation = future.get(remaining, TimeUnit.NANOSECONDS);
-                budget.requireAvailable();
+                LlmEvaluationObservation observation;
+                try {
+                    observation = future.get(remaining, TimeUnit.NANOSECONDS);
+                } catch (ExecutionException failure) {
+                    // Let already admitted samples save their usage before closing the diagnostic.
+                    if (state.diagnostics() != null && budget.rejection() != null
+                        && failure.getCause() instanceof LlmEvaluationBudget.BudgetExceededException) continue;
+                    throw failure;
+                }
+                if (state.diagnostics() == null) budget.requireAvailable();
                 observations.add(observation);
                 if (state.diagnostics() == null) state.add(observation);
                 persist(state);
@@ -268,6 +268,7 @@ public class LlmEvaluationRunService {
                     throw new LlmEvaluationBudget.BudgetExceededException();
                 }
             }
+            budget.requireAvailable();
             if (state.cancelled.get()) {
                 throw new CancellationException();
             }
@@ -296,23 +297,15 @@ public class LlmEvaluationRunService {
             state.cancel();
             state.accountBudget(budget);
             persist(state);
-        } catch (TimeoutException | LlmEvaluationBudget.BudgetExceededException ex) {
+        } catch (TimeoutException | ExecutionException | RuntimeException ex) {
             state.accountBudget(budget);
-            state.fail("BUDGET_EXHAUSTED");
-            persist(state);
-        } catch (ExecutionException ex) {
-            state.accountBudget(budget);
-            state.fail(classifyFailure(ex.getCause()));
+            state.fail(classifyFailure(ex instanceof ExecutionException ? ex.getCause() : ex));
             persist(state);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             state.cancelled.set(true);
             state.cancel();
             state.accountBudget(budget);
-            persist(state);
-        } catch (RuntimeException ex) {
-            state.accountBudget(budget);
-            state.fail(classifyFailure(ex));
             persist(state);
         } finally {
             if (casesExecutor != null) {
@@ -333,10 +326,12 @@ public class LlmEvaluationRunService {
         ReviewDeadline deadline, LlmEvaluationBudget budget) {
         try (TenantContext.Scope ignored = TenantContext.withTenant(state.tenantId)) {
             if (state.cancelled.get() || Thread.currentThread().isInterrupted()) throw new CancellationException();
+            budget.requireAvailable();
             state.recordSample(sample.caseId(), "RUNNING", null, null);
             persist(state);
+            LlmEvaluationObservation result = null;
             try {
-                LlmEvaluationObservation result = previewRunner.run(sample, dataset.version().provider(),
+                result = previewRunner.run(sample, dataset.version().provider(),
                     dataset.version().model(), deadline, budget);
                 budget.requireAvailable();
                 boolean success = LlmEvaluationDiagnostics.successful(result);
@@ -347,6 +342,10 @@ public class LlmEvaluationRunService {
                 }
                 persist(state);
                 return result;
+            } catch (LlmEvaluationBudget.BudgetExceededException ex) {
+                state.budgetFailure(sample.caseId(), ex, result);
+                persist(state);
+                throw ex;
             } catch (RuntimeException ex) {
                 state.recordSample(sample.caseId(), "FAILED", classifyFailure(ex), null);
                 persist(state);

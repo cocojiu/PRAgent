@@ -10614,6 +10614,30 @@
         },
         "required" : [ "systemName", "language", "timezone", "retentionDays" ]
       },
+      "BudgetStop" : {
+        "type" : "object",
+        "x-java-type" : "BudgetStop",
+        "properties" : {
+          "phase" : {
+            "type" : "string"
+          },
+          "requiredTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "maxTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "requiredCost" : {
+            "type" : "number"
+          },
+          "maxCost" : {
+            "type" : "number"
+          }
+        },
+        "required" : [ "requiredTokens", "maxTokens" ]
+      },
       "CacheStatsItemDto" : {
         "type" : "object",
         "x-java-type" : "CacheStatsItemDto",
@@ -11458,6 +11482,9 @@
             "items" : {
               "$ref" : "#/components/schemas/SampleDiagnostic"
             }
+          },
+          "budgetStop" : {
+            "$ref" : "#/components/schemas/BudgetStop"
           }
         }
       },

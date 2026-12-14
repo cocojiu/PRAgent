@@ -109,6 +109,13 @@ export interface LlmEvaluationRunRequest {
 export interface LlmEvaluationRun {
   diagnostics?: {
     sampleIds: string[];
+    budgetStop?: {
+      phase: string;
+      requiredTokens: number;
+      maxTokens: number;
+      requiredCost: number;
+      maxCost: number;
+    } | null;
     samples: {
       sampleId: string;
       expectedFinding?: boolean | null;

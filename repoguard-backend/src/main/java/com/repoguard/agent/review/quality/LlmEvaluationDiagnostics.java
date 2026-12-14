@@ -72,18 +72,23 @@ final class LlmEvaluationDiagnostics {
             evaluated ? observation.predictedFinding() : null,
             evaluated ? observation.ruleFindingCount() : null,
             evaluated ? observation.llmFindingCount() : null);
+        return replace(value, next);
+    }
+
+    static Diagnostics replace(Diagnostics value, SampleDiagnostic next) {
         return new Diagnostics(value.sampleIds(), value.samples().stream()
-            .map(sample -> sample.sampleId().equals(id) ? next : sample).toList());
+            .map(sample -> sample.sampleId().equals(next.sampleId()) ? next : sample).toList(), value.budgetStop());
     }
 
     static Diagnostics terminal(Diagnostics value, String status, String failure) {
         if (value == null || "QUEUED".equals(status) || "RUNNING".equals(status)) return value;
         return new Diagnostics(value.sampleIds(), value.samples().stream().map(sample -> {
             if (!"QUEUED".equals(sample.status()) && !"RUNNING".equals(sample.status())) return sample;
-            return new SampleDiagnostic(sample.sampleId(), "CANCELLED".equals(status) ? "CANCELLED" : "FAILED",
+            boolean skipped = "QUEUED".equals(sample.status()) && "BUDGET_EXHAUSTED".equals(failure);
+            return new SampleDiagnostic(sample.sampleId(), skipped ? "NOT_STARTED" : "CANCELLED".equals(status) ? "CANCELLED" : "FAILED",
                 failure == null ? "RUN_INTERRUPTED" : failure, sample.totalTokens(), sample.estimatedCost(),
                 "UNKNOWN", "UNKNOWN", sample.costSnapshot());
-        }).toList());
+        }).toList(), value.budgetStop());
     }
 
     static String encode(ObjectMapper mapper, Diagnostics value) {

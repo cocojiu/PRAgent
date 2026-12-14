@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { diagnosticOutcome } from "./diagnosticOutcome";
+import { budgetStopText, diagnosticOutcome, sampleStatus } from "./diagnosticOutcome";
 
 it.each([
   [true, true, "命中"], [true, false, "漏报"], [false, true, "误报"], [false, false, "符合预期"]
@@ -14,4 +14,20 @@ it("keeps missing, pending and failed observations out of the quality verdict", 
   for (const status of ["FAILED", "CANCELLED"]) {
     expect(diagnosticOutcome({ status, predictedFinding: true, expectedFinding: false })).toBe("无法判定");
   }
+});
+
+it("separates skipped samples from interrupted and failed reviews", () => {
+  expect(sampleStatus({ status: "NOT_STARTED", failureCode: "BUDGET_EXHAUSTED" })).toBe("未执行");
+  expect(sampleStatus({ status: "FAILED", failureCode: "BUDGET_EXHAUSTED" })).toBe("预算中断");
+  expect(sampleStatus({ status: "FAILED", failureCode: "PARSE_FAILED" })).toBe("执行失败");
+  expect(diagnosticOutcome({ status: "NOT_STARTED" })).toBe("无法判定");
+});
+
+it("shows only exceeded limits and separates admission from reconciliation", () => {
+  const stop = { phase: "RESERVE", requiredTokens: 52000, maxTokens: 50000, requiredCost: 0.1, maxCost: 0.4 };
+  expect(budgetStopText(stop)).toContain("未发送");
+  expect(budgetStopText(stop)).toContain("52000 / 50000");
+  expect(budgetStopText(stop)).not.toContain("¥");
+  expect(budgetStopText({ ...stop, phase: "RECONCILE", requiredCost: 0.45 })).toContain("¥0.45 / ¥0.4");
+  expect(budgetStopText({ ...stop, phase: "UNPRICED" })).toContain("单价");
 });

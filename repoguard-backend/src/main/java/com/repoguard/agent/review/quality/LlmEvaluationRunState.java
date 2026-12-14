@@ -36,43 +36,9 @@ final class LlmEvaluationRunState {
     private volatile LocalDateTime startedAt;
     private volatile LocalDateTime finishedAt;
 
-    LlmEvaluationRunState(
-        long tenantId,
-        String runId,
-        String runKey,
-        String dataDirectory,
-        int maxConcurrency,
-        long maxTokens,
-        BigDecimal maxCost,
-        int maxDurationSeconds,
-        String operator
-    ) {
-        this(
-            tenantId,
-            runId,
-            runKey,
-            dataDirectory,
-            maxConcurrency,
-            maxTokens,
-            maxCost,
-            maxDurationSeconds,
-            operator,
-            LocalDateTime.now()
-        );
-    }
-
-    private LlmEvaluationRunState(
-        long tenantId,
-        String runId,
-        String runKey,
-        String dataDirectory,
-        int maxConcurrency,
-        long maxTokens,
-        BigDecimal maxCost,
-        int maxDurationSeconds,
-        String operator,
-        LocalDateTime submittedAt
-    ) {
+    LlmEvaluationRunState(long tenantId, String runId, String runKey, String dataDirectory,
+        int maxConcurrency, long maxTokens, BigDecimal maxCost, int maxDurationSeconds,
+        String operator, LocalDateTime submittedAt) {
         this.tenantId = tenantId;
         this.runId = runId;
         this.runKey = runKey;
@@ -117,6 +83,16 @@ final class LlmEvaluationRunState {
         diagnostics = LlmEvaluationDiagnostics.update(diagnostics, id, sampleStatus, failure, observation);
     }
 
+    synchronized void budgetFailure(String id, LlmEvaluationBudget.BudgetExceededException ex,
+        LlmEvaluationObservation result) {
+        if (diagnostics == null || cancelled.get() || !"RUNNING".equals(status.get())) return;
+        var snapshot = ex.snapshot();
+        if (snapshot == null) recordSample(id, "FAILED", "BUDGET_EXHAUSTED", result);
+        else diagnostics = LlmEvaluationDiagnostics.replace(diagnostics, new LlmEvaluationRunDto.SampleDiagnostic(
+            id, "FAILED", "BUDGET_EXHAUSTED", ex.tokens(), snapshot.estimatedAmount(),
+            snapshot.usageSource(), snapshot.costSource(), snapshot));
+    }
+
     boolean markRunning() {
         boolean running = status.compareAndSet("QUEUED", "RUNNING");
         if (running) {
@@ -133,7 +109,9 @@ final class LlmEvaluationRunState {
         totalCost.accumulateAndGet(observation.estimatedCost().max(BigDecimal.ZERO), BigDecimal::add);
     }
 
-    void accountBudget(LlmEvaluationBudget budget) {
+    synchronized void accountBudget(LlmEvaluationBudget budget) {
+        if (diagnostics != null && budget.rejection() != null)
+            diagnostics = new LlmEvaluationRunDto.Diagnostics(diagnostics.sampleIds(), diagnostics.samples(), budget.rejection());
         totalTokens.accumulateAndGet(budget.accountedTokens(), Math::max);
         totalCost.accumulateAndGet(budget.accountedCost(), BigDecimal::max);
     }
@@ -174,13 +152,7 @@ final class LlmEvaluationRunState {
         }
     }
 
-    synchronized LlmEvaluationRunDto dto() {
-        return new LlmEvaluationRunDto(
-            runId, runKey, status.get(), Math.max(0, totalSamples.get()), completedSamples.get(),
-            totalTokens.get(), totalCost.get(), reportId.get(), failureCode.get(), submittedAt,
-            startedAt, finishedAt, LlmEvaluationDiagnostics.terminal(diagnostics, status.get(), failureCode.get())
-        );
-    }
+    synchronized LlmEvaluationRunDto dto() { return stored().dto(); }
 
     synchronized LlmEvaluationRunStore.StoredRun stored() {
         return new LlmEvaluationRunStore.StoredRun(

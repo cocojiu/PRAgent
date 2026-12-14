@@ -28,6 +28,31 @@ class LlmEvaluationBudgetTest {
     }
 
     @Test
+    void preservesTheFirstRefusedReservationWithoutChargingIt() {
+        var budget = new LlmEvaluationBudget(2000, new BigDecimal("0.002"));
+        budget.execute("", "", 10, BigDecimal.ONE, BigDecimal.ONE, () -> true,
+            ignored -> new LlmCallResult("", 700, 100, 800));
+        assertThatThrownBy(() -> budget.reserve("", "", 200, BigDecimal.ONE, BigDecimal.ONE))
+            .isInstanceOf(LlmEvaluationBudget.BudgetExceededException.class);
+        assertThat(budget.accountedTokens()).isEqualTo(800);
+        assertThat(budget.rejection().requiredTokens()).isEqualTo(2024);
+        assertThat(budget.rejection().requiredCost()).isEqualByComparingTo("0.002024");
+        assertThatThrownBy(() -> budget.reserve("", "", 0, null, null))
+            .isInstanceOf(LlmEvaluationBudget.BudgetExceededException.class);
+        assertThat(budget.rejection().phase()).isEqualTo("RESERVE");
+    }
+
+    @Test
+    void reportsSettlementSeparatelyFromAdmission() {
+        var budget = new LlmEvaluationBudget(2000, BigDecimal.ONE);
+        assertThatThrownBy(() -> budget.execute("", "", 10, BigDecimal.ONE, BigDecimal.ONE,
+            () -> true, ignored -> new LlmCallResult("", 2000, 1, 2001)))
+            .isInstanceOf(LlmEvaluationBudget.BudgetExceededException.class);
+        assertThat(budget.rejection().phase()).isEqualTo("RECONCILE");
+        assertThat(budget.rejection().requiredTokens()).isEqualTo(2001);
+    }
+
+    @Test
     void checksTheReplayCostBoundaryBeforeSending() {
         String prompt = "x".repeat(34_643);
         var low = new LlmEvaluationBudget(39_773, new BigDecimal("0.10"));
