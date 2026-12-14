@@ -223,16 +223,14 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
     @Override
     public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
-        return callChat(
-            task,
-            settings,
-            promptBuilder.systemPrompt(),
-            promptBuilder.buildPrompt(task, diff, context),
-            "chat_completions",
-            settings.maxTokens(),
-            null,
-            remaining
-        );
+        return reviewChat(settings, task, diff, context, remaining, null, null);
+    }
+
+    LlmCallResult reviewChat(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
+        LlmReviewContext context, java.util.function.LongSupplier remaining, LlmEvaluationBudget budget,
+        java.util.function.Consumer<LlmCallResult> usageSink) {
+        return callChat(task, settings, promptBuilder.systemPrompt(), promptBuilder.buildPrompt(task, diff, context),
+            "chat_completions", settings.maxTokens(), budget, remaining, usageSink);
     }
 
     @Override
@@ -254,53 +252,19 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
     @Override
     public LlmCallResult verifyHighRisk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         ReviewFindingResult candidate, LlmReviewContext context, java.util.function.LongSupplier remaining) {
+        return verificationChat(settings, task, diff, candidate, context, remaining, null, null);
+    }
+
+    LlmCallResult verificationChat(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
+        ReviewFindingResult candidate, LlmReviewContext context, java.util.function.LongSupplier remaining,
+        LlmEvaluationBudget budget, java.util.function.Consumer<LlmCallResult> usageSink) {
         int maxTokens = Math.min(1_200, Math.max(256, settings.maxTokens() == null ? 1_200 : settings.maxTokens()));
-        return callChat(
-            task,
-            settings,
-            promptBuilder.verificationSystemPrompt(),
+        return callChat(task, settings, promptBuilder.verificationSystemPrompt(),
             promptBuilder.buildVerificationPrompt(task, diff, candidate, context),
-            "high_risk_verification",
-            maxTokens,
-            null,
-            remaining
-        );
+            "high_risk_verification", maxTokens, budget, remaining, usageSink);
     }
 
-    private LlmCallResult callChat(
-        ReviewTask task,
-        ReviewPolicySettings settings,
-        String systemPrompt,
-        String userPrompt,
-        String operation,
-        Integer maxTokens
-    ) {
-        return callChat(task, settings, systemPrompt, userPrompt, operation, maxTokens, null);
-    }
-
-    LlmCallResult callChat(
-        ReviewPolicySettings settings,
-        String systemPrompt,
-        String userPrompt,
-        String operation,
-        Integer maxTokens,
-        LlmEvaluationBudget evaluationBudget
-    ) {
-        return callChat(null, settings, systemPrompt, userPrompt, operation, maxTokens, evaluationBudget);
-    }
-
-    LlmCallResult callChat(ReviewTask task, ReviewPolicySettings settings, String systemPrompt,
-        String userPrompt, String operation, Integer maxTokens, LlmEvaluationBudget evaluationBudget) {
-        return callChat(task, settings, systemPrompt, userPrompt, operation, maxTokens, evaluationBudget, () -> Long.MAX_VALUE);
-    }
-
-    LlmCallResult callChat(ReviewTask task, ReviewPolicySettings settings, String systemPrompt,
-        String userPrompt, String operation, Integer maxTokens, LlmEvaluationBudget evaluationBudget,
-        java.util.function.LongSupplier remaining) {
-        return callChat(task, settings, systemPrompt, userPrompt, operation, maxTokens, evaluationBudget, remaining, null);
-    }
-
-    LlmCallResult callChat(ReviewTask task, ReviewPolicySettings settings, String systemPrompt,
+    private LlmCallResult callChat(ReviewTask task, ReviewPolicySettings settings, String systemPrompt,
         String userPrompt, String operation, Integer maxTokens, LlmEvaluationBudget evaluationBudget,
         java.util.function.LongSupplier remaining, java.util.function.Consumer<LlmCallResult> usageSink) {
         long startedAt = System.nanoTime();

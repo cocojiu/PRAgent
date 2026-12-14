@@ -77,17 +77,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     @Override
     public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
-        return reviewer.callChat(
-            task,
-            settings,
-            promptBuilder.systemPrompt(),
-            promptBuilder.buildPrompt(task, diff, context),
-            "chat_completions",
-            settings.maxTokens(),
-            budget,
-            remaining,
-            this::recordUsage
-        );
+        return reviewer.reviewChat(settings, task, diff, context, remaining, budget, this::recordUsage);
     }
 
     @Override
@@ -109,17 +99,6 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     @Override
     public LlmCallResult verifyHighRisk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         ReviewFindingResult candidate, LlmReviewContext context, java.util.function.LongSupplier remaining) {
-        int maxTokens = Math.min(1_200, Math.max(256, settings.maxTokens() == null ? 1_200 : settings.maxTokens()));
-        return reviewer.callChat(
-            task,
-            settings,
-            promptBuilder.verificationSystemPrompt(),
-            promptBuilder.buildVerificationPrompt(task, diff, candidate, context),
-            "high_risk_verification",
-            maxTokens,
-            budget,
-            remaining,
-            this::recordUsage
-        );
+        return reviewer.verificationChat(settings, task, diff, candidate, context, remaining, budget, this::recordUsage);
     }
 }
