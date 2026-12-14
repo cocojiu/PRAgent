@@ -787,6 +787,86 @@ class LlmPullRequestReviewerTest {
         );
     }
 
+    @Test
+    void truncatedEvaluationKeepsBilledUsageButDoesNotAcceptTheAnswerOrRetry() throws Exception {
+        var provider = org.mockito.Mockito.mock(ReviewPolicyProvider.class);
+        var rules = org.mockito.Mockito.mock(RuleBasedPullRequestReviewer.class);
+        AtomicInteger calls = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/chat/completions", exchange -> {
+            calls.incrementAndGet();
+            byte[] response = """
+                {"choices":[{"finish_reason":"length","message":{"content":"private partial output"}}],
+                 "usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,
+                          "prompt_tokens_details":{"cached_tokens":40}}}
+                """.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var settings = llmSettings(99, 700, 4, 450, "http://127.0.0.1:" + server.getAddress().getPort());
+            when(provider.getSettings()).thenReturn(settings);
+            var diff = new PullRequestDiff("demo", "repo", 67, List.of());
+            when(rules.review(any(PullRequestDiff.class), any(ReviewDeadline.class)))
+                .thenReturn(ReviewResult.completed("LOW", List.of()));
+            when(rules.review(any(PullRequestDiff.class))).thenReturn(ReviewResult.completed("LOW", List.of()));
+            var task = new ReviewTask();
+            task.setSource("EVALUATION");
+            var budget = new LlmEvaluationBudget(100_000, BigDecimal.ONE);
+            var result = reviewer(provider, rules, null, null).reviewForEvaluation(task, diff,
+                ReviewDeadline.unlimited(), "openai", "gpt-test", budget);
+            assertThat(result.statusDetail()).contains("llmFailureCategories=llm_response_truncated")
+                .doesNotContain("private partial output");
+            assertThat(result.findings()).isEmpty();
+            assertThat(result.llmTotalTokens()).isEqualTo(120);
+            assertThat(result.costSnapshot().cachedInputTokens()).isEqualTo(40);
+            assertThat(result.llmEstimatedCost()).isEqualByComparingTo("0.000080");
+            assertThat(budget.accountedTokens()).isEqualTo(120);
+            assertThat(calls).hasValue(1);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void qwenReviewReservesMoreAnswerSpaceWithoutChangingTotalOrVerificationLimit() {
+        var settings = org.mockito.Mockito.mock(ReviewPolicySettings.class);
+        when(settings.llmProvider()).thenReturn("dashscope");
+        when(settings.modelName()).thenReturn("qwen3.7-plus");
+        var transport = new LlmChatTransport(RestClient.builder(), responseReader(), responseExtractor());
+        var capability = new LlmProviderCapability("dashscope", LlmStructuredOutputMode.NONE);
+        var review = transport.requestPayload(settings, "system", "prompt", 4096, capability, "chat_completions");
+        assertThat(review).containsEntry("thinking_budget", 1024).containsEntry("max_completion_tokens", 4096);
+        assertThat(transport.requestPayload(settings, "s", "p", 1200, capability, "high_risk_verification"))
+            .containsEntry("thinking_budget", 600);
+        when(settings.modelName()).thenReturn("other");
+        assertThat(transport.requestPayload(settings, "s", "p", 4096, capability, "chat_completions"))
+            .doesNotContainKey("thinking_budget").containsEntry("max_tokens", 4096);
+    }
+
+    @Test
+    void sampleAccountingReplacesPartialUsageWithoutDoubleCountingOrInventingPrices() {
+        var sample = new LlmEvaluationReviewCaller(org.mockito.Mockito.mock(LlmPullRequestReviewer.class),
+            new LlmReviewPromptBuilder(), new LlmEvaluationBudget(100_000, BigDecimal.ONE));
+        var empty = ReviewResult.completed("INFO", List.of());
+        sample.recordUsage(new LlmCallResult("", null, null, null));
+        assertThat(sample.withRecordedUsage(empty, llmSettings())).isSameAs(empty);
+        sample.recordUsage(new LlmCallResult("", 100, 20, 120));
+        var first = sample.withRecordedUsage(empty, llmSettings());
+        assertThat(sample.withRecordedUsage(first, llmSettings())).isSameAs(first);
+        sample.recordUsage(new LlmCallResult("", 25, 5, 30));
+        var both = sample.withRecordedUsage(first, llmSettings());
+        assertThat(both.llmTotalTokens()).isEqualTo(150);
+        assertThat(both.llmEstimatedCost()).isEqualByComparingTo("0.000100");
+        sample.recordUsage(new LlmCallResult("", null, null, 10));
+        var incomplete = sample.withRecordedUsage(both, llmSettings());
+        assertThat(incomplete.llmTotalTokens()).isEqualTo(160);
+        assertThat(incomplete.llmEstimatedCost()).isNull();
+    }
+
     private ReviewResult reviewAgainstHttpStatus(int statusCode, String contentType, String responseBody) throws Exception {
         ReviewPolicyProvider reviewPolicyProvider = org.mockito.Mockito.mock(ReviewPolicyProvider.class);
         RuleBasedPullRequestReviewer ruleBasedReviewer = org.mockito.Mockito.mock(RuleBasedPullRequestReviewer.class);
