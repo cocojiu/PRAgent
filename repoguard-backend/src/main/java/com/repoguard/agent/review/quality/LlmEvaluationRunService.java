@@ -327,27 +327,28 @@ public class LlmEvaluationRunService {
         try (TenantContext.Scope ignored = TenantContext.withTenant(state.tenantId)) {
             if (state.cancelled.get() || Thread.currentThread().isInterrupted()) throw new CancellationException();
             budget.requireAvailable();
-            state.recordSample(sample.caseId(), "RUNNING", null, null);
+            List<LlmEvaluationRunDto.Truncation> limits = java.util.Collections.synchronizedList(new ArrayList<>());
+            state.recordSample(sample.caseId(), "RUNNING", null, null, limits);
             persist(state);
             LlmEvaluationObservation result = null;
             try {
                 result = previewRunner.run(sample, dataset.version().provider(),
-                    dataset.version().model(), deadline, budget);
+                    dataset.version().model(), deadline, budget, state.diagnostics() == null ? null : limits::add);
                 budget.requireAvailable();
                 boolean success = LlmEvaluationDiagnostics.successful(result);
                 synchronized (state) {
                     if (!state.cancelled.get() && state.diagnostics() != null) state.add(result);
                     state.recordSample(sample.caseId(), success ? "SUCCEEDED" : "FAILED",
-                        success ? null : result.failureCategories().isBlank() ? "PARSE_FAILED" : result.failureCategories(), result);
+                        success ? null : result.failureCategories().isBlank() ? "PARSE_FAILED" : result.failureCategories(), result, limits);
                 }
                 persist(state);
                 return result;
             } catch (LlmEvaluationBudget.BudgetExceededException ex) {
-                state.budgetFailure(sample.caseId(), ex, result);
+                state.budgetFailure(sample.caseId(), ex, result, limits);
                 persist(state);
                 throw ex;
             } catch (RuntimeException ex) {
-                state.recordSample(sample.caseId(), "FAILED", classifyFailure(ex), null);
+                state.recordSample(sample.caseId(), "FAILED", classifyFailure(ex), null, limits);
                 persist(state);
                 throw ex;
             }

@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
+import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -38,7 +39,7 @@ public class LlmEvaluationPreviewRunner {
         String model,
         ReviewDeadline deadline
     ) {
-        return run(sample, provider, model, deadline, null);
+        return run(sample, provider, model, deadline, null, null);
     }
 
     public LlmEvaluationObservation run(
@@ -46,7 +47,7 @@ public class LlmEvaluationPreviewRunner {
         String provider,
         String model,
         ReviewDeadline deadline,
-        LlmEvaluationBudget budget
+        LlmEvaluationBudget budget, java.util.function.Consumer<Truncation> limits
     ) {
         Objects.requireNonNull(sample, "sample");
         Objects.requireNonNull(deadline, "deadline");
@@ -63,25 +64,13 @@ public class LlmEvaluationPreviewRunner {
         task.setTriggerSource("EVALUATION");
         task.setStatus("EVALUATION");
 
-        List<PullRequestChangedFile> files = sample.files().stream()
-            .map(file -> new PullRequestChangedFile(
-                file.filename(),
-                file.status(),
-                file.additions(),
-                file.deletions(),
-                file.patch()
-            ))
-            .toList();
-        PullRequestDiff diff = new PullRequestDiff(
-            sample.organization(),
-            sample.repository(),
-            sample.prNumber(),
-            sample.headSha(),
-            files
-        );
+        var files = sample.files().stream().map(file -> new PullRequestChangedFile(
+            file.filename(), file.status(), file.additions(), file.deletions(), file.patch())).toList();
+        PullRequestDiff diff = new PullRequestDiff(sample.organization(), sample.repository(),
+            sample.prNumber(), sample.headSha(), files);
         ReviewResult result = budget == null
             ? reviewer.reviewForEvaluation(task, diff, deadline, provider, model)
-            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget);
+            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, limits);
         return observation(sample, result);
     }
 
@@ -122,32 +111,12 @@ public class LlmEvaluationPreviewRunner {
             sample.fileTypeGroup(),
             contextLocationKey(sample.expectedLocationKey())
         );
-        return new LlmEvaluationObservation(
-            sample.caseId(),
-            sample.fileTypeGroup(),
-            sample.expectedFinding(),
-            sample.expectedSeverity(),
-            predictedFinding,
-            predictedSeverity,
-            anchorValid,
-            predictionKey(findings),
-            parseSucceeded,
-            duration == null ? 0L : duration,
-            totalTokens == null ? 0L : totalTokens,
-            estimatedCost,
-            sample.usefulComment(),
-            commentAttempted,
-            sample.commentPublished(),
-            sample.commentFixed(),
-            sample.commentIgnored(),
-            ruleFindings,
-            llmFindings,
-            verifiedFindings,
-            split,
-            sample.sourceRepositoryKey(),
-            context,
-            failureCategories(result)
-        ).withCostSnapshot(result.costSnapshot());
+        return new LlmEvaluationObservation(sample.caseId(), sample.fileTypeGroup(), sample.expectedFinding(),
+            sample.expectedSeverity(), predictedFinding, predictedSeverity, anchorValid, predictionKey(findings),
+            parseSucceeded, duration == null ? 0L : duration, totalTokens == null ? 0L : totalTokens, estimatedCost,
+            sample.usefulComment(), commentAttempted, sample.commentPublished(), sample.commentFixed(),
+            sample.commentIgnored(), ruleFindings, llmFindings, verifiedFindings, split, sample.sourceRepositoryKey(),
+            context, failureCategories(result), result.costSnapshot());
     }
 
     private String failureCategories(ReviewResult result) {

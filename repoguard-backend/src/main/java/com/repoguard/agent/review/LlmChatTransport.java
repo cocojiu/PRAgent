@@ -38,6 +38,10 @@ final class LlmChatTransport {
         this.ledger = ledger;
     }
 
+    interface UsageSink {
+        void record(LlmCallResult usage, String reason, int limit, Integer thinking);
+    }
+
     JsonNode execute(
         LlmEvaluationBudget budget,
         ReviewPolicySettings settings,
@@ -61,7 +65,7 @@ final class LlmChatTransport {
     JsonNode execute(LlmEvaluationBudget budget, ReviewPolicySettings settings, String systemPrompt,
         String userPrompt, Integer maxTokens, Map<String, Object> payload, LlmProviderCapability capability,
         ReviewTask task, String callKey, String operation, java.util.function.LongSupplier remaining,
-        java.util.function.Consumer<LlmCallResult> usageSink) {
+        UsageSink usageSink) {
         int requestedOutputLimit = maxTokens == null ? 1024 : maxTokens;
         int outputLimit = usesCompleteOutputLimit(settings)
             ? Math.addExact(requestedOutputLimit, COMPLETE_OUTPUT_TOKEN_ALLOWANCE) : requestedOutputLimit;
@@ -82,7 +86,8 @@ final class LlmChatTransport {
             accounted,
             response -> {
                 var usage = responseExtractor.extractUsage(response);
-                if (usageSink != null) usageSink.accept(usage);
+                if (usageSink != null) usageSink.record(usage, LlmChatCompletionResponseExtractor.truncationReason(response),
+                    requestedOutputLimit, (Integer) payload.get("thinking_budget"));
                 return usage;
             }
         );

@@ -17,17 +17,24 @@ public class LlmChatCompletionResponseExtractor {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
     }
 
+    static String truncationReason(JsonNode root) {
+        if (root == null) return null;
+        if ("incomplete".equals(root.path("status").asText())
+            && "max_output_tokens".equals(root.at("/incomplete_details/reason").asText())) return "max_output_tokens";
+        return switch (root.at("/choices/0/finish_reason").asText("").trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "length" -> "length";
+            case "max_tokens" -> "max_tokens";
+            default -> null;
+        };
+    }
+
     public LlmChatCompletionResponse extract(JsonNode root) {
         if (root == null || root.isMissingNode() || root.isNull()) {
             throw new IllegalStateException("Empty LLM HTTP response");
         }
-        String finish = root.at("/choices/0/finish_reason").asText("").trim();
-        boolean outputLimited = "incomplete".equals(root.path("status").asText())
-            && "max_output_tokens".equals(root.at("/incomplete_details/reason").asText());
-        if ("length".equalsIgnoreCase(finish) || "max_tokens".equalsIgnoreCase(finish) || outputLimited) {
-            throw new ExternalCallException(
-                "LLM", "llm_response_truncated", false, null, outputLimited ? "finishReason=max_output_tokens" : "finishReason=" + finish, null
-            );
+        String reason = truncationReason(root);
+        if (reason != null) {
+            throw new ExternalCallException("LLM", "llm_response_truncated", false, null, "finishReason=" + reason, null);
         }
         LlmCallResult usage = extractUsage(root);
         return new LlmChatCompletionResponse(

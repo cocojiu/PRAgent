@@ -2,6 +2,7 @@ package com.repoguard.agent.review;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.repoguard.agent.review.quality.LlmModelReleaseService;
+import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
 import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.external.ExternalCallErrorClassifier;
 import com.repoguard.agent.external.ExternalCallException;
@@ -155,8 +156,13 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
         String model,
         LlmEvaluationBudget budget
     ) {
+        return reviewForEvaluation(task, diff, deadline, provider, model, budget, null);
+    }
+
+    public ReviewResult reviewForEvaluation(ReviewTask task, PullRequestDiff diff, ReviewDeadline deadline,
+        String provider, String model, LlmEvaluationBudget budget, java.util.function.Consumer<Truncation> limits) {
         ReviewPolicySettings settings = evaluationSettings(task, provider, model);
-        var caller = new LlmEvaluationReviewCaller(this, promptBuilder, budget);
+        var caller = new LlmEvaluationReviewCaller(this, promptBuilder, budget, limits);
         try {
             return caller.withRecordedUsage(reviewWithSettings(task, diff, deadline, settings, caller), settings);
         } catch (LlmEvaluationBudget.BudgetExceededException ex) {
@@ -232,7 +238,7 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
 
     LlmCallResult reviewChat(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         LlmReviewContext context, java.util.function.LongSupplier remaining, LlmEvaluationBudget budget,
-        java.util.function.Consumer<LlmCallResult> usageSink) {
+        LlmChatTransport.UsageSink usageSink) {
         return callChat(task, settings, promptBuilder.systemPrompt(), promptBuilder.buildPrompt(task, diff, context),
             "chat_completions", settings.maxTokens(), budget, remaining, usageSink);
     }
@@ -261,7 +267,7 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
 
     LlmCallResult verificationChat(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         ReviewFindingResult candidate, LlmReviewContext context, java.util.function.LongSupplier remaining,
-        LlmEvaluationBudget budget, java.util.function.Consumer<LlmCallResult> usageSink) {
+        LlmEvaluationBudget budget, LlmChatTransport.UsageSink usageSink) {
         int maxTokens = Math.min(1_200, Math.max(256, settings.maxTokens() == null ? 1_200 : settings.maxTokens()));
         return callChat(task, settings, promptBuilder.verificationSystemPrompt(),
             promptBuilder.buildVerificationPrompt(task, diff, candidate, context),
@@ -270,7 +276,7 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
 
     private LlmCallResult callChat(ReviewTask task, ReviewPolicySettings settings, String systemPrompt,
         String userPrompt, String operation, Integer maxTokens, LlmEvaluationBudget evaluationBudget,
-        java.util.function.LongSupplier remaining, java.util.function.Consumer<LlmCallResult> usageSink) {
+        java.util.function.LongSupplier remaining, LlmChatTransport.UsageSink usageSink) {
         long startedAt = System.nanoTime();
         String logicalCall = java.util.UUID.randomUUID().toString();
         java.util.concurrent.atomic.AtomicInteger attempt = new java.util.concurrent.atomic.AtomicInteger();
@@ -279,21 +285,7 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
         }
         LlmProviderCapability capability = LlmProviderCapabilities.forProvider(settings.llmProvider());
         Map<String, Object> structuredPayload = chatTransport.requestPayload(
-            settings,
-            systemPrompt,
-            userPrompt,
-            maxTokens,
-            capability,
-            operation
-        );
-        Map<String, Object> legacyPayload = chatTransport.requestPayload(
-            settings,
-            systemPrompt,
-            userPrompt,
-            maxTokens,
-            new LlmProviderCapability(settings.llmProvider(), LlmStructuredOutputMode.NONE),
-            operation
-        );
+            settings, systemPrompt, userPrompt, maxTokens, capability, operation);
         LlmStructuredOutputStatus outputStatus = capability.supportsStructuredOutput()
             ? LlmStructuredOutputStatus.REQUESTED
             : LlmStructuredOutputStatus.NOT_REQUESTED;
@@ -302,13 +294,7 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
             JsonNode response;
             try {
                 response = executeLlm(operation, settings, remaining, () -> chatTransport.execute(
-                    evaluationBudget,
-                    settings,
-                    systemPrompt,
-                    userPrompt,
-                    maxTokens,
-                    structuredPayload,
-                    capability,
+                    evaluationBudget, settings, systemPrompt, userPrompt, maxTokens, structuredPayload, capability,
                     task, logicalCall + ":" + attempt.incrementAndGet(), operation, remaining, usageSink
                 ));
             } catch (RuntimeException ex) {
@@ -324,14 +310,10 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
                     outputStatus.code(),
                     classified.getCategory()
                 );
+                var legacyPayload = chatTransport.requestPayload(settings, systemPrompt, userPrompt, maxTokens,
+                    new LlmProviderCapability(settings.llmProvider(), LlmStructuredOutputMode.NONE), operation);
                 response = executeLlm(operation + "_legacy_format", settings, remaining, () -> chatTransport.execute(
-                    evaluationBudget,
-                    settings,
-                    systemPrompt,
-                    userPrompt,
-                    maxTokens,
-                    legacyPayload,
-                    capability,
+                    evaluationBudget, settings, systemPrompt, userPrompt, maxTokens, legacyPayload, capability,
                     task, logicalCall + ":" + attempt.incrementAndGet(), operation + "_legacy_format", remaining, usageSink
                 ));
             }

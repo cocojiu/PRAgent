@@ -59,7 +59,7 @@ class LlmEvaluationRunServiceTest {
             when(datasetLoader.load(anyString())).thenReturn(dataset);
             LlmEvaluationObservation observation = observation(3, new BigDecimal("0.02"));
             when(previewRunner.run(
-                any(), anyString(), anyString(), any(ReviewDeadline.class), any(LlmEvaluationBudget.class)
+                any(), anyString(), anyString(), any(ReviewDeadline.class), any(LlmEvaluationBudget.class), any()
             )).thenReturn(observation);
             LlmModelReleaseDto.EvaluationReportDto report = org.mockito.Mockito.mock(LlmModelReleaseDto.EvaluationReportDto.class);
             when(report.id()).thenReturn(77L);
@@ -148,7 +148,7 @@ class LlmEvaluationRunServiceTest {
             when(datasetLoader.validateDirectory("dataset")).thenReturn(Path.of("C:/evaluation/dataset"));
             when(datasetLoader.load(anyString())).thenReturn(dataset(sample()));
             when(previewRunner.run(any(), anyString(), anyString(), any(ReviewDeadline.class),
-                any(LlmEvaluationBudget.class))).thenAnswer(invocation -> {
+                any(LlmEvaluationBudget.class), any())).thenAnswer(invocation -> {
                     LlmEvaluationBudget budget = invocation.getArgument(4);
                     try {
                         budget.reserve("system", "user", 2000, BigDecimal.ZERO, BigDecimal.ZERO);
@@ -253,7 +253,7 @@ class LlmEvaluationRunServiceTest {
             assertThat(await(service, invalid.runId(), "FAILED").failureCode()).isEqualTo("DATASET_INVALID");
 
             when(previewRunner.run(
-                any(), anyString(), anyString(), any(ReviewDeadline.class), any(LlmEvaluationBudget.class)
+                any(), anyString(), anyString(), any(ReviewDeadline.class), any(LlmEvaluationBudget.class), any()
             ))
                 .thenReturn(observation(10, new BigDecimal("0.02")));
             LlmEvaluationRunDto budget = service.start(request("budget", 1, "1.00"), "operator");
@@ -274,7 +274,7 @@ class LlmEvaluationRunServiceTest {
             when(datasetLoader.validateDirectory(anyString())).thenReturn(Path.of("C:/evaluation/dataset"));
             when(datasetLoader.load(anyString())).thenReturn(dataset(sample()));
             when(previewRunner.run(
-                any(), anyString(), anyString(), any(ReviewDeadline.class), any(LlmEvaluationBudget.class)
+                any(), anyString(), anyString(), any(ReviewDeadline.class), any(LlmEvaluationBudget.class), any()
             )).thenAnswer(invocation -> {
                 entered.countDown();
                 try {
@@ -341,7 +341,7 @@ class LlmEvaluationRunServiceTest {
             when(datasetLoader.validateDirectory(anyString())).thenReturn(Path.of("dataset"));
             when(datasetLoader.load(anyString())).thenReturn(new LlmEvaluationDatasetLoader.Dataset(
                 original.metadata(), original.version(), List.of(sample(), second, third), 1));
-            when(previewRunner.run(any(), anyString(), anyString(), any(), any())).thenAnswer(invocation -> {
+            when(previewRunner.run(any(), anyString(), anyString(), any(), any(), any())).thenAnswer(invocation -> {
                 assertThat(TenantContext.currentTenantIdOrDefault()).isEqualTo(42L);
                 var selected = invocation.<LlmEvaluationDatasetLoader.EvaluationCase>getArgument(0);
                 return new LlmEvaluationObservation(selected.caseId(), "jvm", false, "NONE", false,
@@ -360,8 +360,8 @@ class LlmEvaluationRunServiceTest {
                 assertThat(row.totalTokens()).isEqualTo(3);
                 assertThat(row.estimatedCost()).isNull();
             });
-            verify(previewRunner, never()).run(eq(sample()), anyString(), anyString(), any(), any());
-            verify(previewRunner, org.mockito.Mockito.times(2)).run(any(), anyString(), anyString(), any(), any());
+            verify(previewRunner, never()).run(eq(sample()), anyString(), anyString(), any(), any(), any());
+            verify(previewRunner, org.mockito.Mockito.times(2)).run(any(), anyString(), anyString(), any(), any(), any());
             verify(modelReleaseService, never()).createEvaluationReport(any(), any(), any(), anyInt(), anyString());
             var restarted = new LlmEvaluationRunService(datasetLoader, previewRunner, modelReleaseService, store, executor);
             assertThat(restarted.get(result.runId())).isEqualTo(result);
@@ -390,7 +390,7 @@ class LlmEvaluationRunServiceTest {
                 List.of("case-1"));
             assertThat(await(service, service.start(duplicate, "operator").runId(), "FAILED").failureCode())
                 .isEqualTo("DATASET_INVALID");
-            verify(previewRunner, never()).run(any(), anyString(), anyString(), any(), any());
+            verify(previewRunner, never()).run(any(), anyString(), anyString(), any(), any(), any());
         } finally { executor.shutdownNow(); }
     }
 
@@ -400,7 +400,7 @@ class LlmEvaluationRunServiceTest {
         try {
             when(datasetLoader.validateDirectory(anyString())).thenReturn(Path.of("dataset"));
             when(datasetLoader.load(anyString())).thenReturn(dataset(sample()));
-            when(previewRunner.run(any(), anyString(), anyString(), any(), any())).thenReturn(
+            when(previewRunner.run(any(), anyString(), anyString(), any(), any(), any())).thenReturn(
                 new LlmEvaluationObservation("case-1", "jvm", false, "NONE", false, "NONE", true,
                     "", false, 10, 0, BigDecimal.ZERO));
             var service = new LlmEvaluationRunService(datasetLoader, previewRunner, modelReleaseService, store, executor);
@@ -423,7 +423,7 @@ class LlmEvaluationRunServiceTest {
             when(datasetLoader.validateDirectory(anyString())).thenReturn(Path.of("dataset"));
             when(datasetLoader.load(anyString())).thenReturn(new LlmEvaluationDatasetLoader.Dataset(
                 original.metadata(), original.version(), List.of(sample(), sample("case-2")), 1));
-            when(previewRunner.run(any(), anyString(), anyString(), any(), any())).thenAnswer(invocation -> {
+            when(previewRunner.run(any(), anyString(), anyString(), any(), any(), any())).thenAnswer(invocation -> {
                 entered.countDown();
                 try { release.await(); } catch (InterruptedException ignored) { /* Simulate a late provider response. */ }
                 returned.countDown();
@@ -445,7 +445,7 @@ class LlmEvaluationRunServiceTest {
                 assertThat(row.usageSource()).isEqualTo("UNKNOWN");
                 assertThat(row.estimatedCost()).isNull();
             });
-            verify(previewRunner, org.mockito.Mockito.times(1)).run(any(), anyString(), anyString(), any(), any());
+            verify(previewRunner, org.mockito.Mockito.times(1)).run(any(), anyString(), anyString(), any(), any(), any());
             verify(modelReleaseService, never()).createEvaluationReport(any(), any(), any(), anyInt(), anyString());
         } finally { release.countDown(); executor.shutdownNow(); }
     }
@@ -458,8 +458,10 @@ class LlmEvaluationRunServiceTest {
             var original = dataset(sample());
             when(datasetLoader.load(anyString())).thenReturn(new LlmEvaluationDatasetLoader.Dataset(
                 original.metadata(), original.version(), List.of(sample(), sample("case-2")), 1));
-            when(previewRunner.run(any(), anyString(), anyString(), any(), any())).thenAnswer(invocation -> {
+            when(previewRunner.run(any(), anyString(), anyString(), any(), any(), any())).thenAnswer(invocation -> {
                 var budget = invocation.<LlmEvaluationBudget>getArgument(4);
+                invocation.<java.util.function.Consumer<LlmEvaluationRunDto.Truncation>>getArgument(5)
+                    .accept(new LlmEvaluationRunDto.Truncation("CHUNK", "length", 512, null, 42));
                 try { budget.reserve("system", "user", 2000, BigDecimal.ONE, BigDecimal.ONE); }
                 catch (LlmEvaluationBudget.BudgetExceededException ignored) { /* Production fallback. */ }
                 return observation(42, new BigDecimal("0.0001"));
@@ -471,11 +473,13 @@ class LlmEvaluationRunServiceTest {
             var first = failed.diagnostics().samples().getFirst();
             assertThat(first.failureCode()).isEqualTo("BUDGET_EXHAUSTED");
             assertThat(first.totalTokens()).isEqualTo(42);
+            assertThat(first.truncations()).containsExactly(new LlmEvaluationRunDto.Truncation("CHUNK", "length", 512, null, 42));
+            assertThat(failed.diagnostics().samples().getLast().truncations()).isEmpty();
             assertThat(first.expectedFinding()).isNull();
             assertThat(failed.diagnostics().samples().getLast().status()).isEqualTo("NOT_STARTED");
             assertThat(failed.diagnostics().budgetStop().requiredTokens()).isEqualTo(3034);
             assertThat(failed.diagnostics().budgetStop().phase()).isEqualTo("RESERVE");
-            org.mockito.Mockito.verify(previewRunner).run(any(), anyString(), anyString(), any(), any());
+            org.mockito.Mockito.verify(previewRunner).run(any(), anyString(), anyString(), any(), any(), any());
             assertThat(failed.reportId()).isNull();
         } finally { executor.shutdownNow(); }
     }

@@ -6,6 +6,7 @@ import com.repoguard.agent.common.ErrorCode;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.Diagnostics;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.SampleDiagnostic;
 import java.util.LinkedHashSet;
+import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -56,6 +57,11 @@ final class LlmEvaluationDiagnostics {
 
     static Diagnostics update(Diagnostics value, String id, String status, String failure,
         LlmEvaluationObservation observation) {
+        return update(value, id, status, failure, observation, List.of());
+    }
+
+    static Diagnostics update(Diagnostics value, String id, String status, String failure,
+        LlmEvaluationObservation observation, List<Truncation> limits) {
         if (value == null) return null;
         var snapshot = observation == null ? null : observation.costSnapshot();
         boolean evaluated = observation != null && "SUCCEEDED".equals(status) && successful(observation);
@@ -71,7 +77,7 @@ final class LlmEvaluationDiagnostics {
             evaluated ? observation.expectedFinding() : null,
             evaluated ? observation.predictedFinding() : null,
             evaluated ? observation.ruleFindingCount() : null,
-            evaluated ? observation.llmFindingCount() : null);
+            evaluated ? observation.llmFindingCount() : null, limits);
         return replace(value, next);
     }
 
