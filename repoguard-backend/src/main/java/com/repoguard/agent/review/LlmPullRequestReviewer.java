@@ -156,13 +156,9 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
         LlmEvaluationBudget budget
     ) {
         ReviewPolicySettings settings = evaluationSettings(task, provider, model);
-        return reviewWithSettings(
-            task,
-            diff,
-            deadline,
-            settings,
-            new LlmEvaluationReviewCaller(this, promptBuilder, budget)
-        );
+        var caller = new LlmEvaluationReviewCaller(this, promptBuilder, budget);
+        ReviewResult result = reviewWithSettings(task, diff, deadline, settings, caller);
+        return caller.withRecordedUsage(result, settings);
     }
 
     /** Uses active server settings and quality gates without persisting a release assignment. */
@@ -301,6 +297,12 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
     LlmCallResult callChat(ReviewTask task, ReviewPolicySettings settings, String systemPrompt,
         String userPrompt, String operation, Integer maxTokens, LlmEvaluationBudget evaluationBudget,
         java.util.function.LongSupplier remaining) {
+        return callChat(task, settings, systemPrompt, userPrompt, operation, maxTokens, evaluationBudget, remaining, null);
+    }
+
+    LlmCallResult callChat(ReviewTask task, ReviewPolicySettings settings, String systemPrompt,
+        String userPrompt, String operation, Integer maxTokens, LlmEvaluationBudget evaluationBudget,
+        java.util.function.LongSupplier remaining, java.util.function.Consumer<LlmCallResult> usageSink) {
         long startedAt = System.nanoTime();
         String logicalCall = java.util.UUID.randomUUID().toString();
         java.util.concurrent.atomic.AtomicInteger attempt = new java.util.concurrent.atomic.AtomicInteger();
@@ -364,6 +366,8 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
                     task, logicalCall + ":" + attempt.incrementAndGet(), operation + "_legacy_format", remaining
                 ));
             }
+            // Provider usage is independent of whether the answer can be parsed.
+            if (usageSink != null) usageSink.accept(responseExtractor.extractUsage(response));
             LlmChatCompletionResponse extracted = responseExtractor.extract(response);
             metrics.llmRequestDuration(Duration.ofNanos(System.nanoTime() - startedAt), "success");
             metrics.llmStructuredOutput(

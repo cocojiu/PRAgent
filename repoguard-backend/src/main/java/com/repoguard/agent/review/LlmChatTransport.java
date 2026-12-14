@@ -97,8 +97,11 @@ final class LlmChatTransport {
         payload.put(usesCompleteOutputLimit(settings) ? "max_completion_tokens" : "max_tokens",
             maxTokens == null ? 1024 : maxTokens);
         if (usesCompleteOutputLimit(settings) && (maxTokens == null || maxTokens > 1)) {
-            // Stop thinking before it consumes the answer's entire completion budget.
-            payload.put("thinking_budget", (maxTokens == null ? 1024 : maxTokens) / 2);
+            // Keep the configured total. Reserve more answer space for multi-finding JSON
+            // than for the short single-candidate verification response.
+            int limit = maxTokens == null ? 1024 : maxTokens;
+            int divisor = "chat_completions".equals(operation) ? 4 : 2;
+            payload.put("thinking_budget", Math.max(1, limit / divisor));
         }
         payload.put("messages", List.of(
             Map.of("role", "system", "content", systemPrompt),

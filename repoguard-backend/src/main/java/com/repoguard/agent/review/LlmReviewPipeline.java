@@ -365,7 +365,8 @@ class LlmReviewPipeline {
             ReviewPolicySettings settings = context.settings();
             return ReviewResult.fallback(
                 fallback.riskLevel(),
-                reason,
+                context.task() != null && "EVALUATION".equals(context.task().getSource())
+                    ? "llmFailureCategories=" + category : reason,
                 fallback.findings(),
                 settings == null ? null : settings.llmProvider(),
                 settings == null ? null : settings.modelName(),
