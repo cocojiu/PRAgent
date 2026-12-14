@@ -787,8 +787,9 @@ class LlmPullRequestReviewerTest {
         );
     }
 
-    @Test
-    void truncatedEvaluationKeepsBilledUsageButDoesNotAcceptTheAnswerOrRetry() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void truncatedEvaluationKeepsBilledUsageButDoesNotAcceptTheAnswerOrRetry(boolean exceedsBudget) throws Exception {
         var provider = org.mockito.Mockito.mock(ReviewPolicyProvider.class);
         var rules = org.mockito.Mockito.mock(RuleBasedPullRequestReviewer.class);
         AtomicInteger calls = new AtomicInteger();
@@ -797,9 +798,10 @@ class LlmPullRequestReviewerTest {
             calls.incrementAndGet();
             byte[] response = """
                 {"choices":[{"finish_reason":"length","message":{"content":"private partial output"}}],
-                 "usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,
+                 "usage":{"prompt_tokens":%d,"completion_tokens":20,"total_tokens":%d,
                           "prompt_tokens_details":{"cached_tokens":40}}}
-                """.getBytes(StandardCharsets.UTF_8);
+                """.formatted(exceedsBudget ? 100000 : 100, exceedsBudget ? 100020 : 120)
+                .getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, response.length);
             exchange.getResponseBody().write(response);
@@ -816,6 +818,17 @@ class LlmPullRequestReviewerTest {
             var task = new ReviewTask();
             task.setSource("EVALUATION");
             var budget = new LlmEvaluationBudget(100_000, BigDecimal.ONE);
+            if (exceedsBudget) {
+                assertThatThrownBy(() -> reviewer(provider, rules, null, null).reviewForEvaluation(task, diff,
+                    ReviewDeadline.unlimited(), "openai", "gpt-test", budget))
+                    .isInstanceOfSatisfying(LlmEvaluationBudget.BudgetExceededException.class, failure -> {
+                        assertThat(failure.tokens()).isEqualTo(100020);
+                        assertThat(failure.snapshot().cachedInputTokens()).isEqualTo(40);
+                    });
+                assertThat(calls).hasValue(1);
+                assertThat(budget.rejection().phase()).isEqualTo("RECONCILE");
+                return;
+            }
             var result = reviewer(provider, rules, null, null).reviewForEvaluation(task, diff,
                 ReviewDeadline.unlimited(), "openai", "gpt-test", budget);
             assertThat(result.statusDetail()).contains("llmFailureCategories=llm_response_truncated")
