@@ -5,6 +5,8 @@ import com.repoguard.agent.common.BusinessException;
 import com.repoguard.agent.common.ErrorCode;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.Diagnostics;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.SampleDiagnostic;
+import com.repoguard.agent.dto.LlmEvaluationRunDto.FindingSignal;
+import com.repoguard.agent.review.ReviewFindingResult;
 import java.util.LinkedHashSet;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
 import java.util.List;
@@ -15,6 +17,30 @@ import java.util.stream.Collectors;
 /** Bounded diagnostic metadata only: never serialize evaluation cases or provider payloads. */
 final class LlmEvaluationDiagnostics {
     private LlmEvaluationDiagnostics() { }
+
+    static final class Trace implements java.util.function.Consumer<Truncation> {
+        final List<Truncation> limits = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        private List<FindingSignal> signals;
+
+        @Override public void accept(Truncation limit) { limits.add(limit); }
+
+        void capture(LlmEvaluationDatasetLoader.EvaluationCase sample, List<ReviewFindingResult> findings) {
+            var paths = sample.files().stream().map(file -> file.filename()).toList();
+            signals = findings.stream().limit(10).map(row -> {
+                int index = row.filePath() == null ? -1 : paths.indexOf(row.filePath());
+                return new FindingSignal(tag(row.source(), "RULE|LLM"),
+                    tag(row.reviewDimension(), "SECURITY|CORRECTNESS|RELIABILITY|DATA|CONCURRENCY|OPERABILITY"),
+                    tag(row.severity(), "LOW|MEDIUM|HIGH|CRITICAL"), tag(row.confidence(), "LOW|MEDIUM|HIGH"),
+                    tag(row.verificationStatus(), "NOT_REQUIRED|PENDING|VERIFIED|REJECTED|UNCERTAIN|UNAVAILABLE|PRECHECK_REJECTED|LIMIT_EXCEEDED"),
+                    index < 0 ? null : index + 1, row.lineNumber() != null && row.lineNumber() > 0 ? row.lineNumber() : null);
+            }).toList();
+        }
+
+        private String tag(String raw, String allowed) {
+            String value = raw == null ? "" : raw.trim().toUpperCase(java.util.Locale.ROOT);
+            return value.matches(allowed) ? value : "UNKNOWN";
+        }
+    }
 
     static List<String> validate(List<String> ids) {
         if (ids == null) return null;
@@ -57,11 +83,11 @@ final class LlmEvaluationDiagnostics {
 
     static Diagnostics update(Diagnostics value, String id, String status, String failure,
         LlmEvaluationObservation observation) {
-        return update(value, id, status, failure, observation, List.of());
+        return update(value, id, status, failure, observation, new Trace());
     }
 
     static Diagnostics update(Diagnostics value, String id, String status, String failure,
-        LlmEvaluationObservation observation, List<Truncation> limits) {
+        LlmEvaluationObservation observation, Trace trace) {
         if (value == null) return null;
         var snapshot = observation == null ? null : observation.costSnapshot();
         boolean evaluated = observation != null && "SUCCEEDED".equals(status) && successful(observation);
@@ -77,7 +103,7 @@ final class LlmEvaluationDiagnostics {
             evaluated ? observation.expectedFinding() : null,
             evaluated ? observation.predictedFinding() : null,
             evaluated ? observation.ruleFindingCount() : null,
-            evaluated ? observation.llmFindingCount() : null, limits);
+            evaluated ? observation.llmFindingCount() : null, trace.limits, evaluated ? trace.signals : null);
         return replace(value, next);
     }
 

@@ -79,19 +79,19 @@ final class LlmEvaluationRunState {
     synchronized LlmEvaluationRunDto.Diagnostics diagnostics() { return diagnostics; }
 
     synchronized void recordSample(String id, String sampleStatus, String failure, LlmEvaluationObservation observation,
-        java.util.List<LlmEvaluationRunDto.Truncation> limits) {
+        LlmEvaluationDiagnostics.Trace trace) {
         if (cancelled.get() || !"RUNNING".equals(status.get())) return;
-        diagnostics = LlmEvaluationDiagnostics.update(diagnostics, id, sampleStatus, failure, observation, limits);
+        diagnostics = LlmEvaluationDiagnostics.update(diagnostics, id, sampleStatus, failure, observation, trace);
     }
 
     synchronized void budgetFailure(String id, LlmEvaluationBudget.BudgetExceededException ex,
-        LlmEvaluationObservation result, java.util.List<LlmEvaluationRunDto.Truncation> limits) {
+        LlmEvaluationObservation result, LlmEvaluationDiagnostics.Trace trace) {
         if (diagnostics == null || cancelled.get() || !"RUNNING".equals(status.get())) return;
         var snapshot = ex.snapshot();
-        if (snapshot == null) recordSample(id, "FAILED", "BUDGET_EXHAUSTED", result, limits);
+        if (snapshot == null) recordSample(id, "FAILED", "BUDGET_EXHAUSTED", result, trace);
         else diagnostics = LlmEvaluationDiagnostics.replace(diagnostics, new LlmEvaluationRunDto.SampleDiagnostic(
             id, "FAILED", "BUDGET_EXHAUSTED", ex.tokens(), snapshot.estimatedAmount(),
-            snapshot.usageSource(), snapshot.costSource(), snapshot, null, null, null, null, limits));
+            snapshot.usageSource(), snapshot.costSource(), snapshot, null, null, null, null, trace.limits, null));
     }
 
     boolean markRunning() {

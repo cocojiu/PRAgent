@@ -48,21 +48,9 @@ interface LlmEvaluationRunStore {
                 failureCode, submittedAt, startedAt, finishedAt, diagnostics, null);
         }
         LlmEvaluationRunDto dto() {
-            return new LlmEvaluationRunDto(
-                runId,
-                runKey,
-                status,
-                totalSamples,
-                completedSamples,
-                totalTokens,
-                totalCost,
-                reportId,
-                failureCode,
-                submittedAt,
-                startedAt,
-                finishedAt,
-                diagnostics, payloadPurgedAt
-            );
+            return new LlmEvaluationRunDto(runId, runKey, status, totalSamples, completedSamples,
+                totalTokens, totalCost, reportId, failureCode, submittedAt, startedAt, finishedAt,
+                diagnostics, payloadPurgedAt);
         }
 
         boolean terminal() {
