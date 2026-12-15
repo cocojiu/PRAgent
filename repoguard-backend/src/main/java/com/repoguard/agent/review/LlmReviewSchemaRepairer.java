@@ -156,17 +156,8 @@ public class LlmReviewSchemaRepairer {
 
     private Integer readLineNumber(JsonNode finding) {
         for (String field : List.of("lineNumber", "line", "line_number")) {
-            JsonNode value = finding.path(field);
-            if (value.isNumber()) {
-                return value.asInt();
-            }
-            if (value.isTextual()) {
-                try {
-                    return Integer.parseInt(value.asText().trim());
-                } catch (NumberFormatException ignored) {
-                    // Try the next supported field name.
-                }
-            }
+            Integer line = LlmReviewFindingMapper.parseLineNumber(finding.path(field));
+            if (line != null) return line;
         }
         return null;
     }

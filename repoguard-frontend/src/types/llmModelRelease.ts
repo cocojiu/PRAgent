@@ -126,6 +126,8 @@ export interface LlmEvaluationRun {
         severity: string;
         confidence: string;
         verification: string;
+        anchorReason?: string | null;
+        reportedLine?: number | null;
         fileOrdinal?: number | null;
         lineNumber?: number | null;
       }[] | null;
@@ -142,6 +144,8 @@ export interface LlmEvaluationRun {
       }[] | null;
       expectedFinding?: boolean | null;
       predictedFinding?: boolean | null;
+      excludedModelCount?: number | null;
+      retainedFinding?: boolean | null;
       ruleFindingCount?: number | null;
       llmFindingCount?: number | null;
       status: string;

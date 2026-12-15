@@ -12,6 +12,27 @@ class LlmReviewQualityScorerTest {
     private final LlmReviewQualityScorer scorer = new LlmReviewQualityScorer();
 
     @Test
+    void countsOnlyTargetLinesAndKeepsAllSegmentsForTheSameFile() {
+        String file = "src/main/java/com/example/AdminController.java";
+        var diff = new PullRequestDiff("octocat", "Hello-World", 1, List.of(
+            new PullRequestChangedFile(file, "modified", 2, 1,
+                "@@ -1 +7,2 @@\n---counter;\n\\ No newline at end of file\n+++counter;\n+save();"),
+            new PullRequestChangedFile(file, "modified", 1, 0, "@@ -19,0 +20 @@\n+other();"),
+            new PullRequestChangedFile(file.toLowerCase(java.util.Locale.ROOT), "modified", 1, 0, "@@ -8,0 +9 @@\n+different();")
+        ));
+        for (int line : List.of(7, 8, 20, 9)) {
+            var row = finding(file, line, "Missing authorization check", "Require authorization");
+            var scored = scorer.score(ReviewResult.completed("HIGH", List.of(row)), diff).findings().getFirst();
+            if (line == 9) {
+                assertThat(scored.lineNumber()).isNull();
+                assertThat(scored.policyReason()).isEqualTo("llm_candidate_precheck_rejected:not_changed_line:9");
+            } else {
+                assertThat(scored.lineNumber()).isEqualTo(line);
+            }
+        }
+    }
+
+    @Test
     void assignsHighConfidenceWhenFindingReferencesAddedDiffLine() {
         ReviewResult result = scorer.score(
             ReviewResult.completed("HIGH", List.of(finding(

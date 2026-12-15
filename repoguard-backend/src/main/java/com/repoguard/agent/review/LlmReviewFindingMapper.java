@@ -63,8 +63,17 @@ public class LlmReviewFindingMapper {
 
     private Integer readLineNumber(JsonNode finding) {
         JsonNode value = finding.path("lineNumber");
-        if (value.isNumber()) {
-            return value.asInt();
+        return parseLineNumber(value);
+    }
+
+    static Integer parseLineNumber(JsonNode value) {
+        if (value.isIntegralNumber() && value.canConvertToInt()) return value.intValue();
+        if (value.isTextual()) {
+            String digits = value.asText().trim();
+            if (digits.matches("[0-9]{1,10}")) {
+                long line = Long.parseLong(digits);
+                if (line <= Integer.MAX_VALUE) return (int) line;
+            }
         }
         return null;
     }

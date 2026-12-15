@@ -12,6 +12,14 @@ class LlmReviewFindingMapperTest {
     private final LlmReviewFindingMapper mapper = new LlmReviewFindingMapper();
 
     @Test
+    void parsesDigitStringsWithoutRoundingOrWrappingInvalidCoordinates() throws Exception {
+        var rows = mapper.mapFindings(objectMapper.readTree("""
+            [{"lineNumber":" 42 "},{"lineNumber":42.9},{"lineNumber":4294967338},{"lineNumber":"42-43"}]
+            """));
+        assertThat(rows).extracting(ReviewFindingResult::lineNumber).containsExactly(42, null, null, null);
+    }
+
+    @Test
     void mapsRepairedFindingFieldsToReviewFindingResult() throws Exception {
         List<ReviewFindingResult> findings = mapper.mapFindings(objectMapper.readTree("""
             [

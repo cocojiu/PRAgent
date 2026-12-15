@@ -49,3 +49,19 @@ it("shows structured finding locations and treats missing anchors as unknown", (
   expect(findingText(item)).toContain("文件未匹配 · 行号未知");
   expect(findingText({ ...item, dimension: "secret" })).not.toContain("secret");
 });
+
+it("separates discarded candidates from hits and false alarms without guessing for legacy rows", () => {
+  const row = { status: "SUCCEEDED", predictedFinding: true, expectedFinding: false };
+  expect(diagnosticOutcome(row)).toContain("误报");
+  expect(diagnosticOutcome({ ...row, retainedFinding: false })).toContain("仅有被排除");
+  expect(diagnosticOutcome({ ...row, retainedFinding: false, expectedFinding: true })).toContain("漏报");
+  expect(diagnosticOutcome({ ...row, retainedFinding: true })).toContain("误报");
+});
+
+it("marks rejected coordinates and only renders known reasons", () => {
+  const item = { source: "LLM", dimension: "DATA", severity: "HIGH", confidence: "MEDIUM",
+    verification: "PRECHECK_REJECTED", reportedLine: 42, anchorReason: "not_changed_line" };
+  expect(findingText(item)).toContain("模型原报第 42 行（未验证） · 未匹配新增行");
+  expect(findingText({ ...item, anchorReason: "secret" })).not.toContain("secret");
+  expect(findingText({ ...item, anchorReason: "schema_incomplete", lineNumber: 7 })).toContain("第 7 行 · 候选必填信息不完整");
+});

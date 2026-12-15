@@ -93,8 +93,12 @@ class LlmReviewQualityScorer {
         String policyReason = verificationPending
             ? "llm_candidate_requires_adversarial_verification"
             : verificationCandidate
-                ? "llm_candidate_precheck_rejected:" + lineCheck.reason()
+                ? "llm_candidate_precheck_rejected:" + (lineCheck.validAddedLine() ? "schema_incomplete" : lineCheck.reason())
                 : "llm_observation_only";
+        if (!lineCheck.validAddedLine()) {
+            if (!verificationCandidate) policyReason += ":" + lineCheck.reason();
+            if (finding.lineNumber() != null && finding.lineNumber() > 0) policyReason += ":" + finding.lineNumber();
+        }
         String verificationStatus = verificationPending
             ? LlmVerificationStatus.PENDING.name()
             : verificationCandidate
@@ -246,8 +250,8 @@ class LlmReviewQualityScorer {
         return evidence.trim() + " | " + quality;
     }
 
-    private String normalizePath(String path) {
-        return path == null ? "" : path.trim().replace('\\', '/').toLowerCase(Locale.ROOT);
+    private static String normalizePath(String path) {
+        return path == null ? "" : path.trim().replace('\\', '/');
     }
 
     private record LineCheck(boolean validAddedLine, String reason) {
@@ -265,7 +269,8 @@ class LlmReviewQualityScorer {
             Map<String, Set<Integer>> addedLinesByFile = new LinkedHashMap<>();
             List<PullRequestChangedFile> files = diff == null || diff.files() == null ? List.of() : diff.files();
             for (PullRequestChangedFile file : files) {
-                addedLinesByFile.put(normalized(file.filename()), parseAddedLines(file.patch()));
+                addedLinesByFile.computeIfAbsent(normalizePath(file.filename()), key -> new LinkedHashSet<>())
+                    .addAll(parseAddedLines(file.patch()));
             }
             return new DiffLineIndex(addedLinesByFile);
         }
@@ -287,26 +292,25 @@ class LlmReviewQualityScorer {
             for (String line : patch.split("\\R")) {
                 Matcher matcher = HUNK_HEADER.matcher(line);
                 if (matcher.matches()) {
-                    newLine = Integer.parseInt(matcher.group(1));
+                    try {
+                        newLine = Integer.parseInt(matcher.group(1));
+                    } catch (NumberFormatException ignored) {
+                        newLine = null;
+                    }
                     continue;
                 }
-                if (newLine == null) {
+                if (newLine == null || newLine <= 0) {
                     continue;
                 }
-                if (line.startsWith("+") && !line.startsWith("+++")) {
+                if (line.startsWith("+")) {
                     addedLines.add(newLine);
                     newLine++;
-                } else if (line.startsWith("-") && !line.startsWith("---")) {
-                    // Deleted lines do not advance the target line number.
-                } else {
+                } else if (line.startsWith(" ")) {
+                    // Only context and additions advance the target side of a unified diff.
                     newLine++;
                 }
             }
             return addedLines;
-        }
-
-        private static String normalized(String path) {
-            return path == null ? "" : path.trim().replace('\\', '/').toLowerCase(Locale.ROOT);
         }
     }
 }
