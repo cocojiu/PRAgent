@@ -21,6 +21,10 @@ final class LlmEvaluationDiagnostics {
     static final class Trace implements java.util.function.Consumer<Truncation> {
         final List<Truncation> limits = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         private List<FindingSignal> signals;
+        private Integer excludedModelCount;
+        private Boolean retainedFinding;
+        private static final java.util.regex.Pattern ANCHOR = java.util.regex.Pattern.compile(
+            "llm_(?:candidate_precheck_rejected|observation_only):(missing|invalid|file_not_in_diff|not_changed_line|schema_incomplete)(?::([0-9]{1,10}))?");
         final boolean compact;
         Trace() { this(false); }
         Trace(boolean compact) { this.compact = compact; }
@@ -29,13 +33,23 @@ final class LlmEvaluationDiagnostics {
 
         void capture(LlmEvaluationDatasetLoader.EvaluationCase sample, List<ReviewFindingResult> findings) {
             var paths = sample.files().stream().map(file -> file.filename()).toList();
+            // Count before limiting the display. Keep raw predictions for historical and release metrics.
+            excludedModelCount = (int) findings.stream().filter(row -> "LLM".equalsIgnoreCase(row.source()))
+                .filter(row -> row.lineNumber() == null || row.lineNumber() <= 0
+                    || "PRECHECK_REJECTED".equalsIgnoreCase(row.verificationStatus())
+                    || "REJECTED".equalsIgnoreCase(row.verificationStatus())).count();
+            retainedFinding = findings.size() > excludedModelCount;
             signals = findings.stream().limit(10).map(row -> {
                 int index = row.filePath() == null ? -1 : paths.indexOf(row.filePath());
+                var match = ANCHOR.matcher(java.util.Objects.toString(row.policyReason(), ""));
+                boolean matched = "LLM".equalsIgnoreCase(row.source()) && match.matches();
+                long reported = matched && match.group(2) != null ? Long.parseLong(match.group(2)) : 0;
                 return new FindingSignal(tag(row.source(), "RULE|LLM"),
                     tag(row.reviewDimension(), "SECURITY|CORRECTNESS|RELIABILITY|DATA|CONCURRENCY|OPERABILITY"),
                     tag(row.severity(), "LOW|MEDIUM|HIGH|CRITICAL"), tag(row.confidence(), "LOW|MEDIUM|HIGH"),
                     tag(row.verificationStatus(), "NOT_REQUIRED|PENDING|VERIFIED|REJECTED|UNCERTAIN|UNAVAILABLE|PRECHECK_REJECTED|LIMIT_EXCEEDED"),
-                    index < 0 ? null : index + 1, row.lineNumber() != null && row.lineNumber() > 0 ? row.lineNumber() : null);
+                    index < 0 ? null : index + 1, row.lineNumber() != null && row.lineNumber() > 0 ? row.lineNumber() : null,
+                    matched ? match.group(1) : null, reported > 0 && reported <= Integer.MAX_VALUE ? (int) reported : null);
             }).toList();
         }
 
@@ -106,7 +120,8 @@ final class LlmEvaluationDiagnostics {
             evaluated ? observation.expectedFinding() : null,
             evaluated ? observation.predictedFinding() : null,
             evaluated ? observation.ruleFindingCount() : null,
-            evaluated ? observation.llmFindingCount() : null, trace.limits, evaluated ? trace.signals : null);
+            evaluated ? observation.llmFindingCount() : null, trace.limits, evaluated ? trace.signals : null,
+            evaluated ? trace.excludedModelCount : null, evaluated ? trace.retainedFinding : null);
         return replace(value, next);
     }
 

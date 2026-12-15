@@ -12169,6 +12169,13 @@
           "lineNumber" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "anchorReason" : {
+            "type" : "string"
+          },
+          "reportedLine" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       },
@@ -17483,6 +17490,13 @@
             "items" : {
               "$ref" : "#/components/schemas/FindingSignal"
             }
+          },
+          "excludedModelCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "retainedFinding" : {
+            "type" : "boolean"
           }
         },
         "required" : [ "totalTokens" ]

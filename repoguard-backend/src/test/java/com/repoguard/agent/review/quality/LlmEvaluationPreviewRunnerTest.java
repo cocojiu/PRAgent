@@ -19,6 +19,41 @@ import org.junit.jupiter.api.Test;
 class LlmEvaluationPreviewRunnerTest {
 
     @Test
+    void keepsRawPredictionsAndSeparatesRejectedCandidatesBeforeDisplayLimit() {
+        var reviewer = org.mockito.Mockito.mock(LlmPullRequestReviewer.class);
+        var runner = new LlmEvaluationPreviewRunner(reviewer);
+        var rejected = new ReviewFindingResult("MEDIUM", "LLM", null, "src/App.java", null,
+            "message", "fix", "MEDIUM", "", "", "", false, "DATA", "OBSERVE",
+            "llm_candidate_precheck_rejected:not_changed_line:42", "TYPE", "", List.of(), false, "PRECHECK_REJECTED");
+        var rows = new java.util.ArrayList<>(java.util.Collections.nCopies(11, rejected));
+        rows.set(1, new ReviewFindingResult("LOW", "LLM", null, "src/App.java", null, "message", "fix"));
+        rows.set(2, new ReviewFindingResult("MEDIUM", "LLM", null, "src/App.java", 2,
+            "message", "fix", "MEDIUM", "", "", "", false, "DATA", "OBSERVE",
+            "llm_candidate_precheck_rejected:schema_incomplete", "TYPE", "", List.of(), false, "PRECHECK_REJECTED"));
+        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"), "review-prompt-v5");
+        for (boolean includeRule : List.of(false, true)) {
+            if (includeRule) rows.add(new ReviewFindingResult("LOW", "RULE", "R", "src/App.java", null, "m", "f"));
+            var result = ReviewResult.completed("HIGH", rows, "openai", "gpt-test", 120, LlmParseStatus.PARSED.code(),
+                "summary", 10, 20, 30, BigDecimal.ONE);
+            when(reviewer.reviewForEvaluation(any(), any(), any(), eq("openai"), eq("gpt-test"))).thenReturn(result);
+            var trace = new LlmEvaluationDiagnostics.Trace();
+            var observation = runner.run(sample(false, null), "openai", "gpt-test", ReviewDeadline.unlimited(), null, trace);
+            var row = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null, observation, trace)
+                .samples().getFirst();
+            assertThat(row.predictedFinding()).isTrue();
+            assertThat(row.retainedFinding()).isEqualTo(includeRule);
+            assertThat(row.excludedModelCount()).isEqualTo(11);
+            assertThat(row.findingSignals()).hasSize(10);
+            var signal = row.findingSignals().getFirst();
+            assertThat(signal.anchorReason()).isEqualTo("not_changed_line");
+            assertThat(signal.reportedLine()).isEqualTo(42);
+            assertThat(signal.lineNumber()).isNull();
+            assertThat(row.findingSignals().get(2).anchorReason()).isEqualTo("schema_incomplete");
+            assertThat(row.findingSignals().get(2).lineNumber()).isEqualTo(2);
+        }
+    }
+
+    @Test
     void reducesProductionReviewToAggregateLabelsWithoutReturningPayload() {
         LlmPullRequestReviewer reviewer = org.mockito.Mockito.mock(LlmPullRequestReviewer.class);
         LlmEvaluationPreviewRunner runner = new LlmEvaluationPreviewRunner(reviewer);

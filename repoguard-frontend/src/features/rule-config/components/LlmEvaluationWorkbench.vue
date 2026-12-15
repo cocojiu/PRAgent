@@ -107,6 +107,7 @@
           <el-table-column label="模型 / 规则发现" min-width="150">
             <template #default="{ row }">
               {{ row.llmFindingCount ?? "—" }} / {{ row.ruleFindingCount ?? "—" }}
+              <span v-if="row.excludedModelCount">（模型候选中排除 {{ row.excludedModelCount }} 条）</span>
               <span v-if="row.predictedFinding && !row.findingSignals?.length">（未记录详情）</span>
             </template>
           </el-table-column>
@@ -131,7 +132,7 @@
         <template v-for="sample in activeRun.diagnostics.samples" :key="sample.sampleId">
           <details v-if="sample.findingSignals?.length">
             <summary>{{ sample.sampleId }} · 发现详情（{{ sample.findingSignals.length }} 条，最多展示前 10 条）</summary>
-            <p>文件序号从 1 开始，按受控样本中的文件顺序排列。标注对比按样本计算，单条发现需对照原始改动复核。</p>
+            <p>文件序号从 1 开始，按受控样本中的文件顺序排列。数量与详情保留原始发现。新诊断的标注对比排除缺少有效行号、预检或复核未通过的模型候选。单条发现需对照原始改动复核。</p>
             <ol>
               <li v-for="(item, index) in sample.findingSignals" :key="index">{{ findingText(item) }}</li>
             </ol>
