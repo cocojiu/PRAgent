@@ -160,7 +160,8 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
 
     @FunctionalInterface
     public interface TruncationListener {
-        void record(String stage, String reason, int outputLimit, Integer thinkingBudget, Integer completionTokens);
+        void record(String stage, String reason, int outputLimit, Integer thinkingBudget, Integer completionTokens,
+            Integer promptTokens, Integer chunkIndex, Integer chunkTotal, Integer changedLines);
     }
 
     public ReviewResult reviewForEvaluation(ReviewTask task, PullRequestDiff diff, ReviewDeadline deadline,

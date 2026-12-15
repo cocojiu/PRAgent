@@ -17904,6 +17904,22 @@
           "completionTokens" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "promptTokens" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "chunkIndex" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "chunkTotal" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "changedLines" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         },
         "required" : [ "outputLimit" ]

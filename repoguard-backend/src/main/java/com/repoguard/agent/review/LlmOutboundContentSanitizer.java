@@ -87,7 +87,7 @@ class LlmOutboundContentSanitizer {
             return "";
         }
         LlmReviewContext sanitized = new LlmReviewContext(
-            context.slices().stream().map(this::sanitizeSlice).toList(),
+            context.slices().stream().distinct().map(this::sanitizeSlice).toList(),
             sanitizeMultiline(context.rulePolicyContext()),
             context.limitations().stream().map(limitation -> new LlmReviewContext.ContextLimitation(
                 sanitizeInline(limitation.filePath()),

@@ -116,7 +116,7 @@ class LlmChunkReviewAggregator {
                 LlmCallResult callResult = context.llmReviewCaller().callChunk(
                     settings,
                     context.task(),
-                    chunk.diff(),
+                    chunk,
                     context.promptContext(),
                     budget::remainingNanos
                 );

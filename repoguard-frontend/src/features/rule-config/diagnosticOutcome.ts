@@ -31,7 +31,11 @@ export function sampleStatus(row: Pick<Sample, "status" | "failureCode">) {
 export function truncationText(item: NonNullable<Sample["truncations"]>[number]) {
   const stages: Record<string, string> = { REVIEW: "主审", CHUNK: "分块审查", VERIFICATION: "高风险复核" };
   const thinking = item.thinkingBudget == null ? "" : "，思考预算 " + item.thinkingBudget;
-  return (stages[item.stage] ?? "未知阶段") + " · " + item.reason
+  const chunk = item.stage === "CHUNK" && item.chunkIndex != null && item.chunkTotal != null
+    ? " · 第 " + item.chunkIndex + " / " + item.chunkTotal + " 块" : "";
+  const lines = item.changedLines == null ? "" : " · 增删 " + item.changedLines + " 行";
+  const input = item.promptTokens == null ? "" : " · 输入 " + item.promptTokens;
+  return (stages[item.stage] ?? "未知阶段") + chunk + lines + input + " · " + item.reason
     + " · 返回输出 / 上限 " + (item.completionTokens ?? "未知") + " / " + item.outputLimit + thinking;
 }
 

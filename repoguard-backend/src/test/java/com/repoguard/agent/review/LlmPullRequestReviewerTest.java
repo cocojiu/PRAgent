@@ -829,12 +829,12 @@ class LlmPullRequestReviewerTest {
                     });
                 assertThat(calls).hasValue(1);
                 assertThat(budget.rejection().phase()).isEqualTo("RECONCILE");
-                assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20));
+                assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20, 100000, null, null, null));
                 return;
             }
             var result = reviewer(provider, rules, null, null).reviewForEvaluation(task, diff,
                 ReviewDeadline.unlimited(), "openai", "gpt-test", budget, collectLimits(limits));
-            assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20));
+            assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20, 100, null, null, null));
             assertThat(result.statusDetail()).contains("llmFailureCategories=llm_response_truncated")
                 .doesNotContain("private partial output");
             assertThat(result.findings()).isEmpty();
@@ -889,8 +889,8 @@ class LlmPullRequestReviewerTest {
     }
 
     private LlmPullRequestReviewer.TruncationListener collectLimits(List<Truncation> limits) {
-        return (stage, reason, limit, thinking, output) ->
-            limits.add(new Truncation(stage, reason, limit, thinking, output));
+        return (stage, reason, limit, thinking, output, input, index, total, lines) ->
+            limits.add(new Truncation(stage, reason, limit, thinking, output, input, index, total, lines));
     }
 
     @Test
@@ -905,16 +905,20 @@ class LlmPullRequestReviewerTest {
         var ctx = new LlmReviewPromptBuilder().buildContext(diff);
         var candidate = new ReviewFindingResult("HIGH", "LLM", "id", "A.java", 12, "finding", "fix");
         var sinks = org.mockito.ArgumentCaptor.forClass(LlmChatTransport.UsageSink.class);
-        caller.callChunk(settings, task, diff, ctx, () -> Long.MAX_VALUE);
+        caller.callChunk(settings, task, new PullRequestDiffChunk(2, 3, diff, 1, 9, 4, List.of()), ctx, () -> Long.MAX_VALUE);
+        caller.callChunk(settings, task, new PullRequestDiffChunk(1, 3, diff, 1, 3, 2, List.of()), ctx, () -> Long.MAX_VALUE);
         caller.verifyHighRisk(settings, task, diff, candidate, ctx);
-        org.mockito.Mockito.verify(mock).reviewChat(any(), any(), any(), any(), any(), any(), sinks.capture());
+        org.mockito.Mockito.verify(mock, org.mockito.Mockito.times(2)).reviewChat(any(), any(), any(), any(), any(), any(), sinks.capture());
         org.mockito.Mockito.verify(mock).verificationChat(any(), any(), any(), any(), any(), any(), any(), sinks.capture());
         var usage = new LlmCallResult("", 100, null, null);
+        sinks.getAllValues().get(1).record(usage, "length", 1024, 256);
         sinks.getAllValues().getFirst().record(usage, "max_tokens", 4096, 1024);
         sinks.getValue().record(usage, "max_output_tokens", 1200, 600);
         sinks.getValue().record(usage, null, 1200, 600);
-        assertThat(limits).containsExactly(new Truncation("CHUNK", "max_tokens", 4096, 1024, null),
-            new Truncation("VERIFICATION", "max_output_tokens", 1200, 600, null));
+        assertThat(limits).containsExactly(
+            new Truncation("CHUNK", "length", 1024, 256, null, 100, 1, 3, 5),
+            new Truncation("CHUNK", "max_tokens", 4096, 1024, null, 100, 2, 3, 13),
+            new Truncation("VERIFICATION", "max_output_tokens", 1200, 600, null, 100, null, null, null));
     }
 
     private ReviewResult reviewAgainstHttpStatus(int statusCode, String contentType, String responseBody) throws Exception {

@@ -14,6 +14,16 @@ import org.junit.jupiter.api.Test;
 class LlmReviewContextBuilderTest {
 
     @Test
+    void duplicateSlicesDoNotConsumeRelatedFileSlotsOrHideDifferentRanges() {
+        var first = new LlmContextSlice("a.yml", 1, 1, LlmContextSlice.Role.CONFIG, "one", null, 0);
+        var second = new LlmContextSlice("a.yml", 2, 2, LlmContextSlice.Role.CONFIG, "two", null, 0);
+        var context = new LlmReviewContext(List.of(first, first, second), "", List.of(), false, 2000, 2);
+        var diff = new PullRequestDiff("demo", "repo", 67, List.of());
+        var rendered = new LlmOutboundContentSanitizer().sanitizeContext(context, diff);
+        assertThat(rendered).containsOnlyOnce("a.yml:L1-L1").contains("a.yml:L2-L2");
+    }
+
+    @Test
     void rendersStableSourceRelatedTestConfigAndRulePolicyContext() {
         ReviewRuleProvider ruleProvider = mock(ReviewRuleProvider.class);
         when(ruleProvider.getRulesById()).thenReturn(Map.of(
