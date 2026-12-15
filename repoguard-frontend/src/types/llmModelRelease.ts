@@ -118,6 +118,13 @@ export interface LlmEvaluationRun {
     } | null;
     samples: {
       sampleId: string;
+      truncations?: {
+        stage: string;
+        reason: string;
+        outputLimit: number;
+        thinkingBudget?: number | null;
+        completionTokens?: number | null;
+      }[] | null;
       expectedFinding?: boolean | null;
       predictedFinding?: boolean | null;
       ruleFindingCount?: number | null;

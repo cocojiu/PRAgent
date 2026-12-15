@@ -27,3 +27,10 @@ export function sampleStatus(row: Pick<Sample, "status" | "failureCode">) {
   if (row.status === "FAILED") return row.failureCode === "BUDGET_EXHAUSTED" ? "预算中断" : "执行失败";
   return row.status;
 }
+
+export function truncationText(item: NonNullable<Sample["truncations"]>[number]) {
+  const stages: Record<string, string> = { REVIEW: "主审", CHUNK: "分块审查", VERIFICATION: "高风险复核" };
+  const thinking = item.thinkingBudget == null ? "" : "，思考预算 " + item.thinkingBudget;
+  return (stages[item.stage] ?? "未知阶段") + " · " + item.reason
+    + " · 返回输出 / 上限 " + (item.completionTokens ?? "未知") + " / " + item.outputLimit + thinking;
+}

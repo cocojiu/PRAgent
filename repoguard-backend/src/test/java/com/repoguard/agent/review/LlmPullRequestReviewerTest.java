@@ -20,6 +20,7 @@ import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -818,19 +819,22 @@ class LlmPullRequestReviewerTest {
             var task = new ReviewTask();
             task.setSource("EVALUATION");
             var budget = new LlmEvaluationBudget(100_000, BigDecimal.ONE);
+            var limits = new java.util.concurrent.CopyOnWriteArrayList<Truncation>();
             if (exceedsBudget) {
                 assertThatThrownBy(() -> reviewer(provider, rules, null, null).reviewForEvaluation(task, diff,
-                    ReviewDeadline.unlimited(), "openai", "gpt-test", budget))
+                    ReviewDeadline.unlimited(), "openai", "gpt-test", budget, collectLimits(limits)))
                     .isInstanceOfSatisfying(LlmEvaluationBudget.BudgetExceededException.class, failure -> {
                         assertThat(failure.tokens()).isEqualTo(100020);
                         assertThat(failure.snapshot().cachedInputTokens()).isEqualTo(40);
                     });
                 assertThat(calls).hasValue(1);
                 assertThat(budget.rejection().phase()).isEqualTo("RECONCILE");
+                assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20));
                 return;
             }
             var result = reviewer(provider, rules, null, null).reviewForEvaluation(task, diff,
-                ReviewDeadline.unlimited(), "openai", "gpt-test", budget);
+                ReviewDeadline.unlimited(), "openai", "gpt-test", budget, collectLimits(limits));
+            assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20));
             assertThat(result.statusDetail()).contains("llmFailureCategories=llm_response_truncated")
                 .doesNotContain("private partial output");
             assertThat(result.findings()).isEmpty();
@@ -882,6 +886,35 @@ class LlmPullRequestReviewerTest {
         var incomplete = sample.withRecordedUsage(both, llmSettings());
         assertThat(incomplete.llmTotalTokens()).isEqualTo(160);
         assertThat(incomplete.llmEstimatedCost()).isNull();
+    }
+
+    private LlmPullRequestReviewer.TruncationListener collectLimits(List<Truncation> limits) {
+        return (stage, reason, limit, thinking, output) ->
+            limits.add(new Truncation(stage, reason, limit, thinking, output));
+    }
+
+    @Test
+    void chunkAndVerificationTruncationsUseSeparateStageLabels() {
+        var mock = org.mockito.Mockito.mock(LlmPullRequestReviewer.class);
+        var settings = llmSettings();
+        var limits = new java.util.ArrayList<Truncation>();
+        var caller = new LlmEvaluationReviewCaller(mock, new LlmReviewPromptBuilder(),
+            new LlmEvaluationBudget(100000, BigDecimal.ONE), collectLimits(limits));
+        var task = new ReviewTask();
+        var diff = new PullRequestDiff("demo", "repo", 67, List.of());
+        var ctx = new LlmReviewPromptBuilder().buildContext(diff);
+        var candidate = new ReviewFindingResult("HIGH", "LLM", "id", "A.java", 12, "finding", "fix");
+        var sinks = org.mockito.ArgumentCaptor.forClass(LlmChatTransport.UsageSink.class);
+        caller.callChunk(settings, task, diff, ctx, () -> Long.MAX_VALUE);
+        caller.verifyHighRisk(settings, task, diff, candidate, ctx);
+        org.mockito.Mockito.verify(mock).reviewChat(any(), any(), any(), any(), any(), any(), sinks.capture());
+        org.mockito.Mockito.verify(mock).verificationChat(any(), any(), any(), any(), any(), any(), any(), sinks.capture());
+        var usage = new LlmCallResult("", 100, null, null);
+        sinks.getAllValues().getFirst().record(usage, "max_tokens", 4096, 1024);
+        sinks.getValue().record(usage, "max_output_tokens", 1200, 600);
+        sinks.getValue().record(usage, null, 1200, 600);
+        assertThat(limits).containsExactly(new Truncation("CHUNK", "max_tokens", 4096, 1024, null),
+            new Truncation("VERIFICATION", "max_output_tokens", 1200, 600, null));
     }
 
     private ReviewResult reviewAgainstHttpStatus(int statusCode, String contentType, String responseBody) throws Exception {

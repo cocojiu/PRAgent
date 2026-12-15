@@ -113,7 +113,7 @@ class LlmChunkReviewAggregator {
                 return fallbackHandler.fallback(chunk, BUDGET_EXHAUSTED_CATEGORY, null);
             }
             try {
-                LlmCallResult callResult = context.llmReviewCaller().callLlm(
+                LlmCallResult callResult = context.llmReviewCaller().callChunk(
                     settings,
                     context.task(),
                     chunk.diff(),

@@ -103,6 +103,15 @@
             <template #default="{ row }">{{ row.llmFindingCount ?? "—" }} / {{ row.ruleFindingCount ?? "—" }}</template>
           </el-table-column>
           <el-table-column prop="failureCode" label="失败类型" />
+          <el-table-column
+            v-if="activeRun.diagnostics.samples.some(sample => sample.truncations?.length)"
+            label="输出截断（每次调用，Token）" min-width="300"
+          >
+            <template #default="{ row }">
+              <div v-for="(item, index) in row.truncations" :key="index">{{ truncationText(item) }}</div>
+              <span v-if="!row.truncations?.length">—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="记录 tokens">
             <template #default="{ row }">{{ row.usageSource === "UNKNOWN" && !row.totalTokens ? "—" : row.totalTokens }}</template>
           </el-table-column>
@@ -193,7 +202,7 @@
 </template>
 
 <script setup lang="ts">
-import { budgetStopText, diagnosticOutcome, sampleStatus } from "../diagnosticOutcome";
+import { budgetStopText, diagnosticOutcome, sampleStatus, truncationText } from "../diagnosticOutcome";
 import { blockerSummary, budgetHint, checkExport } from "../evaluationHistory";
 import LlmEvaluationHistory from "./LlmEvaluationHistory.vue";
 import { reportRate } from "../evaluationRate";

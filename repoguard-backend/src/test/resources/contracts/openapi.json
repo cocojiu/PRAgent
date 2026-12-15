@@ -17436,6 +17436,12 @@
           "llmFindingCount" : {
             "type" : "integer",
             "format" : "int64"
+          },
+          "truncations" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Truncation"
+            }
           }
         },
         "required" : [ "totalTokens" ]
@@ -17841,6 +17847,31 @@
           }
         },
         "required" : [ "base", "policy", "notification", "security" ]
+      },
+      "Truncation" : {
+        "type" : "object",
+        "x-java-type" : "Truncation",
+        "properties" : {
+          "stage" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "outputLimit" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "thinkingBudget" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "completionTokens" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "outputLimit" ]
       },
       "Upload" : {
         "type" : "object",

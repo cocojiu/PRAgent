@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { budgetStopText, diagnosticOutcome, sampleStatus } from "./diagnosticOutcome";
+import { budgetStopText, diagnosticOutcome, sampleStatus, truncationText } from "./diagnosticOutcome";
 
 it.each([
   [true, true, "命中"], [true, false, "漏报"], [false, true, "误报"], [false, false, "符合预期"]
@@ -30,4 +30,11 @@ it("shows only exceeded limits and separates admission from reconciliation", () 
   expect(budgetStopText(stop)).not.toContain("¥");
   expect(budgetStopText({ ...stop, phase: "RECONCILE", requiredCost: 0.45 })).toContain("¥0.45 / ¥0.4");
   expect(budgetStopText({ ...stop, phase: "UNPRICED" })).toContain("单价");
+});
+
+it("labels output caps by stage without treating missing counts as zero", () => {
+  const item = { stage: "VERIFICATION", reason: "length", outputLimit: 1200, thinkingBudget: 600 };
+  expect(truncationText(item)).toBe("高风险复核 · length · 返回输出 / 上限 未知 / 1200，思考预算 600");
+  expect(truncationText({ ...item, stage: "REVIEW", completionTokens: 0 })).toContain("主审 · length · 返回输出 / 上限 0 /");
+  expect(truncationText({ ...item, stage: "CHUNK", thinkingBudget: null })).toBe("分块审查 · length · 返回输出 / 上限 未知 / 1200");
 });

@@ -27,6 +27,20 @@ class LlmChatCompletionResponseExtractorTest {
     }
 
     @Test
+    void truncationMetadataOnlyIncludesKnownReasons() throws Exception {
+        var mapper = new ObjectMapper();
+        assertThat(LlmChatCompletionResponseExtractor.truncationReason(mapper.readTree("""
+            {"choices":[{"finish_reason":" MAX_TOKENS "}]}
+            """))).isEqualTo("max_tokens");
+        assertThat(LlmChatCompletionResponseExtractor.truncationReason(mapper.readTree("""
+            {"choices":[{"finish_reason":"private response text"}]}
+            """))).isNull();
+        assertThat(LlmChatCompletionResponseExtractor.truncationReason(mapper.readTree("""
+            {"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}
+            """))).isEqualTo("max_output_tokens");
+    }
+
+    @Test
     void extractReadsChatCompletionContentAndUsage() throws Exception {
         LlmChatCompletionResponse response = extractor.extract("""
             {
