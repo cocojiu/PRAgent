@@ -16,9 +16,9 @@ interface LlmReviewCaller {
         return callLlm(settings, task, diff);
     }
 
-    default LlmCallResult callChunk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
+    default LlmCallResult callChunk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiffChunk chunk,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
-        return callLlm(settings, task, diff, context, remaining);
+        return callLlm(settings, task, chunk.diff(), context, remaining);
     }
 
     default boolean supportsHighRiskVerification() {

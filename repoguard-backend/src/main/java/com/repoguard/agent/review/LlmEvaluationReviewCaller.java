@@ -1,5 +1,8 @@
 package com.repoguard.agent.review;
 
+import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
+import java.util.function.Consumer;
+
 import com.repoguard.agent.entity.ReviewTask;
 import java.util.Objects;
 
@@ -43,7 +46,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
             snapshot.estimatedAmount(), result.executionProvenance(), snapshot);
     }
 
-    private final LlmPullRequestReviewer.TruncationListener limits;
+    private final Consumer<Truncation> limits;
 
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
         LlmEvaluationBudget budget) {
@@ -51,18 +54,20 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     }
 
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
-        LlmEvaluationBudget budget, LlmPullRequestReviewer.TruncationListener limits) {
+        LlmEvaluationBudget budget, Consumer<Truncation> limits) {
         this.limits = limits;
         this.reviewer = Objects.requireNonNull(reviewer, "reviewer");
         this.promptBuilder = Objects.requireNonNull(promptBuilder, "promptBuilder");
         this.budget = Objects.requireNonNull(budget, "budget");
     }
 
-    private LlmChatTransport.UsageSink capture(String stage) {
+    private LlmChatTransport.UsageSink capture(String stage, PullRequestDiffChunk chunk) {
         return (usage, reason, limit, thinking) -> {
             recordUsage(usage);
             if (limits != null && reason != null)
-                limits.record(stage, reason, limit, thinking, usage.completionTokens());
+                limits.accept(new Truncation(stage, reason, limit, thinking, usage.completionTokens(), usage.promptTokens(),
+                    chunk == null ? null : chunk.index(), chunk == null ? null : chunk.total(),
+                    chunk == null ? null : chunk.additions() + chunk.deletions()));
         };
     }
 
@@ -95,13 +100,13 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     @Override
     public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
-        return reviewer.reviewChat(settings, task, diff, context, remaining, budget, capture("REVIEW"));
+        return reviewer.reviewChat(settings, task, diff, context, remaining, budget, capture("REVIEW", null));
     }
 
     @Override
-    public LlmCallResult callChunk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
+    public LlmCallResult callChunk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiffChunk chunk,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
-        return reviewer.reviewChat(settings, task, diff, context, remaining, budget, capture("CHUNK"));
+        return reviewer.reviewChat(settings, task, chunk.diff(), context, remaining, budget, capture("CHUNK", chunk));
     }
 
     @Override
@@ -123,6 +128,6 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     @Override
     public LlmCallResult verifyHighRisk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         ReviewFindingResult candidate, LlmReviewContext context, java.util.function.LongSupplier remaining) {
-        return reviewer.verificationChat(settings, task, diff, candidate, context, remaining, budget, capture("VERIFICATION"));
+        return reviewer.verificationChat(settings, task, diff, candidate, context, remaining, budget, capture("VERIFICATION", null));
     }
 }

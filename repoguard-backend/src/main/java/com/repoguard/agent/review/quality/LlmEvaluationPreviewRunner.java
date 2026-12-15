@@ -14,7 +14,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
-import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -70,8 +69,7 @@ public class LlmEvaluationPreviewRunner {
             sample.prNumber(), sample.headSha(), files);
         ReviewResult result = budget == null
             ? reviewer.reviewForEvaluation(task, diff, deadline, provider, model)
-            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace == null ? null :
-                (stage, reason, limit, thinking, output) -> trace.accept(new Truncation(stage, reason, limit, thinking, output)));
+            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace);
         if (trace != null && result.findings() != null) trace.capture(sample, result.findings());
         return observation(sample, result);
     }

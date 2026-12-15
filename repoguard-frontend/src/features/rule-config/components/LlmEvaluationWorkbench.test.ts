@@ -56,6 +56,24 @@ beforeEach(async () => {
 });
 afterEach(() => { app?.unmount(); app = null; host.remove(); vi.useRealTimers(); });
 
+it("renders saved finding details only for samples with signals", async () => {
+  api.load.mockResolvedValueOnce({ ...run, diagnostics: { ...run.diagnostics, samples: [
+    { sampleId: "pr-89", status: "SUCCEEDED", predictedFinding: true, findingSignals: [
+      { source: "LLM", dimension: "DATA", severity: "HIGH", confidence: "MEDIUM",
+        verification: "VERIFIED", fileOrdinal: 2, lineNumber: 42 }
+    ] },
+    { sampleId: "pr-97", status: "SUCCEEDED", predictedFinding: true }
+  ] } });
+  await load();
+  const details = host.querySelectorAll("details");
+  expect(details).toHaveLength(1);
+  expect(details[0]?.querySelector("summary")?.textContent).toContain("pr-89 · 发现详情");
+  details[0]?.querySelector("summary")?.click();
+  expect(details[0]?.open).toBe(true);
+  expect(details[0]?.querySelector("li")?.textContent).toContain("文件 #2 · 第 42 行");
+  expect(api.start).not.toHaveBeenCalled();
+});
+
 it("reads saved diagnostics without starting a run or polling terminal results", async () => {
   await load();
   expect(api.load).toHaveBeenCalledWith("saved-run", { signal: expect.any(AbortSignal) });

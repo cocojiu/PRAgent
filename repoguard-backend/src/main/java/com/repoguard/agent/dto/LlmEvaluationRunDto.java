@@ -49,7 +49,7 @@ public record LlmEvaluationRunDto(
     }
 
     public record Truncation(String stage, String reason, int outputLimit, Integer thinkingBudget,
-        Integer completionTokens) { }
+        Integer completionTokens, Integer promptTokens, Integer chunkIndex, Integer chunkTotal, Integer changedLines) { }
 
     public record FindingSignal(String source, String dimension, String severity, String confidence,
         String verification, Integer fileOrdinal, Integer lineNumber) { }

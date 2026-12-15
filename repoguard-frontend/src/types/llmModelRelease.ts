@@ -133,6 +133,10 @@ export interface LlmEvaluationRun {
         outputLimit: number;
         thinkingBudget?: number | null;
         completionTokens?: number | null;
+        promptTokens?: number | null;
+        chunkIndex?: number | null;
+        chunkTotal?: number | null;
+        changedLines?: number | null;
       }[] | null;
       expectedFinding?: boolean | null;
       predictedFinding?: boolean | null;

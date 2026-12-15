@@ -461,7 +461,7 @@ class LlmEvaluationRunServiceTest {
             when(previewRunner.run(any(), anyString(), anyString(), any(), any(), any())).thenAnswer(invocation -> {
                 var budget = invocation.<LlmEvaluationBudget>getArgument(4);
                 invocation.<java.util.function.Consumer<LlmEvaluationRunDto.Truncation>>getArgument(5)
-                    .accept(new LlmEvaluationRunDto.Truncation("CHUNK", "length", 512, null, 42));
+                    .accept(new LlmEvaluationRunDto.Truncation("CHUNK", "length", 512, null, 42, 200, 1, 2, 16));
                 try { budget.reserve("system", "user", 2000, BigDecimal.ONE, BigDecimal.ONE); }
                 catch (LlmEvaluationBudget.BudgetExceededException ignored) { /* Production fallback. */ }
                 return observation(42, new BigDecimal("0.0001"));
@@ -473,7 +473,7 @@ class LlmEvaluationRunServiceTest {
             var first = failed.diagnostics().samples().getFirst();
             assertThat(first.failureCode()).isEqualTo("BUDGET_EXHAUSTED");
             assertThat(first.totalTokens()).isEqualTo(42);
-            assertThat(first.truncations()).containsExactly(new LlmEvaluationRunDto.Truncation("CHUNK", "length", 512, null, 42));
+            assertThat(first.truncations()).containsExactly(new LlmEvaluationRunDto.Truncation("CHUNK", "length", 512, null, 42, 200, 1, 2, 16));
             assertThat(failed.diagnostics().samples().getLast().truncations()).isEmpty();
             assertThat(first.expectedFinding()).isNull();
             assertThat(failed.diagnostics().samples().getLast().status()).isEqualTo("NOT_STARTED");

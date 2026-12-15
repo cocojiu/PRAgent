@@ -34,6 +34,9 @@ it("shows only exceeded limits and separates admission from reconciliation", () 
 
 it("labels output caps by stage without treating missing counts as zero", () => {
   const item = { stage: "VERIFICATION", reason: "length", outputLimit: 1200, thinkingBudget: 600 };
+  expect(truncationText({ ...item, stage: "CHUNK", chunkIndex: 2, chunkTotal: 3,
+    promptTokens: 5080, changedLines: 13, completionTokens: 1027, outputLimit: 1024, thinkingBudget: 256 }))
+    .toBe("分块审查 · 第 2 / 3 块 · 增删 13 行 · 输入 5080 · length · 返回输出 / 上限 1027 / 1024，思考预算 256");
   expect(truncationText(item)).toBe("高风险复核 · length · 返回输出 / 上限 未知 / 1200，思考预算 600");
   expect(truncationText({ ...item, stage: "REVIEW", completionTokens: 0 })).toContain("主审 · length · 返回输出 / 上限 0 /");
   expect(truncationText({ ...item, stage: "CHUNK", thinkingBudget: null })).toBe("分块审查 · length · 返回输出 / 上限 未知 / 1200");
