@@ -34,3 +34,19 @@ export function truncationText(item: NonNullable<Sample["truncations"]>[number])
   return (stages[item.stage] ?? "未知阶段") + " · " + item.reason
     + " · 返回输出 / 上限 " + (item.completionTokens ?? "未知") + " / " + item.outputLimit + thinking;
 }
+
+const labels = new Map(Object.entries({
+  LLM: "模型", RULE: "规则", HIGH: "高", MEDIUM: "中", LOW: "低", CRITICAL: "严重",
+  SECURITY: "安全", CORRECTNESS: "正确性", RELIABILITY: "可靠性", DATA: "数据",
+  CONCURRENCY: "并发", OPERABILITY: "可运维性", NOT_REQUIRED: "无需复核", VERIFIED: "复核通过",
+  PENDING: "待复核", REJECTED: "复核未通过", UNCERTAIN: "复核存疑", UNAVAILABLE: "复核不可用",
+  PRECHECK_REJECTED: "预检未通过", LIMIT_EXCEEDED: "超过复核上限"
+}));
+
+export function findingText(item: NonNullable<Sample["findingSignals"]>[number]) {
+  const file = item.fileOrdinal ? "文件 #" + item.fileOrdinal : "文件未匹配";
+  const line = item.lineNumber ? "第 " + item.lineNumber + " 行" : "行号未知";
+  return [labels.get(item.source) ?? "来源未知", labels.get(item.dimension) ?? "维度未知",
+    file, line, "严重度" + (labels.get(item.severity) ?? "未知"),
+    "置信度" + (labels.get(item.confidence) ?? "未知"), labels.get(item.verification) ?? "复核状态未知"].join(" · ");
+}

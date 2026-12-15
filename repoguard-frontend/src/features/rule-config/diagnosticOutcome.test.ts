@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { budgetStopText, diagnosticOutcome, sampleStatus, truncationText } from "./diagnosticOutcome";
+import { budgetStopText, diagnosticOutcome, findingText, sampleStatus, truncationText } from "./diagnosticOutcome";
 
 it.each([
   [true, true, "命中"], [true, false, "漏报"], [false, true, "误报"], [false, false, "符合预期"]
@@ -37,4 +37,12 @@ it("labels output caps by stage without treating missing counts as zero", () => 
   expect(truncationText(item)).toBe("高风险复核 · length · 返回输出 / 上限 未知 / 1200，思考预算 600");
   expect(truncationText({ ...item, stage: "REVIEW", completionTokens: 0 })).toContain("主审 · length · 返回输出 / 上限 0 /");
   expect(truncationText({ ...item, stage: "CHUNK", thinkingBudget: null })).toBe("分块审查 · length · 返回输出 / 上限 未知 / 1200");
+});
+
+it("shows structured finding locations and treats missing anchors as unknown", () => {
+  const item = { source: "LLM", dimension: "DATA", severity: "HIGH", confidence: "MEDIUM", verification: "VERIFIED" };
+  expect(findingText({ ...item, fileOrdinal: 2, lineNumber: 42 }))
+    .toBe("模型 · 数据 · 文件 #2 · 第 42 行 · 严重度高 · 置信度中 · 复核通过");
+  expect(findingText(item)).toContain("文件未匹配 · 行号未知");
+  expect(findingText({ ...item, dimension: "secret" })).not.toContain("secret");
 });

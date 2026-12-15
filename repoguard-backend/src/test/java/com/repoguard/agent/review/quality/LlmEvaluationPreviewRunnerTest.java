@@ -85,6 +85,37 @@ class LlmEvaluationPreviewRunnerTest {
     }
 
     @Test
+    void diagnosticFindingsAreBoundedAndContainNoFreeText() {
+        var reviewer = org.mockito.Mockito.mock(LlmPullRequestReviewer.class);
+        var runner = new LlmEvaluationPreviewRunner(reviewer);
+        var finding = new ReviewFindingResult("HIGH", "LLM", "secret-rule", "src/App.java", 2, "secret-message", "secret-fix");
+        var unknown = new ReviewFindingResult("secret-level", "secret-source", "private", "private.txt", -1, "text", "fix");
+        var rows = new java.util.ArrayList<>(java.util.Collections.nCopies(12, finding));
+        rows.set(1, unknown);
+        var result = ReviewResult.completed("HIGH", rows, "openai", "gpt-test", 120, LlmParseStatus.PARSED.code(),
+            "secret-summary", 10, 20, 30, BigDecimal.ONE);
+        when(reviewer.reviewForEvaluation(any(), any(), any(), eq("openai"), eq("gpt-test"))).thenReturn(result);
+        var trace = new LlmEvaluationDiagnostics.Trace();
+        var observation = runner.run(sample(false, null), "openai", "gpt-test", ReviewDeadline.unlimited(), null, trace);
+        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"));
+        var updated = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null, observation, trace);
+        var signals = updated.samples().getFirst().findingSignals();
+        assertThat(signals).hasSize(10);
+        assertThat(signals.getFirst().fileOrdinal()).isEqualTo(1);
+        assertThat(signals.getFirst().lineNumber()).isEqualTo(2);
+        assertThat(signals.getFirst().source()).isEqualTo("LLM");
+        assertThat(signals.get(1).source()).isEqualTo("UNKNOWN");
+        assertThat(signals.get(1).fileOrdinal()).isNull();
+        assertThat(signals.get(1).lineNumber()).isNull();
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var json = LlmEvaluationDiagnostics.encode(mapper, updated);
+        assertThat(json).doesNotContain("secret-", "private", "App.java", "patch");
+        assertThat(LlmEvaluationDiagnostics.decode(mapper, json)).isEqualTo(updated);
+        assertThat(LlmEvaluationDiagnostics.update(initial, "case-1", "FAILED", "PARSE_FAILED", observation, trace)
+            .samples().getFirst().findingSignals()).isNull();
+    }
+
+    @Test
     void rejectsExpiredReviewDeadlineBeforeCallingReviewer() {
         LlmPullRequestReviewer reviewer = org.mockito.Mockito.mock(LlmPullRequestReviewer.class);
         LlmEvaluationPreviewRunner runner = new LlmEvaluationPreviewRunner(reviewer);

@@ -12140,6 +12140,35 @@
           }
         }
       },
+      "FindingSignal" : {
+        "type" : "object",
+        "x-java-type" : "FindingSignal",
+        "properties" : {
+          "source" : {
+            "type" : "string"
+          },
+          "dimension" : {
+            "type" : "string"
+          },
+          "severity" : {
+            "type" : "string"
+          },
+          "confidence" : {
+            "type" : "string"
+          },
+          "verification" : {
+            "type" : "string"
+          },
+          "fileOrdinal" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "lineNumber" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
       "FrontendApiWaterfallItemDto" : {
         "type" : "object",
         "x-java-type" : "FrontendApiWaterfallItemDto",
@@ -17441,6 +17470,12 @@
             "type" : "array",
             "items" : {
               "$ref" : "#/components/schemas/Truncation"
+            }
+          },
+          "findingSignals" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FindingSignal"
             }
           }
         },

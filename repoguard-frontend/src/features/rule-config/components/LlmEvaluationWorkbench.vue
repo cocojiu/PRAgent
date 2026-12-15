@@ -100,7 +100,10 @@
             <template #default="{ row }">{{ diagnosticOutcome(row) }}</template>
           </el-table-column>
           <el-table-column label="模型 / 规则发现" min-width="150">
-            <template #default="{ row }">{{ row.llmFindingCount ?? "—" }} / {{ row.ruleFindingCount ?? "—" }}</template>
+            <template #default="{ row }">
+              {{ row.llmFindingCount ?? "—" }} / {{ row.ruleFindingCount ?? "—" }}
+              <span v-if="row.predictedFinding && !row.findingSignals?.length">（未记录详情）</span>
+            </template>
           </el-table-column>
           <el-table-column prop="failureCode" label="失败类型" />
           <el-table-column
@@ -120,6 +123,15 @@
           <el-table-column label="估算费用"><template #default="{ row }">{{ estimatedCostText(row.estimatedCost) }}</template></el-table-column>
           <el-table-column label="计价来源" min-width="240"><template #default="{ row }"><span :title="row.costSnapshot?.pricingVersion">{{ llmCostSourceText(row.costSnapshot) }}</span></template></el-table-column>
         </el-table>
+        <template v-for="sample in activeRun.diagnostics.samples" :key="sample.sampleId">
+          <details v-if="sample.findingSignals?.length">
+            <summary>{{ sample.sampleId }} · 发现详情（{{ sample.findingSignals.length }} 条，最多展示前 10 条）</summary>
+            <p>文件序号从 1 开始，按受控样本中的文件顺序排列。标注对比按样本计算，单条发现需对照原始改动复核。</p>
+            <ol>
+              <li v-for="(item, index) in sample.findingSignals" :key="index">{{ findingText(item) }}</li>
+            </ol>
+          </details>
+        </template>
       </template>
       <el-button v-if="activeRun" :disabled="runLoading || lookupLoading || runCancelling" @click="beginPolling">刷新运行状态</el-button>
     </div>
@@ -202,7 +214,7 @@
 </template>
 
 <script setup lang="ts">
-import { budgetStopText, diagnosticOutcome, sampleStatus, truncationText } from "../diagnosticOutcome";
+import { budgetStopText, diagnosticOutcome, findingText, sampleStatus, truncationText } from "../diagnosticOutcome";
 import { blockerSummary, budgetHint, checkExport } from "../evaluationHistory";
 import LlmEvaluationHistory from "./LlmEvaluationHistory.vue";
 import { reportRate } from "../evaluationRate";

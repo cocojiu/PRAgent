@@ -118,6 +118,15 @@ export interface LlmEvaluationRun {
     } | null;
     samples: {
       sampleId: string;
+      findingSignals?: {
+        source: string;
+        dimension: string;
+        severity: string;
+        confidence: string;
+        verification: string;
+        fileOrdinal?: number | null;
+        lineNumber?: number | null;
+      }[] | null;
       truncations?: {
         stage: string;
         reason: string;

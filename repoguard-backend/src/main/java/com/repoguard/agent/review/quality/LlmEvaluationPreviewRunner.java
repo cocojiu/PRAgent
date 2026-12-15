@@ -47,7 +47,7 @@ public class LlmEvaluationPreviewRunner {
         String provider,
         String model,
         ReviewDeadline deadline,
-        LlmEvaluationBudget budget, java.util.function.Consumer<Truncation> limits
+        LlmEvaluationBudget budget, LlmEvaluationDiagnostics.Trace trace
     ) {
         Objects.requireNonNull(sample, "sample");
         Objects.requireNonNull(deadline, "deadline");
@@ -70,8 +70,9 @@ public class LlmEvaluationPreviewRunner {
             sample.prNumber(), sample.headSha(), files);
         ReviewResult result = budget == null
             ? reviewer.reviewForEvaluation(task, diff, deadline, provider, model)
-            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, limits == null ? null :
-                (stage, reason, limit, thinking, output) -> limits.accept(new Truncation(stage, reason, limit, thinking, output)));
+            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace == null ? null :
+                (stage, reason, limit, thinking, output) -> trace.accept(new Truncation(stage, reason, limit, thinking, output)));
+        if (trace != null && result.findings() != null) trace.capture(sample, result.findings());
         return observation(sample, result);
     }
 
@@ -174,11 +175,7 @@ public class LlmEvaluationPreviewRunner {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                 .digest(value.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder(64);
-            for (byte item : digest) {
-                hex.append(String.format("%02x", item));
-            }
-            return hex.toString();
+            return java.util.HexFormat.of().formatHex(digest);
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 is required for evaluation prediction keys", ex);
         }
