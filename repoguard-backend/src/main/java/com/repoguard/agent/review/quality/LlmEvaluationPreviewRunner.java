@@ -4,6 +4,7 @@ import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.review.LlmEvaluationBudget;
 import com.repoguard.agent.review.LlmParseStatus;
 import com.repoguard.agent.review.LlmPullRequestReviewer;
+import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
 import com.repoguard.agent.review.PullRequestChangedFile;
 import com.repoguard.agent.review.PullRequestDiff;
 import com.repoguard.agent.review.ReviewDeadline;
@@ -69,7 +70,9 @@ public class LlmEvaluationPreviewRunner {
             sample.prNumber(), sample.headSha(), files);
         ReviewResult result = budget == null
             ? reviewer.reviewForEvaluation(task, diff, deadline, provider, model)
-            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace);
+            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace == null ? null :
+                (stage, reason, limit, thinking, output, input, index, total, lines) -> trace.accept(
+                    new Truncation(stage, reason, limit, thinking, output, input, index, total, lines)));
         if (trace != null && result.findings() != null) trace.capture(sample, result.findings());
         return observation(sample, result);
     }

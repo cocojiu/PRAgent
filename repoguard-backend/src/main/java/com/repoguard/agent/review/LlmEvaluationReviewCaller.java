@@ -1,8 +1,5 @@
 package com.repoguard.agent.review;
 
-import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
-import java.util.function.Consumer;
-
 import com.repoguard.agent.entity.ReviewTask;
 import java.util.Objects;
 
@@ -46,7 +43,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
             snapshot.estimatedAmount(), result.executionProvenance(), snapshot);
     }
 
-    private final Consumer<Truncation> limits;
+    private final LlmPullRequestReviewer.TruncationListener limits;
 
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
         LlmEvaluationBudget budget) {
@@ -54,7 +51,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     }
 
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
-        LlmEvaluationBudget budget, Consumer<Truncation> limits) {
+        LlmEvaluationBudget budget, LlmPullRequestReviewer.TruncationListener limits) {
         this.limits = limits;
         this.reviewer = Objects.requireNonNull(reviewer, "reviewer");
         this.promptBuilder = Objects.requireNonNull(promptBuilder, "promptBuilder");
@@ -65,9 +62,9 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
         return (usage, reason, limit, thinking) -> {
             recordUsage(usage);
             if (limits != null && reason != null)
-                limits.accept(new Truncation(stage, reason, limit, thinking, usage.completionTokens(), usage.promptTokens(),
+                limits.record(stage, reason, limit, thinking, usage.completionTokens(), usage.promptTokens(),
                     chunk == null ? null : chunk.index(), chunk == null ? null : chunk.total(),
-                    chunk == null ? null : chunk.additions() + chunk.deletions()));
+                    chunk == null ? null : chunk.additions() + chunk.deletions());
         };
     }
 
