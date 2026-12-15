@@ -38,9 +38,9 @@ public record LlmEvaluationRunDto(
         BigDecimal requiredCost, BigDecimal maxCost) { }
 
     public record Diagnostics(java.util.List<String> sampleIds, java.util.List<SampleDiagnostic> samples,
-        BudgetStop budgetStop) {
+        BudgetStop budgetStop, String promptVersion) {
         public Diagnostics(java.util.List<String> sampleIds, java.util.List<SampleDiagnostic> samples) {
-            this(sampleIds, samples, null);
+            this(sampleIds, samples, null, null);
         }
         public Diagnostics {
             sampleIds = java.util.List.copyOf(sampleIds);

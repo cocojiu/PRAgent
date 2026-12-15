@@ -21,6 +21,9 @@ final class LlmEvaluationDiagnostics {
     static final class Trace implements java.util.function.Consumer<Truncation> {
         final List<Truncation> limits = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         private List<FindingSignal> signals;
+        final boolean compact;
+        Trace() { this(false); }
+        Trace(boolean compact) { this.compact = compact; }
 
         @Override public void accept(Truncation limit) { limits.add(limit); }
 
@@ -51,9 +54,9 @@ final class LlmEvaluationDiagnostics {
         return List.copyOf(new LinkedHashSet<>(ids));
     }
 
-    static Diagnostics initialize(List<String> ids) {
+    static Diagnostics initialize(List<String> ids, String promptVersion) {
         return ids == null ? null : new Diagnostics(ids, ids.stream()
-            .map(id -> new SampleDiagnostic(id, "QUEUED", null, 0, null, "UNKNOWN", "UNKNOWN")).toList());
+            .map(id -> new SampleDiagnostic(id, "QUEUED", null, 0, null, "UNKNOWN", "UNKNOWN")).toList(), null, promptVersion);
     }
 
     static List<LlmEvaluationDatasetLoader.EvaluationCase> select(
@@ -109,7 +112,7 @@ final class LlmEvaluationDiagnostics {
 
     static Diagnostics replace(Diagnostics value, SampleDiagnostic next) {
         return new Diagnostics(value.sampleIds(), value.samples().stream()
-            .map(sample -> sample.sampleId().equals(next.sampleId()) ? next : sample).toList(), value.budgetStop());
+            .map(sample -> sample.sampleId().equals(next.sampleId()) ? next : sample).toList(), value.budgetStop(), value.promptVersion());
     }
 
     static Diagnostics terminal(Diagnostics value, String status, String failure) {
@@ -120,7 +123,7 @@ final class LlmEvaluationDiagnostics {
             return new SampleDiagnostic(sample.sampleId(), skipped ? "NOT_STARTED" : "CANCELLED".equals(status) ? "CANCELLED" : "FAILED",
                 failure == null ? "RUN_INTERRUPTED" : failure, sample.totalTokens(), sample.estimatedCost(),
                 "UNKNOWN", "UNKNOWN", sample.costSnapshot());
-        }).toList(), value.budgetStop());
+        }).toList(), value.budgetStop(), value.promptVersion());
     }
 
     static String encode(ObjectMapper mapper, Diagnostics value) {

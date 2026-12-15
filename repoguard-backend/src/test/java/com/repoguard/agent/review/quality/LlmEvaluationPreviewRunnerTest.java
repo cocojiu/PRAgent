@@ -97,7 +97,7 @@ class LlmEvaluationPreviewRunnerTest {
         when(reviewer.reviewForEvaluation(any(), any(), any(), eq("openai"), eq("gpt-test"))).thenReturn(result);
         var trace = new LlmEvaluationDiagnostics.Trace();
         var observation = runner.run(sample(false, null), "openai", "gpt-test", ReviewDeadline.unlimited(), null, trace);
-        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"));
+        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"), "review-prompt-v5");
         var updated = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null, observation, trace);
         var signals = updated.samples().getFirst().findingSignals();
         assertThat(signals).hasSize(10);

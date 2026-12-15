@@ -85,7 +85,7 @@ class JdbcLlmEvaluationRunStoreTest {
 
     @Test
     void diagnosticMetadataRoundTripsAndRecoveryTerminatesPendingSamples() {
-        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1", "case-2"));
+        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1", "case-2"), "review-prompt-v5");
         var updated = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null,
             new LlmEvaluationObservation("case-1", "java", false, "NONE", false, "NONE", true,
                 "", true, 1, 3, new BigDecimal("0.01")));

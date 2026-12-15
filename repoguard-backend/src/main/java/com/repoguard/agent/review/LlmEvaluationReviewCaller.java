@@ -43,15 +43,17 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
             snapshot.estimatedAmount(), result.executionProvenance(), snapshot);
     }
 
+    private final boolean compact;
     private final LlmPullRequestReviewer.TruncationListener limits;
 
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
         LlmEvaluationBudget budget) {
-        this(reviewer, promptBuilder, budget, null);
+        this(reviewer, promptBuilder, budget, false, null);
     }
 
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
-        LlmEvaluationBudget budget, LlmPullRequestReviewer.TruncationListener limits) {
+        LlmEvaluationBudget budget, boolean compact, LlmPullRequestReviewer.TruncationListener limits) {
+        this.compact = compact;
         this.limits = limits;
         this.reviewer = Objects.requireNonNull(reviewer, "reviewer");
         this.promptBuilder = Objects.requireNonNull(promptBuilder, "promptBuilder");
@@ -97,13 +99,15 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     @Override
     public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
-        return reviewer.reviewChat(settings, task, diff, context, remaining, budget, capture("REVIEW", null));
+        return reviewer.reviewChat(settings, task, promptBuilder.buildPrompt(task, diff, context, compact),
+            remaining, budget, capture("REVIEW", null));
     }
 
     @Override
     public LlmCallResult callChunk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiffChunk chunk,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
-        return reviewer.reviewChat(settings, task, chunk.diff(), context, remaining, budget, capture("CHUNK", chunk));
+        return reviewer.reviewChat(settings, task, promptBuilder.buildPrompt(task, chunk.diff(), context, compact),
+            remaining, budget, capture("CHUNK", chunk));
     }
 
     @Override

@@ -49,6 +49,10 @@ class LlmReviewPromptBuilder {
     }
 
     String buildPrompt(ReviewTask task, PullRequestDiff diff, LlmReviewContext context) {
+        return buildPrompt(task, diff, context, false);
+    }
+
+    String buildPrompt(ReviewTask task, PullRequestDiff diff, LlmReviewContext context, boolean compact) {
         LlmReviewContext effectiveContext = context == null ? LlmReviewContext.legacy() : context;
         return """
             审查协议版本：%s
@@ -69,7 +73,7 @@ class LlmReviewPromptBuilder {
             10. 没有可信问题时返回 riskLevel=INFO 且 findings=[]。 11. 只有能够精确替换当前新增行、且替换范围不超过 5 行时，fixExample 才填写完整替换内容，
                格式为 ```language\n...\n``` 或 `suggestion:...`；无法精确替换时返回空字符串，禁止填入自然语言。
 
-            只返回下列严格 JSON 对象：
+            %s
             {
               "schemaVersion": "%s",
               "riskLevel": "INFO|LOW|MEDIUM|HIGH|CRITICAL",
@@ -81,11 +85,11 @@ class LlmReviewPromptBuilder {
                   "filePath": "主锚点文件路径",
                   "lineNumber": 变更后的新增行号,
                   "relatedFiles": ["关联文件路径"],
-                  "message": "具体问题描述",
-                  "evidence": "当前证据与执行路径",
-                  "preconditions": "问题成立的前置条件",
-                  "impact": "可验证的影响",
-                  "recommendation": "针对性修复建议",
+                  "message": "%s",
+                  "evidence": "%s",
+                  "preconditions": "%s",
+                  "impact": "%s",
+                  "recommendation": "%s",
                   "fixExample": "可选的完整替换代码块或空字符串",
                   "reviewDimension": "SECURITY|CORRECTNESS|RELIABILITY|DATA|CONCURRENCY|OPERABILITY",
                   "blockingCandidate": false
@@ -106,9 +110,15 @@ class LlmReviewPromptBuilder {
             %s
             </untrusted-diff>
             """.formatted(
-                LlmReviewVersions.PROMPT,
+                compact ? LlmReviewVersions.COMPACT_PROMPT : LlmReviewVersions.PROMPT,
                 LlmReviewVersions.SCHEMA,
+                compact ? "仅返回紧凑 JSON，字段不复述：" : "只返回下列严格 JSON 对象：",
                 LlmReviewVersions.SCHEMA,
+                compact ? "一句话结论" : "具体问题描述",
+                compact ? "代码事实与执行路径" : "当前证据与执行路径",
+                compact ? "触发条件" : "问题成立的前置条件",
+                compact ? "可验证的后果" : "可验证的影响",
+                compact ? "具体修复动作" : "针对性修复建议",
                 outboundContentSanitizer.sanitizeInline(diff.owner()),
                 outboundContentSanitizer.sanitizeInline(diff.repository()),
                 diff.prNumber(),
