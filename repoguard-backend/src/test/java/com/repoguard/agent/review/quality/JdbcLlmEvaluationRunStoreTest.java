@@ -103,12 +103,15 @@ class JdbcLlmEvaluationRunStoreTest {
         var stop = new com.repoguard.agent.dto.LlmEvaluationRunDto.BudgetStop(
             "RESERVE", 2001, 2000, BigDecimal.ONE, BigDecimal.TEN);
         var stopped = LlmEvaluationDiagnostics.terminal(new com.repoguard.agent.dto.LlmEvaluationRunDto.Diagnostics(
-            failure.sampleIds(), failure.samples(), stop), "FAILED", "BUDGET_EXHAUSTED");
+            failure.sampleIds(), failure.samples(), stop, failure.promptVersion()), "FAILED", "BUDGET_EXHAUSTED");
         String stoppedJson = LlmEvaluationDiagnostics.encode(objectMapper, stopped);
         assertThat(LlmEvaluationDiagnostics.decode(objectMapper, stoppedJson)).isEqualTo(stopped);
         assertThat(stopped.samples().get(1).status()).isEqualTo("NOT_STARTED");
         String json = LlmEvaluationDiagnostics.encode(objectMapper, updated);
-        assertThat(json).doesNotContain("patch", "prompt", "response", "dataDirectory");
+        assertThat(updated.promptVersion()).isEqualTo("review-prompt-v5");
+        assertThat(stopped.promptVersion()).isEqualTo(updated.promptVersion());
+        assertThat(json.replace("promptVersion", "").replace("review-prompt-v5", ""))
+            .doesNotContain("patch", "prompt", "response", "dataDirectory");
         assertThat(LlmEvaluationDiagnostics.decode(objectMapper, json)).isEqualTo(updated);
         var recovered = LlmEvaluationDiagnostics.terminal(updated, "FAILED", "RUN_INTERRUPTED");
         assertThat(recovered.samples().getFirst().status()).isEqualTo("SUCCEEDED");
@@ -123,6 +126,7 @@ class JdbcLlmEvaluationRunStoreTest {
         var legacy = LlmEvaluationDiagnostics.decode(objectMapper, """
             {"sampleIds":["case-1"],"samples":[{"sampleId":"case-1","status":"SUCCEEDED","totalTokens":3}]}
             """);
+        assertThat(legacy.promptVersion()).isNull();
         assertThat(legacy.samples().getFirst().expectedFinding()).isNull();
         assertThat(legacy.samples().getFirst().predictedFinding()).isNull();
         var result = LlmEvaluationDiagnostics.update(legacy, "case-1", "SUCCEEDED", null,
