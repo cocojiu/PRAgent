@@ -50,7 +50,14 @@ beforeEach(async () => {
   app.component("ElAlert", defineComponent({ props: { title: { type: String, default: "" } },
     setup: (props, { slots }) => () => h("div", [props.title, slots.default?.()]) }));
   for (const name of ["ElTable", "ElTag"]) app.component(name, defineComponent({ setup: (_, { slots }) => () => h("div", slots.default?.()) }));
-  for (const name of ["ElTableColumn", "ElInputNumber", "ElSwitch"]) app.component(name, defineComponent({ setup: () => () => null }));
+  app.component("ElSwitch", defineComponent({
+    props: { modelValue: Boolean, activeText: { type: String, default: "" } }, emits: ["update:modelValue", "change"],
+    setup: (props, { emit }) => () => h("button", { onClick: () => {
+      emit("update:modelValue", !props.modelValue);
+      emit("change", !props.modelValue);
+    } }, props.activeText)
+  }));
+  for (const name of ["ElTableColumn", "ElInputNumber"]) app.component(name, defineComponent({ setup: () => () => null }));
   app.mount(host);
   await flush();
 });
@@ -74,10 +81,36 @@ it("renders saved finding details only for samples with signals", async () => {
   expect(api.start).not.toHaveBeenCalled();
 });
 
+it("opts into compact prompts only for selected samples and resets on leaving diagnostics", async () => {
+  const click = async (text: string) => {
+    [...host.querySelectorAll("button")].find(button => button.textContent === text)!.click();
+    await flush();
+  };
+  const toggle = "指定样本诊断（不生成质量报告）";
+  api.start.mockResolvedValue({ ...run, diagnostics: { ...run.diagnostics, promptVersion: "review-prompt-v5-compact-v1" } });
+  await click(toggle);
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="诊断样本 ID"]')!;
+  input.value = "pr-67";
+  input.dispatchEvent(new Event("input"));
+  await click("试用精简提示（仅主审和分块）");
+  await click("启动诊断");
+  expect(api.start.mock.calls[0]?.[0]).toMatchObject({ compactPrompt: true, sampleIds: ["pr-67"] });
+  expect(host.textContent).toContain("主审与分块提示版本：review-prompt-v5-compact-v1");
+  await click(toggle);
+  await click("启动评估");
+  expect(api.start).toHaveBeenCalledTimes(2);
+  expect(api.start.mock.calls[1]?.[0].compactPrompt).toBeUndefined();
+  await click(toggle);
+  await click("启动诊断");
+  expect(api.start).toHaveBeenCalledTimes(3);
+  expect(api.start.mock.calls[2]?.[0].compactPrompt).toBeUndefined();
+});
+
 it("reads saved diagnostics without starting a run or polling terminal results", async () => {
   await load();
   expect(api.load).toHaveBeenCalledWith("saved-run", { signal: expect.any(AbortSignal) });
   expect(host.textContent).toContain("saved-diagnostic：COMPLETE");
+  expect(host.textContent).toContain("历史记录未提供");
   expect(host.textContent).toContain("19058 tokens");
   expect(host.textContent).toContain("运行 ID：saved-run");
   await vi.advanceTimersByTimeAsync(6000);

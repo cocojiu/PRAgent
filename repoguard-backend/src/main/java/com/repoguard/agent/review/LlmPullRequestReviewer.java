@@ -137,25 +137,14 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
      * Evaluation deliberately bypasses canary routing: a dataset run must compare exactly one
      * immutable model version and must never persist a release assignment or publish side effects.
      */
-    public ReviewResult reviewForEvaluation(
-        ReviewTask task,
-        PullRequestDiff diff,
-        ReviewDeadline deadline,
-        String provider,
-        String model
-    ) {
+    public ReviewResult reviewForEvaluation(ReviewTask task, PullRequestDiff diff, ReviewDeadline deadline,
+        String provider, String model) {
         return reviewWithSettings(task, diff, deadline, evaluationSettings(task, provider, model));
     }
 
-    public ReviewResult reviewForEvaluation(
-        ReviewTask task,
-        PullRequestDiff diff,
-        ReviewDeadline deadline,
-        String provider,
-        String model,
-        LlmEvaluationBudget budget
-    ) {
-        return reviewForEvaluation(task, diff, deadline, provider, model, budget, null);
+    public ReviewResult reviewForEvaluation(ReviewTask task, PullRequestDiff diff, ReviewDeadline deadline,
+        String provider, String model, LlmEvaluationBudget budget) {
+        return reviewForEvaluation(task, diff, deadline, provider, model, budget, false, null);
     }
 
     @FunctionalInterface
@@ -166,8 +155,13 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
 
     public ReviewResult reviewForEvaluation(ReviewTask task, PullRequestDiff diff, ReviewDeadline deadline,
         String provider, String model, LlmEvaluationBudget budget, TruncationListener limits) {
+        return reviewForEvaluation(task, diff, deadline, provider, model, budget, false, limits);
+    }
+
+    public ReviewResult reviewForEvaluation(ReviewTask task, PullRequestDiff diff, ReviewDeadline deadline,
+        String provider, String model, LlmEvaluationBudget budget, boolean compact, TruncationListener limits) {
         ReviewPolicySettings settings = evaluationSettings(task, provider, model);
-        var caller = new LlmEvaluationReviewCaller(this, promptBuilder, budget, limits);
+        var caller = new LlmEvaluationReviewCaller(this, promptBuilder, budget, compact, limits);
         try {
             return caller.withRecordedUsage(reviewWithSettings(task, diff, deadline, settings, caller), settings);
         } catch (LlmEvaluationBudget.BudgetExceededException ex) {
@@ -238,13 +232,13 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
     @Override
     public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
-        return reviewChat(settings, task, diff, context, remaining, null, null);
+        return reviewChat(settings, task, promptBuilder.buildPrompt(task, diff, context), remaining, null, null);
     }
 
-    LlmCallResult reviewChat(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
-        LlmReviewContext context, java.util.function.LongSupplier remaining, LlmEvaluationBudget budget,
+    LlmCallResult reviewChat(ReviewPolicySettings settings, ReviewTask task, String prompt,
+        java.util.function.LongSupplier remaining, LlmEvaluationBudget budget,
         LlmChatTransport.UsageSink usageSink) {
-        return callChat(task, settings, promptBuilder.systemPrompt(), promptBuilder.buildPrompt(task, diff, context),
+        return callChat(task, settings, promptBuilder.systemPrompt(), prompt,
             "chat_completions", settings.maxTokens(), budget, remaining, usageSink);
     }
 

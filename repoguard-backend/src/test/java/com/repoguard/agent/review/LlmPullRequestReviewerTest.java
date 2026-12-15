@@ -899,7 +899,7 @@ class LlmPullRequestReviewerTest {
         var settings = llmSettings();
         var limits = new java.util.ArrayList<Truncation>();
         var caller = new LlmEvaluationReviewCaller(mock, new LlmReviewPromptBuilder(),
-            new LlmEvaluationBudget(100000, BigDecimal.ONE), collectLimits(limits));
+            new LlmEvaluationBudget(100000, BigDecimal.ONE), true, collectLimits(limits));
         var task = new ReviewTask();
         var diff = new PullRequestDiff("demo", "repo", 67, List.of());
         var ctx = new LlmReviewPromptBuilder().buildContext(diff);
@@ -908,7 +908,7 @@ class LlmPullRequestReviewerTest {
         caller.callChunk(settings, task, new PullRequestDiffChunk(2, 3, diff, 1, 9, 4, List.of()), ctx, () -> Long.MAX_VALUE);
         caller.callChunk(settings, task, new PullRequestDiffChunk(1, 3, diff, 1, 3, 2, List.of()), ctx, () -> Long.MAX_VALUE);
         caller.verifyHighRisk(settings, task, diff, candidate, ctx);
-        org.mockito.Mockito.verify(mock, org.mockito.Mockito.times(2)).reviewChat(any(), any(), any(), any(), any(), any(), sinks.capture());
+        org.mockito.Mockito.verify(mock, org.mockito.Mockito.times(2)).reviewChat(any(), any(), org.mockito.ArgumentMatchers.contains("review-prompt-v5-compact-v1"), any(), any(), sinks.capture());
         org.mockito.Mockito.verify(mock).verificationChat(any(), any(), any(), any(), any(), any(), any(), sinks.capture());
         var usage = new LlmCallResult("", 100, null, null);
         sinks.getAllValues().get(1).record(usage, "length", 1024, 256);

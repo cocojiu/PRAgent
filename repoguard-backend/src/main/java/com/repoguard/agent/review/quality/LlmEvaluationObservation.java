@@ -92,27 +92,12 @@ public record LlmEvaluationObservation(
     }
 
     public LlmEvaluationObservation(
-        String caseId,
-        String category,
-        boolean expectedFinding,
-        String expectedSeverity,
-        boolean predictedFinding,
-        String predictedSeverity,
-        boolean anchorValid,
-        String predictionKey,
-        boolean parseSucceeded,
-        long latencyMs,
-        long totalTokens,
-        BigDecimal estimatedCost,
-        Boolean usefulComment,
-        boolean commentPublishAttempted,
-        Boolean commentPublished,
-        Boolean commentFixed,
-        Boolean commentIgnored,
-        long ruleFindingCount,
-        long llmFindingCount,
-        long verifiedFindingCount,
-        EvaluationSplit split
+        String caseId, String category, boolean expectedFinding, String expectedSeverity,
+        boolean predictedFinding, String predictedSeverity, boolean anchorValid, String predictionKey,
+        boolean parseSucceeded, long latencyMs, long totalTokens, BigDecimal estimatedCost,
+        Boolean usefulComment, boolean commentPublishAttempted, Boolean commentPublished,
+        Boolean commentFixed, Boolean commentIgnored, long ruleFindingCount, long llmFindingCount,
+        long verifiedFindingCount, EvaluationSplit split
     ) {
         this(
             caseId, category, expectedFinding, expectedSeverity, predictedFinding, predictedSeverity,
@@ -124,28 +109,12 @@ public record LlmEvaluationObservation(
     }
 
     public LlmEvaluationObservation(
-        String caseId,
-        String category,
-        boolean expectedFinding,
-        String expectedSeverity,
-        boolean predictedFinding,
-        String predictedSeverity,
-        boolean anchorValid,
-        String predictionKey,
-        boolean parseSucceeded,
-        long latencyMs,
-        long totalTokens,
-        BigDecimal estimatedCost,
-        Boolean usefulComment,
-        boolean commentPublishAttempted,
-        Boolean commentPublished,
-        Boolean commentFixed,
-        Boolean commentIgnored,
-        long ruleFindingCount,
-        long llmFindingCount,
-        long verifiedFindingCount,
-        EvaluationSplit split,
-        String sourceRepositoryKey
+        String caseId, String category, boolean expectedFinding, String expectedSeverity,
+        boolean predictedFinding, String predictedSeverity, boolean anchorValid, String predictionKey,
+        boolean parseSucceeded, long latencyMs, long totalTokens, BigDecimal estimatedCost,
+        Boolean usefulComment, boolean commentPublishAttempted, Boolean commentPublished,
+        Boolean commentFixed, Boolean commentIgnored, long ruleFindingCount, long llmFindingCount,
+        long verifiedFindingCount, EvaluationSplit split, String sourceRepositoryKey
     ) {
         this(
             caseId, category, expectedFinding, expectedSeverity, predictedFinding, predictedSeverity,

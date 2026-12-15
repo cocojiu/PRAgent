@@ -7,6 +7,7 @@ import com.repoguard.agent.dto.LlmEvaluationRunDto;
 import com.repoguard.agent.dto.LlmEvaluationRunRequest;
 import com.repoguard.agent.dto.LlmModelReleaseDto;
 import com.repoguard.agent.review.LlmEvaluationBudget;
+import com.repoguard.agent.review.LlmReviewVersions;
 import com.repoguard.agent.review.ReviewDeadline;
 import com.repoguard.agent.tenancy.TenantContext;
 import com.repoguard.agent.tenancy.TenantProperties;
@@ -108,26 +109,29 @@ public class LlmEvaluationRunService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "评估运行预算参数无效");
         }
         List<String> sampleIds = LlmEvaluationDiagnostics.validate(request.sampleIds());
+        boolean compact = Boolean.TRUE.equals(request.compactPrompt());
+        if (compact && sampleIds == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "精简提示仅适用于指定样本诊断");
+        String promptVersion = compact ? LlmReviewVersions.COMPACT_PROMPT : LlmReviewVersions.PROMPT;
         Path validatedDirectory = datasetLoader.validateDirectory(directory);
         long tenantId = tenancy.currentTenantId();
         RunKey key = new RunKey(tenantId, runKey);
         LlmEvaluationRunState existing = byKey.get(key);
         if (existing != null) {
-            requireSameSelection(existing.diagnostics(), sampleIds);
+            requireSameSelection(existing.diagnostics(), sampleIds, promptVersion);
             return existing.dto();
         }
         LlmEvaluationRunState state = new LlmEvaluationRunState(tenantId, UUID.randomUUID().toString(),
             runKey, validatedDirectory.toString(), request.maxConcurrency(), request.maxTokens(),
             request.maxCost(), request.maxDurationSeconds(), normalizeOperator(operator), LocalDateTime.now());
-        state.initializeDiagnostics(sampleIds);
+        state.initializeDiagnostics(sampleIds, promptVersion);
         LlmEvaluationRunStore.StoredRun stored = store.createOrGet(state.stored());
         if (!state.runId.equals(stored.runId())) {
-            requireSameSelection(stored.diagnostics(), sampleIds);
+            requireSameSelection(stored.diagnostics(), sampleIds, promptVersion);
             return stored.dto();
         }
         LlmEvaluationRunState raced = byKey.putIfAbsent(key, state);
         if (raced != null) {
-            requireSameSelection(raced.diagnostics(), sampleIds);
+            requireSameSelection(raced.diagnostics(), sampleIds, promptVersion);
             return raced.dto();
         }
         byId.put(state.runId, state);
@@ -314,7 +318,10 @@ public class LlmEvaluationRunService {
         }
     }
 
-    private void requireSameSelection(LlmEvaluationRunDto.Diagnostics existing, List<String> requested) {
+    private void requireSameSelection(LlmEvaluationRunDto.Diagnostics existing, List<String> requested, String promptVersion) {
+        if (existing != null && !promptVersion.equals(
+            existing.promptVersion() == null ? LlmReviewVersions.PROMPT : existing.promptVersion()))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "运行幂等键已用于其他提示版本，请使用新键");
         if (!java.util.Objects.equals(existing == null ? null : existing.sampleIds(), requested)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "运行幂等键已用于其他样本选择，请使用新键");
         }
@@ -327,7 +334,8 @@ public class LlmEvaluationRunService {
         try (TenantContext.Scope ignored = TenantContext.withTenant(state.tenantId)) {
             if (state.cancelled.get() || Thread.currentThread().isInterrupted()) throw new CancellationException();
             budget.requireAvailable();
-            var trace = new LlmEvaluationDiagnostics.Trace();
+            var trace = new LlmEvaluationDiagnostics.Trace(state.diagnostics() != null
+                && LlmReviewVersions.COMPACT_PROMPT.equals(state.diagnostics().promptVersion()));
             state.recordSample(sample.caseId(), "RUNNING", null, null, trace);
             persist(state);
             LlmEvaluationObservation result = null;

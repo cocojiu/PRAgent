@@ -343,18 +343,22 @@ class LlmEvaluationRunServiceTest {
                 original.metadata(), original.version(), List.of(sample(), second, third), 1));
             when(previewRunner.run(any(), anyString(), anyString(), any(), any(), any())).thenAnswer(invocation -> {
                 assertThat(TenantContext.currentTenantIdOrDefault()).isEqualTo(42L);
+                assertThat(invocation.<LlmEvaluationDiagnostics.Trace>getArgument(5).compact).isTrue();
                 var selected = invocation.<LlmEvaluationDatasetLoader.EvaluationCase>getArgument(0);
                 return new LlmEvaluationObservation(selected.caseId(), "jvm", false, "NONE", false,
                     "NONE", true, "", true, 10, 3, BigDecimal.ZERO);
             });
             var service = new LlmEvaluationRunService(datasetLoader, previewRunner, modelReleaseService, store, executor);
             var request = new LlmEvaluationRunRequest("selected", "dataset", 1, 100L, BigDecimal.ONE, 5,
-                List.of("case-2", "case-3", "case-2"));
+                List.of("case-2", "case-3", "case-2"), true);
             var result = await(service, service.start(request, "operator").runId(), "COMPLETE");
             assertThat(result.totalSamples()).isEqualTo(2);
             assertThat(result.completedSamples()).isEqualTo(2);
             assertThat(result.reportId()).isNull();
             assertThat(result.diagnostics().sampleIds()).containsExactly("case-2", "case-3");
+            assertThat(result.diagnostics().promptVersion()).isEqualTo("review-prompt-v5-compact-v1");
+            var baseline = new LlmEvaluationRunRequest("selected", "dataset", 1, 100L, BigDecimal.ONE, 5, List.of("case-2", "case-3"));
+            assertThatThrownBy(() -> service.start(baseline, "operator")).isInstanceOf(BusinessException.class);
             assertThat(result.diagnostics().samples()).allSatisfy(row -> {
                 assertThat(row.status()).isEqualTo("SUCCEEDED");
                 assertThat(row.totalTokens()).isEqualTo(3);
@@ -365,6 +369,8 @@ class LlmEvaluationRunServiceTest {
             verify(modelReleaseService, never()).createEvaluationReport(any(), any(), any(), anyInt(), anyString());
             var restarted = new LlmEvaluationRunService(datasetLoader, previewRunner, modelReleaseService, store, executor);
             assertThat(restarted.get(result.runId())).isEqualTo(result);
+            assertThatThrownBy(() -> restarted.start(baseline, "operator")).isInstanceOf(BusinessException.class);
+            assertThat(restarted.start(request, "operator").runId()).isEqualTo(result.runId());
             assertThatThrownBy(() -> restarted.start(new LlmEvaluationRunRequest("selected", "dataset", 1,
                 100L, BigDecimal.ONE, 5, List.of("case-1")), "operator")).isInstanceOf(BusinessException.class);
         } finally { executor.shutdownNow(); }
@@ -477,11 +483,20 @@ class LlmEvaluationRunServiceTest {
             assertThat(failed.diagnostics().samples().getLast().truncations()).isEmpty();
             assertThat(first.expectedFinding()).isNull();
             assertThat(failed.diagnostics().samples().getLast().status()).isEqualTo("NOT_STARTED");
+            assertThat(failed.diagnostics().promptVersion()).isEqualTo("review-prompt-v5");
             assertThat(failed.diagnostics().budgetStop().requiredTokens()).isEqualTo(3034);
             assertThat(failed.diagnostics().budgetStop().phase()).isEqualTo("RESERVE");
             org.mockito.Mockito.verify(previewRunner).run(any(), anyString(), anyString(), any(), any(), any());
             assertThat(failed.reportId()).isNull();
         } finally { executor.shutdownNow(); }
+    }
+
+    @Test
+    void rejectsCompactPromptForFormalReports() {
+        var service = new LlmEvaluationRunService(datasetLoader, previewRunner, modelReleaseService, store, null);
+        assertThatThrownBy(() -> service.start(new LlmEvaluationRunRequest("invalid", "dataset", 1, 100L,
+            BigDecimal.ONE, 5, null, true), "operator")).isInstanceOf(BusinessException.class).hasMessageContaining("精简提示");
+        org.mockito.Mockito.verifyNoInteractions(previewRunner);
     }
 
     @Test

@@ -11485,6 +11485,9 @@
           },
           "budgetStop" : {
             "$ref" : "#/components/schemas/BudgetStop"
+          },
+          "promptVersion" : {
+            "type" : "string"
           }
         }
       },
@@ -13520,6 +13523,9 @@
             },
             "minItems" : 1,
             "maxItems" : 100
+          },
+          "compactPrompt" : {
+            "type" : "boolean"
           }
         },
         "required" : [ "runKey", "dataDirectory", "maxConcurrency", "maxTokens", "maxCost", "maxDurationSeconds" ]

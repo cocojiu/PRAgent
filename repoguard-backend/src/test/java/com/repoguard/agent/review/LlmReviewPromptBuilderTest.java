@@ -15,6 +15,23 @@ class LlmReviewPromptBuilderTest {
     private final LlmReviewPromptBuilder builder = new LlmReviewPromptBuilder();
 
     @Test
+    void compactPromptChangesOnlyTheVersionAndOutputInstructions() {
+        var diff = new PullRequestDiff("demo", "repo", 67, List.of(
+            new PullRequestChangedFile("src/Chart.vue", "modified", 1, 0, "@@ -0,0 +1 @@\n+具体问题描述")));
+        var task = new ReviewTask();
+        task.setTitle("当前证据与执行路径");
+        var context = builder.buildContext(diff);
+        String baseline = builder.buildPrompt(task, diff, context);
+        String compact = builder.buildPrompt(task, diff, context, true);
+        assertThat(baseline).isEqualTo(builder.buildPrompt(task, diff, context, false))
+            .contains("只返回下列严格 JSON 对象：").doesNotContain("compact-v1");
+        assertThat(compact).contains("review-prompt-v5-compact-v1", "仅返回紧凑 JSON，字段不复述：",
+            "一句话结论", "代码事实与执行路径", "触发条件", "可验证的后果", "具体修复动作",
+            "变更前后反事实判断", "无法精确替换时返回空字符串", "+具体问题描述");
+        assertThat(compact.substring(compact.indexOf("PR: "))).isEqualTo(baseline.substring(baseline.indexOf("PR: ")));
+    }
+
+    @Test
     void promptSummaryIncludesCountsAndOnlyFirstFiveSampleFiles() {
         PullRequestDiff diff = new PullRequestDiff(
             "repo-guard-demo",

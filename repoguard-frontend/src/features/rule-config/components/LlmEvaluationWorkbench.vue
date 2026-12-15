@@ -44,7 +44,11 @@
         <span>数据目录必须由平台管理员预置在受控根目录下，系统不会上传或持久化源码。</span>
       </div>
       <p v-if="selectedReport && !diagnosticMode" role="status">{{ budgetHint(selectedReport, runForm.maxTokens, runForm.maxCost) }}</p>
-      <el-switch v-model="diagnosticMode" active-text="指定样本诊断（不生成质量报告）" />
+      <el-switch v-model="diagnosticMode" active-text="指定样本诊断（不生成质量报告）" @change="compactPrompt = false" />
+      <div v-if="diagnosticMode">
+        <el-switch v-model="compactPrompt" active-text="试用精简提示（仅主审和分块）" />
+        <p>对照时保持样本和预算一致，切换提示后请使用新的运行幂等键。每次启动均可能产生模型费用。</p>
+      </div>
       <el-input
         v-if="diagnosticMode" v-model="sampleIdsText" type="textarea"
         placeholder="输入受控数据集中的样本 ID，以换行或逗号分隔" aria-label="诊断样本 ID"
@@ -87,6 +91,7 @@
       </el-alert>
       <p v-if="activeRun?.payloadPurgedAt">该运行的过期诊断载荷已于 {{ formatDate(activeRun.payloadPurgedAt) }} 清理；汇总和幂等键仍保留，重复提交不会再次调用模型。</p>
       <template v-if="activeRun?.diagnostics">
+        <p>主审与分块提示版本：{{ activeRun.diagnostics.promptVersion ?? "历史记录未提供" }}</p>
         <p>诊断仅用于排查，不生成正式质量报告。逐样本用量为系统记录值；未知费用和中断请求不代表免费，运行合计可能包含保守预算预留。</p>
         <p v-if="activeRun.diagnostics.budgetStop" role="status">
           {{ budgetStopText(activeRun.diagnostics.budgetStop) }}
@@ -245,6 +250,7 @@ const runUpdatedAt = ref("");
 const lookupRunId = ref("");
 const lookupLoading = ref(false);
 const diagnosticMode = ref(false);
+const compactPrompt = ref(false);
 const sampleIdsText = ref("");
 const activeRun = ref<LlmEvaluationRun | null>(null);
 const runForm = ref<LlmEvaluationRunRequest>({
@@ -327,7 +333,8 @@ const startRun = async () => {
   errorMessage.value = "";
   try {
     const sampleIds = selectedEvaluationSampleIds(diagnosticMode.value, sampleIdsText.value);
-    const result = await startLlmEvaluationRun({ ...runForm.value, sampleIds }, { signal: controller.signal });
+    const result = await startLlmEvaluationRun({ ...runForm.value, sampleIds,
+      compactPrompt: diagnosticMode.value && compactPrompt.value ? true : undefined }, { signal: controller.signal });
     if (!isCurrent(version, controller)) return;
     activeRun.value = result;
     runUpdatedAt.value = new Date().toISOString();
