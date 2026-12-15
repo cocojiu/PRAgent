@@ -49,10 +49,7 @@ public class LlmReviewSchemaRepairer {
             return repairedFindings;
         }
         if (findingsNode.isObject()) {
-            ObjectNode finding = repairFinding(findingsNode);
-            if (finding != null) {
-                repairedFindings.add(finding);
-            }
+            repairedFindings.add(repairFinding(findingsNode));
             return repairedFindings;
         }
         if (!findingsNode.isArray()) {
@@ -92,7 +89,10 @@ public class LlmReviewSchemaRepairer {
         repaired.put("evidence", defaultText(readText(finding, "evidence"), ""));
         repaired.put("preconditions", defaultText(readText(finding, "preconditions", "precondition"), ""));
         repaired.put("impact", defaultText(readText(finding, "impact"), ""));
-        repaired.put("fixExample", defaultText(readText(finding, "fixExample", "fix_example"), recommendation));
+        JsonNode example = finding.has("fixExample") ? finding.path("fixExample") : finding.path("fix_example");
+        // An explicit empty example means there is no safe code replacement.
+        String replacement = example.isTextual() ? example.asText().trim() : "";
+        repaired.put("fixExample", example.isMissingNode() ? recommendation : replacement);
         repaired.set("relatedFiles", readRelatedFiles(finding));
         repaired.put("blockingCandidate", readBoolean(finding, "blockingCandidate", "blocking_candidate"));
         repaired.put("reviewDimension", defaultText(readText(finding, "reviewDimension", "review_dimension"), "LLM"));
