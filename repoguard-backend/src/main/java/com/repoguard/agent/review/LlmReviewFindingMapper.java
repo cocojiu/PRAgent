@@ -25,7 +25,7 @@ public class LlmReviewFindingMapper {
             "LLM",
             null,
             finding.path("filePath").asText(),
-            readLineNumber(finding),
+            parseLineNumber(finding.path("lineNumber")),
             finding.path("message").asText(),
             finding.path("recommendation").asText(),
             finding.path("confidence").asText(),
@@ -59,11 +59,6 @@ public class LlmReviewFindingMapper {
             }
         });
         return List.copyOf(values);
-    }
-
-    private Integer readLineNumber(JsonNode finding) {
-        JsonNode value = finding.path("lineNumber");
-        return parseLineNumber(value);
     }
 
     static Integer parseLineNumber(JsonNode value) {

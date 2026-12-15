@@ -63,9 +63,9 @@ class LlmReviewQualityScorer {
         DiffLineIndex diffLineIndex,
         LlmReviewContext promptContext
     ) {
-        String filePath = normalizePath(finding.filePath());
-        boolean fileExists = diffLineIndex.containsFile(filePath);
-        LineCheck lineCheck = checkLine(finding, filePath, fileExists, diffLineIndex);
+        Set<Integer> addedLines = diffLineIndex.addedLinesByFile().get(normalizePath(finding.filePath()));
+        boolean fileExists = addedLines != null;
+        LineCheck lineCheck = checkLine(finding.lineNumber(), addedLines);
         boolean schemaComplete = completeCandidateSchema(finding);
         boolean contextUnavailable = promptContext != null
             && (!promptContext.hasSliceFor(finding.filePath()) || promptContext.unavailableFor(finding.filePath()));
@@ -171,25 +171,13 @@ class LlmReviewQualityScorer {
         };
     }
 
-    private LineCheck checkLine(
-        ReviewFindingResult finding,
-        String filePath,
-        boolean fileExists,
-        DiffLineIndex diffLineIndex
-    ) {
-        if (finding.lineNumber() == null) {
-            return new LineCheck(false, "missing");
-        }
-        if (finding.lineNumber() < 1) {
-            return new LineCheck(false, "invalid");
-        }
-        if (!fileExists) {
-            return new LineCheck(false, "file_not_in_diff");
-        }
-        if (diffLineIndex.addedLines(filePath).contains(finding.lineNumber())) {
-            return new LineCheck(true, "added_line");
-        }
-        return new LineCheck(false, "not_changed_line");
+    private LineCheck checkLine(Integer line, Set<Integer> addedLines) {
+        if (line == null) return new LineCheck(false, "missing");
+        if (line < 1) return new LineCheck(false, "invalid");
+        if (addedLines == null) return new LineCheck(false, "file_not_in_diff");
+        return addedLines.contains(line)
+            ? new LineCheck(true, "added_line")
+            : new LineCheck(false, "not_changed_line");
     }
 
     private int qualityScore(ReviewFindingResult finding, boolean fileExists, LineCheck lineCheck) {
@@ -257,14 +245,7 @@ class LlmReviewQualityScorer {
     private record LineCheck(boolean validAddedLine, String reason) {
     }
 
-    private static class DiffLineIndex {
-
-        private final Map<String, Set<Integer>> addedLinesByFile;
-
-        private DiffLineIndex(Map<String, Set<Integer>> addedLinesByFile) {
-            this.addedLinesByFile = addedLinesByFile;
-        }
-
+    private record DiffLineIndex(Map<String, Set<Integer>> addedLinesByFile) {
         static DiffLineIndex from(PullRequestDiff diff) {
             Map<String, Set<Integer>> addedLinesByFile = new LinkedHashMap<>();
             List<PullRequestChangedFile> files = diff == null || diff.files() == null ? List.of() : diff.files();
@@ -273,14 +254,6 @@ class LlmReviewQualityScorer {
                     .addAll(parseAddedLines(file.patch()));
             }
             return new DiffLineIndex(addedLinesByFile);
-        }
-
-        boolean containsFile(String filePath) {
-            return addedLinesByFile.containsKey(filePath);
-        }
-
-        Set<Integer> addedLines(String filePath) {
-            return addedLinesByFile.getOrDefault(filePath, Set.of());
         }
 
         private static Set<Integer> parseAddedLines(String patch) {
