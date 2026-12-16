@@ -90,11 +90,12 @@ it("opts into compact prompts only for selected samples and resets on leaving di
   api.start.mockResolvedValue({ ...run, diagnostics: { ...run.diagnostics, promptVersion: "review-prompt-v5-compact-v1" } });
   await click(toggle);
   const input = host.querySelector<HTMLInputElement>('input[aria-label="诊断样本 ID"]')!;
-  input.value = "pr-67";
+  expect(host.textContent).toContain("同批样本共享令牌和费用上限");
+  input.value = "pr-78,pr-67";
   input.dispatchEvent(new Event("input"));
   await click("试用精简提示（仅主审和分块）");
   await click("启动诊断");
-  expect(api.start.mock.calls[0]?.[0]).toMatchObject({ compactPrompt: true, sampleIds: ["pr-67"] });
+  expect(api.start.mock.calls[0]?.[0]).toMatchObject({ compactPrompt: true, sampleIds: ["pr-78", "pr-67"] });
   expect(host.textContent).toContain("主审与分块提示版本：review-prompt-v5-compact-v1");
   await click(toggle);
   await click("启动评估");

@@ -912,6 +912,12 @@ class LlmPullRequestReviewerTest {
         org.mockito.Mockito.verify(mock).verificationChat(any(), any(), any(), any(), any(), any(), any(), sinks.capture());
         var usage = new LlmCallResult("", 100, null, null);
         sinks.getAllValues().get(1).record(usage, "length", 1024, 256);
+        assertThatThrownBy(() -> caller.callChunk(settings, task,
+            new PullRequestDiffChunk(3, 3, diff, 1, 2, 3, List.of()), ctx, () -> Long.MAX_VALUE))
+            .isInstanceOf(com.repoguard.agent.external.ExternalCallException.class);
+        assertThatThrownBy(() -> caller.verifyHighRisk(settings, task, diff, candidate, ctx))
+            .isInstanceOf(com.repoguard.agent.external.ExternalCallException.class);
+        org.mockito.Mockito.verifyNoMoreInteractions(mock);
         sinks.getAllValues().getFirst().record(usage, "max_tokens", 4096, 1024);
         sinks.getValue().record(usage, "max_output_tokens", 1200, 600);
         sinks.getValue().record(usage, null, 1200, 600);

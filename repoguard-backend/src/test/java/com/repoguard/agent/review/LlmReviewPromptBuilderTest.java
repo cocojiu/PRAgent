@@ -15,6 +15,17 @@ class LlmReviewPromptBuilderTest {
     private final LlmReviewPromptBuilder builder = new LlmReviewPromptBuilder();
 
     @Test
+    void verificationDistinguishesReformattedFieldsFromChangedArguments() {
+        var path = ".github/workflows/production-observation.yml";
+        var diff = new PullRequestDiff("demo", "repo", 78, List.of(new PullRequestChangedFile(path, "modified", 4, 1,
+            "@@ -196 +196,4 @@\n-update({ issue_number: alert.number });\n+update({\n+  issue_number: alert.number,\n+  assignees: [owner],\n+});")));
+        var candidate = new ReviewFindingResult("MEDIUM", "LLM", "id", path, 197, "issue number changed", "fix");
+        String prompt = builder.buildVerificationPrompt(new ReviewTask(), diff, candidate, builder.buildContext(diff));
+        assertThat(prompt).contains("lineNumber=197", "-update({ issue_number: alert.number });", "+  assignees: [owner]",
+            "仅是重排且缺少行为变化证据，返回 REJECTED", "新增参数与旧字段组合", "触发条件和变差的行为");
+    }
+
+    @Test
     void compactPromptChangesOnlyTheVersionAndOutputInstructions() {
         var diff = new PullRequestDiff("demo", "repo", 67, List.of(
             new PullRequestChangedFile("src/Chart.vue", "modified", 1, 0, "@@ -0,0 +1 @@\n+具体问题描述")));

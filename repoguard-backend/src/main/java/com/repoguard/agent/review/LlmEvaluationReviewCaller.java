@@ -10,6 +10,12 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     private final LlmEvaluationBudget budget;
     // One caller per sample. Parallel chunks share only this sample's counters.
     private LlmCallResult recorded;
+    private volatile boolean chunkTruncated;
+
+    private void requireUsableSample() {
+        if (chunkTruncated) throw new com.repoguard.agent.external.ExternalCallException(
+            "LLM", "llm_skipped_after_truncation", false, null, "diagnostic chunk truncated", null);
+    }
 
     synchronized void recordUsage(LlmCallResult usage) {
         if (usage == null) return;
@@ -62,6 +68,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
 
     private LlmChatTransport.UsageSink capture(String stage, PullRequestDiffChunk chunk) {
         return (usage, reason, limit, thinking) -> {
+            if (limits != null && reason != null && chunk != null) chunkTruncated = true;
             recordUsage(usage);
             if (limits != null && reason != null)
                 limits.record(stage, reason, limit, thinking, usage.completionTokens(), usage.promptTokens(),
@@ -106,6 +113,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     @Override
     public LlmCallResult callChunk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiffChunk chunk,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
+        requireUsableSample();
         return reviewer.reviewChat(settings, task, promptBuilder.buildPrompt(task, chunk.diff(), context, compact),
             remaining, budget, capture("CHUNK", chunk));
     }
@@ -129,6 +137,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     @Override
     public LlmCallResult verifyHighRisk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         ReviewFindingResult candidate, LlmReviewContext context, java.util.function.LongSupplier remaining) {
+        requireUsableSample();
         return reviewer.verificationChat(settings, task, diff, candidate, context, remaining, budget, capture("VERIFICATION", null));
     }
 }
