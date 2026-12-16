@@ -25,9 +25,12 @@ final class LlmEvaluationDiagnostics {
         private Boolean retainedFinding;
         private static final java.util.regex.Pattern ANCHOR = java.util.regex.Pattern.compile(
             "llm_(?:candidate_precheck_rejected|observation_only):(missing|invalid|file_not_in_diff|not_changed_line|schema_incomplete)(?::([0-9]{1,10}))?");
-        final boolean compact;
-        Trace() { this(false); }
-        Trace(boolean compact) { this.compact = compact; }
+        final boolean compact, extended;
+        Trace() { this(null); }
+        Trace(Diagnostics run) {
+            compact = run != null && com.repoguard.agent.review.LlmReviewVersions.COMPACT_PROMPT.equals(run.promptVersion());
+            extended = run != null && run.extendedChunkOutput();
+        }
 
         @Override public void accept(Truncation limit) { limits.add(limit); }
 
@@ -68,9 +71,9 @@ final class LlmEvaluationDiagnostics {
         return List.copyOf(new LinkedHashSet<>(ids));
     }
 
-    static Diagnostics initialize(List<String> ids, String promptVersion) {
+    static Diagnostics initialize(List<String> ids, String promptVersion, boolean extended) {
         return ids == null ? null : new Diagnostics(ids, ids.stream()
-            .map(id -> new SampleDiagnostic(id, "QUEUED", null, 0, null, "UNKNOWN", "UNKNOWN")).toList(), null, promptVersion);
+            .map(id -> new SampleDiagnostic(id, "QUEUED", null, 0, null, "UNKNOWN", "UNKNOWN")).toList(), null, promptVersion, extended);
     }
 
     static List<LlmEvaluationDatasetLoader.EvaluationCase> select(
@@ -127,7 +130,7 @@ final class LlmEvaluationDiagnostics {
 
     static Diagnostics replace(Diagnostics value, SampleDiagnostic next) {
         return new Diagnostics(value.sampleIds(), value.samples().stream()
-            .map(sample -> sample.sampleId().equals(next.sampleId()) ? next : sample).toList(), value.budgetStop(), value.promptVersion());
+            .map(sample -> sample.sampleId().equals(next.sampleId()) ? next : sample).toList(), value.budgetStop(), value.promptVersion(), value.extendedChunkOutput());
     }
 
     static Diagnostics terminal(Diagnostics value, String status, String failure) {
@@ -138,7 +141,7 @@ final class LlmEvaluationDiagnostics {
             return new SampleDiagnostic(sample.sampleId(), skipped ? "NOT_STARTED" : "CANCELLED".equals(status) ? "CANCELLED" : "FAILED",
                 failure == null ? "RUN_INTERRUPTED" : failure, sample.totalTokens(), sample.estimatedCost(),
                 "UNKNOWN", "UNKNOWN", sample.costSnapshot());
-        }).toList(), value.budgetStop(), value.promptVersion());
+        }).toList(), value.budgetStop(), value.promptVersion(), value.extendedChunkOutput());
     }
 
     static String encode(ObjectMapper mapper, Diagnostics value) {

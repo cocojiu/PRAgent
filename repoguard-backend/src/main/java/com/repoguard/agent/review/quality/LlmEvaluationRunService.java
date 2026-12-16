@@ -110,6 +110,8 @@ public class LlmEvaluationRunService {
         }
         List<String> sampleIds = LlmEvaluationDiagnostics.validate(request.sampleIds());
         boolean compact = Boolean.TRUE.equals(request.compactPrompt());
+        boolean extended = Boolean.TRUE.equals(request.extendedChunkOutput());
+        if (extended && sampleIds == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "扩展分块输出仅适用于指定样本诊断");
         if (compact && sampleIds == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "精简提示仅适用于指定样本诊断");
         String promptVersion = compact ? LlmReviewVersions.COMPACT_PROMPT : LlmReviewVersions.PROMPT;
         Path validatedDirectory = datasetLoader.validateDirectory(directory);
@@ -117,21 +119,21 @@ public class LlmEvaluationRunService {
         RunKey key = new RunKey(tenantId, runKey);
         LlmEvaluationRunState existing = byKey.get(key);
         if (existing != null) {
-            requireSameSelection(existing.diagnostics(), sampleIds, promptVersion);
+            requireSameSelection(existing.diagnostics(), sampleIds, promptVersion, extended);
             return existing.dto();
         }
         LlmEvaluationRunState state = new LlmEvaluationRunState(tenantId, UUID.randomUUID().toString(),
             runKey, validatedDirectory.toString(), request.maxConcurrency(), request.maxTokens(),
             request.maxCost(), request.maxDurationSeconds(), normalizeOperator(operator), LocalDateTime.now());
-        state.initializeDiagnostics(sampleIds, promptVersion);
+        state.initializeDiagnostics(sampleIds, promptVersion, extended);
         LlmEvaluationRunStore.StoredRun stored = store.createOrGet(state.stored());
         if (!state.runId.equals(stored.runId())) {
-            requireSameSelection(stored.diagnostics(), sampleIds, promptVersion);
+            requireSameSelection(stored.diagnostics(), sampleIds, promptVersion, extended);
             return stored.dto();
         }
         LlmEvaluationRunState raced = byKey.putIfAbsent(key, state);
         if (raced != null) {
-            requireSameSelection(raced.diagnostics(), sampleIds, promptVersion);
+            requireSameSelection(raced.diagnostics(), sampleIds, promptVersion, extended);
             return raced.dto();
         }
         byId.put(state.runId, state);
@@ -318,7 +320,9 @@ public class LlmEvaluationRunService {
         }
     }
 
-    private void requireSameSelection(LlmEvaluationRunDto.Diagnostics existing, List<String> requested, String promptVersion) {
+    private void requireSameSelection(LlmEvaluationRunDto.Diagnostics existing, List<String> requested, String promptVersion, boolean extended) {
+        if (existing != null && existing.extendedChunkOutput() != extended)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "分块输出设置不同，请使用新运行幂等键");
         if (existing != null && !promptVersion.equals(
             existing.promptVersion() == null ? LlmReviewVersions.PROMPT : existing.promptVersion()))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "运行幂等键已用于其他提示版本，请使用新键");
@@ -334,8 +338,7 @@ public class LlmEvaluationRunService {
         try (TenantContext.Scope ignored = TenantContext.withTenant(state.tenantId)) {
             if (state.cancelled.get() || Thread.currentThread().isInterrupted()) throw new CancellationException();
             budget.requireAvailable();
-            var trace = new LlmEvaluationDiagnostics.Trace(state.diagnostics() != null
-                && LlmReviewVersions.COMPACT_PROMPT.equals(state.diagnostics().promptVersion()));
+            var trace = new LlmEvaluationDiagnostics.Trace(state.diagnostics());
             state.recordSample(sample.caseId(), "RUNNING", null, null, trace);
             persist(state);
             LlmEvaluationObservation result = null;

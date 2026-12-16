@@ -23,8 +23,13 @@ public record LlmEvaluationRunRequest(
     @Digits(integer = 12, fraction = 8) BigDecimal maxCost,
     @NotNull @Min(1) @Max(3_600) Integer maxDurationSeconds,
     @Size(min = 1, max = 100) java.util.List<@NotBlank @Size(max = 128) String> sampleIds,
-    Boolean compactPrompt
+    Boolean compactPrompt, Boolean extendedChunkOutput
 ) {
+    public LlmEvaluationRunRequest(String runKey, String dataDirectory, Integer maxConcurrency,
+        Long maxTokens, BigDecimal maxCost, Integer maxDurationSeconds, java.util.List<String> sampleIds, Boolean compactPrompt) {
+        this(runKey, dataDirectory, maxConcurrency, maxTokens, maxCost, maxDurationSeconds, sampleIds, compactPrompt, false);
+    }
+
     public LlmEvaluationRunRequest(String runKey, String dataDirectory, Integer maxConcurrency,
         Long maxTokens, BigDecimal maxCost, Integer maxDurationSeconds) {
         this(runKey, dataDirectory, maxConcurrency, maxTokens, maxCost, maxDurationSeconds, null, null);

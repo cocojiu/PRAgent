@@ -87,15 +87,17 @@ it("opts into compact prompts only for selected samples and resets on leaving di
     await flush();
   };
   const toggle = "指定样本诊断（不生成质量报告）";
-  api.start.mockResolvedValue({ ...run, diagnostics: { ...run.diagnostics, promptVersion: "review-prompt-v5-compact-v1" } });
+  api.start.mockResolvedValue({ ...run, diagnostics: { ...run.diagnostics, extendedChunkOutput: true, promptVersion: "review-prompt-v5-compact-v1" } });
   await click(toggle);
   const input = host.querySelector<HTMLInputElement>('input[aria-label="诊断样本 ID"]')!;
   expect(host.textContent).toContain("同批样本共享令牌和费用上限");
   input.value = "pr-78,pr-67";
   input.dispatchEvent(new Event("input"));
+  await click("试用 2,048 Token 分块输出");
   await click("试用精简提示（仅主审和分块）");
   await click("启动诊断");
-  expect(api.start.mock.calls[0]?.[0]).toMatchObject({ compactPrompt: true, sampleIds: ["pr-78", "pr-67"] });
+  expect(api.start.mock.calls[0]?.[0]).toMatchObject({ compactPrompt: true, extendedChunkOutput: true, sampleIds: ["pr-78", "pr-67"] });
+  expect(host.textContent).toContain("分块输出上限 2,048 Token，思考预算 256 Token");
   expect(host.textContent).toContain("主审与分块提示版本：review-prompt-v5-compact-v1");
   await click(toggle);
   await click("启动评估");
@@ -104,6 +106,8 @@ it("opts into compact prompts only for selected samples and resets on leaving di
   await click(toggle);
   await click("启动诊断");
   expect(api.start).toHaveBeenCalledTimes(3);
+  expect(api.start.mock.calls[1]?.[0].extendedChunkOutput).toBeUndefined();
+  expect(api.start.mock.calls[2]?.[0].extendedChunkOutput).toBeUndefined();
   expect(api.start.mock.calls[2]?.[0].compactPrompt).toBeUndefined();
 });
 

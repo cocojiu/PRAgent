@@ -99,6 +99,7 @@ export interface LlmEvaluationRequest {
 export interface LlmEvaluationRunRequest {
   sampleIds?: string[];
   compactPrompt?: boolean;
+  extendedChunkOutput?: boolean;
   runKey: string;
   dataDirectory: string;
   maxConcurrency: number;
@@ -111,6 +112,7 @@ export interface LlmEvaluationRun {
   diagnostics?: {
     sampleIds: string[];
     promptVersion?: string | null;
+    extendedChunkOutput?: boolean;
     budgetStop?: {
       phase: string;
       requiredTokens: number;

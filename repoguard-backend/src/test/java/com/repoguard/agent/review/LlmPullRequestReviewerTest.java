@@ -849,6 +849,29 @@ class LlmPullRequestReviewerTest {
     }
 
     @Test
+    void extendedDiagnosticReservesExtraOutputOnlyForChunksBeforeHttp() {
+        var settings = new ReviewPolicySettings(true, true, "dashscope", "qwen3.7-plus", "http://127.0.0.1:1",
+            "test", 30, BigDecimal.ZERO, 1024, true, 1, 99, 700, 4, 450, BigDecimal.ONE, BigDecimal.ONE);
+        var reviewer = reviewer(org.mockito.Mockito.mock(ReviewPolicyProvider.class),
+            org.mockito.Mockito.mock(RuleBasedPullRequestReviewer.class), null, null);
+        var builder = new LlmReviewPromptBuilder();
+        var task = new ReviewTask();
+        var diff = new PullRequestDiff("demo", "repo", 67, List.of());
+        var chunk = new PullRequestDiffChunk(1, 2, diff, 1, 3, 2, List.of());
+        var ctx = builder.buildContext(diff);
+        long input = 1024L + builder.systemPrompt().getBytes(StandardCharsets.UTF_8).length
+            + builder.buildPrompt(task, diff, ctx, false).getBytes(StandardCharsets.UTF_8).length;
+        for (boolean extended : List.of(false, true)) {
+            var budget = new LlmEvaluationBudget(1, BigDecimal.ONE);
+            var caller = new LlmEvaluationReviewCaller(reviewer, builder, budget, false, extended, collectLimits(new ArrayList<>()));
+            assertThatThrownBy(() -> caller.callChunk(settings, task, chunk, ctx, () -> Long.MAX_VALUE))
+                .isInstanceOf(LlmEvaluationBudget.BudgetExceededException.class);
+            assertThat(budget.rejection().requiredTokens()).isEqualTo(input + (extended ? 2048 : 1024) + 10);
+            assertThat(budget.accountedTokens()).isZero();
+        }
+    }
+
+    @Test
     void qwenReviewReservesMoreAnswerSpaceWithoutChangingTotalOrVerificationLimit() {
         var settings = org.mockito.Mockito.mock(ReviewPolicySettings.class);
         when(settings.llmProvider()).thenReturn("dashscope");
@@ -859,6 +882,13 @@ class LlmPullRequestReviewerTest {
         assertThat(review).containsEntry("thinking_budget", 1024).containsEntry("max_completion_tokens", 4096);
         assertThat(transport.requestPayload(settings, "s", "p", 1200, capability, "high_risk_verification"))
             .containsEntry("thinking_budget", 600);
+        for (var mode : List.of(LlmStructuredOutputMode.NONE, LlmProviderCapabilities.forProvider("dashscope").structuredOutputMode())) {
+            var chunk = transport.requestPayload(settings, "s", "p", 2048,
+                new LlmProviderCapability("dashscope", mode), LlmChatTransport.EXTENDED_CHUNK);
+            assertThat(chunk).containsEntry("thinking_budget", 256).containsEntry("max_completion_tokens", 2048);
+        }
+        assertThat(transport.requestPayload(settings, "s", "p", 2048, capability, "chat_completions"))
+            .containsEntry("thinking_budget", 512);
         when(settings.modelName()).thenReturn("other");
         assertThat(transport.requestPayload(settings, "s", "p", 4096, capability, "chat_completions"))
             .doesNotContainKey("thinking_budget").containsEntry("max_tokens", 4096);
@@ -899,7 +929,7 @@ class LlmPullRequestReviewerTest {
         var settings = llmSettings();
         var limits = new java.util.ArrayList<Truncation>();
         var caller = new LlmEvaluationReviewCaller(mock, new LlmReviewPromptBuilder(),
-            new LlmEvaluationBudget(100000, BigDecimal.ONE), true, collectLimits(limits));
+            new LlmEvaluationBudget(100000, BigDecimal.ONE), true, false, collectLimits(limits));
         var task = new ReviewTask();
         var diff = new PullRequestDiff("demo", "repo", 67, List.of());
         var ctx = new LlmReviewPromptBuilder().buildContext(diff);

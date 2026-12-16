@@ -111,7 +111,7 @@ final class LlmChatTransport {
             // than for the short single-candidate verification response.
             int limit = maxTokens == null ? 1024 : maxTokens;
             int divisor = "chat_completions".equals(operation) ? 4 : 2;
-            payload.put("thinking_budget", Math.max(1, limit / divisor));
+            payload.put("thinking_budget", EXTENDED_CHUNK.equals(operation) ? 256 : Math.max(1, limit / divisor));
         }
         payload.put("messages", List.of(
             Map.of("role", "system", "content", systemPrompt),
@@ -132,7 +132,9 @@ final class LlmChatTransport {
         return payload;
     }
 
-    private static boolean usesCompleteOutputLimit(ReviewPolicySettings settings) {
+    static final String EXTENDED_CHUNK = "diagnostic_chunk_2048";
+
+    static boolean usesCompleteOutputLimit(ReviewPolicySettings settings) {
         String provider = settings.llmProvider() == null ? "" : settings.llmProvider().trim().toLowerCase(java.util.Locale.ROOT);
         String model = settings.modelName() == null ? "" : settings.modelName().trim();
         // DashScope documents this limit as reasoning + answer, with up to 10 tokens of drift.
