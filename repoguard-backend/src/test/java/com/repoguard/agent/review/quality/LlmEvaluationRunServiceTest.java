@@ -338,12 +338,14 @@ class LlmEvaluationRunServiceTest {
             var original = dataset(sample());
             var second = sample("case-2");
             var third = sample("case-3");
+            var budgets = new java.util.ArrayList<LlmEvaluationBudget>();
             when(datasetLoader.validateDirectory(anyString())).thenReturn(Path.of("dataset"));
             when(datasetLoader.load(anyString())).thenReturn(new LlmEvaluationDatasetLoader.Dataset(
                 original.metadata(), original.version(), List.of(sample(), second, third), 1));
             when(previewRunner.run(any(), anyString(), anyString(), any(), any(), any())).thenAnswer(invocation -> {
                 assertThat(TenantContext.currentTenantIdOrDefault()).isEqualTo(42L);
                 assertThat(invocation.<LlmEvaluationDiagnostics.Trace>getArgument(5).compact).isTrue();
+                budgets.add(invocation.getArgument(4));
                 var selected = invocation.<LlmEvaluationDatasetLoader.EvaluationCase>getArgument(0);
                 return new LlmEvaluationObservation(selected.caseId(), "jvm", false, "NONE", false,
                     "NONE", true, "", true, 10, 3, BigDecimal.ZERO);
@@ -355,6 +357,8 @@ class LlmEvaluationRunServiceTest {
             assertThat(result.totalSamples()).isEqualTo(2);
             assertThat(result.completedSamples()).isEqualTo(2);
             assertThat(result.reportId()).isNull();
+            assertThat(budgets).hasSize(2);
+            assertThat(budgets.get(1)).isSameAs(budgets.getFirst());
             assertThat(result.diagnostics().sampleIds()).containsExactly("case-2", "case-3");
             assertThat(result.diagnostics().promptVersion()).isEqualTo("review-prompt-v5-compact-v1");
             var baseline = new LlmEvaluationRunRequest("selected", "dataset", 1, 100L, BigDecimal.ONE, 5, List.of("case-2", "case-3"));

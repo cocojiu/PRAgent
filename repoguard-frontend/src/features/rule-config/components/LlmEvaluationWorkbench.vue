@@ -47,6 +47,8 @@
       <el-switch v-model="diagnosticMode" active-text="指定样本诊断（不生成质量报告）" @change="compactPrompt = false" />
       <div v-if="diagnosticMode">
         <el-switch v-model="compactPrompt" active-text="试用精简提示（仅主审和分块）" />
+        <p>同批样本共享令牌和费用上限。建议将小样本排在前面，最大并发设为 1，后续样本可用剩余预算。</p>
+        <p>分块输出截断后，该样本停止发起新的分块和复核，已发出的请求仍可能计费。</p>
         <p>对照时保持样本和预算一致，切换提示后请使用新的运行幂等键。每次启动均可能产生模型费用。</p>
       </div>
       <el-input
