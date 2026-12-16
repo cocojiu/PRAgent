@@ -345,6 +345,7 @@ class LlmEvaluationRunServiceTest {
             when(previewRunner.run(any(), anyString(), anyString(), any(), any(), any())).thenAnswer(invocation -> {
                 assertThat(TenantContext.currentTenantIdOrDefault()).isEqualTo(42L);
                 assertThat(invocation.<LlmEvaluationDiagnostics.Trace>getArgument(5).compact).isTrue();
+                assertThat(invocation.<LlmEvaluationDiagnostics.Trace>getArgument(5).extended).isTrue();
                 budgets.add(invocation.getArgument(4));
                 var selected = invocation.<LlmEvaluationDatasetLoader.EvaluationCase>getArgument(0);
                 return new LlmEvaluationObservation(selected.caseId(), "jvm", false, "NONE", false,
@@ -352,7 +353,7 @@ class LlmEvaluationRunServiceTest {
             });
             var service = new LlmEvaluationRunService(datasetLoader, previewRunner, modelReleaseService, store, executor);
             var request = new LlmEvaluationRunRequest("selected", "dataset", 1, 100L, BigDecimal.ONE, 5,
-                List.of("case-2", "case-3", "case-2"), true);
+                List.of("case-2", "case-3", "case-2"), true, true);
             var result = await(service, service.start(request, "operator").runId(), "COMPLETE");
             assertThat(result.totalSamples()).isEqualTo(2);
             assertThat(result.completedSamples()).isEqualTo(2);
@@ -361,6 +362,12 @@ class LlmEvaluationRunServiceTest {
             assertThat(budgets.get(1)).isSameAs(budgets.getFirst());
             assertThat(result.diagnostics().sampleIds()).containsExactly("case-2", "case-3");
             assertThat(result.diagnostics().promptVersion()).isEqualTo("review-prompt-v5-compact-v1");
+            assertThat(result.diagnostics().extendedChunkOutput()).isTrue();
+            var changed = new LlmEvaluationRunRequest("selected", "dataset", 1, 100L, BigDecimal.ONE, 5,
+                List.of("case-2", "case-3"), true, false);
+            assertThatThrownBy(() -> service.start(changed, "operator")).isInstanceOf(BusinessException.class);
+            var invalid = new LlmEvaluationRunRequest("invalid", "dataset", 1, 100L, BigDecimal.ONE, 5, null, false, true);
+            assertThatThrownBy(() -> service.start(invalid, "operator")).isInstanceOf(BusinessException.class);
             var baseline = new LlmEvaluationRunRequest("selected", "dataset", 1, 100L, BigDecimal.ONE, 5, List.of("case-2", "case-3"));
             assertThatThrownBy(() -> service.start(baseline, "operator")).isInstanceOf(BusinessException.class);
             assertThat(result.diagnostics().samples()).allSatisfy(row -> {

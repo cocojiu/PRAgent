@@ -46,21 +46,9 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
         ObjectProvider<RepositoryPolicyRuntime> repositoryPolicyRuntimeProvider,
         ObjectProvider<LlmUsageBudgetLedger> ledgerProvider
     ) {
-        this(
-            reviewPolicyProvider,
-            restClientBuilder,
-            metrics,
-            resilience,
-            promptBuilder,
-            reviewPipeline,
-            responseReader,
-            responseExtractor,
-            endpointPolicy,
-            modelReleaseServiceProvider.getIfAvailable(),
-            repositoryPolicyRuntimeProvider.getIfAvailable(),
-            ledgerProvider.getObject(),
-            true
-        );
+        this(reviewPolicyProvider, restClientBuilder, metrics, resilience, promptBuilder, reviewPipeline,
+            responseReader, responseExtractor, endpointPolicy, modelReleaseServiceProvider.getIfAvailable(),
+            repositoryPolicyRuntimeProvider.getIfAvailable(), ledgerProvider.getObject(), true);
     }
 
     public LlmPullRequestReviewer(
@@ -73,21 +61,8 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
         ExternalHttpJsonResponseReader responseReader,
         LlmChatCompletionResponseExtractor responseExtractor
     ) {
-        this(
-            reviewPolicyProvider,
-            restClientBuilder,
-            metrics,
-            resilience,
-            promptBuilder,
-            reviewPipeline,
-            responseReader,
-            responseExtractor,
-            null,
-            null,
-            null,
-            null,
-            true
-        );
+        this(reviewPolicyProvider, restClientBuilder, metrics, resilience, promptBuilder, reviewPipeline,
+            responseReader, responseExtractor, null, null, null, null, true);
     }
 
     private LlmPullRequestReviewer(
@@ -144,7 +119,7 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
 
     public ReviewResult reviewForEvaluation(ReviewTask task, PullRequestDiff diff, ReviewDeadline deadline,
         String provider, String model, LlmEvaluationBudget budget) {
-        return reviewForEvaluation(task, diff, deadline, provider, model, budget, false, null);
+        return reviewForEvaluation(task, diff, deadline, provider, model, budget, false, false, null);
     }
 
     @FunctionalInterface
@@ -155,13 +130,15 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
 
     public ReviewResult reviewForEvaluation(ReviewTask task, PullRequestDiff diff, ReviewDeadline deadline,
         String provider, String model, LlmEvaluationBudget budget, TruncationListener limits) {
-        return reviewForEvaluation(task, diff, deadline, provider, model, budget, false, limits);
+        return reviewForEvaluation(task, diff, deadline, provider, model, budget, false, false, limits);
     }
 
     public ReviewResult reviewForEvaluation(ReviewTask task, PullRequestDiff diff, ReviewDeadline deadline,
-        String provider, String model, LlmEvaluationBudget budget, boolean compact, TruncationListener limits) {
+        String provider, String model, LlmEvaluationBudget budget, boolean compact, boolean extended, TruncationListener limits) {
         ReviewPolicySettings settings = evaluationSettings(task, provider, model);
-        var caller = new LlmEvaluationReviewCaller(this, promptBuilder, budget, compact, limits);
+        if (extended && (limits == null || !LlmChatTransport.usesCompleteOutputLimit(settings)))
+            throw new IllegalArgumentException("扩展分块输出需要通义千问 qwen3.7-plus 指定样本诊断");
+        var caller = new LlmEvaluationReviewCaller(this, promptBuilder, budget, compact, extended, limits);
         try {
             return caller.withRecordedUsage(reviewWithSettings(task, diff, deadline, settings, caller), settings);
         } catch (LlmEvaluationBudget.BudgetExceededException ex) {
@@ -233,6 +210,12 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
     public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
         return reviewChat(settings, task, promptBuilder.buildPrompt(task, diff, context), remaining, null, null);
+    }
+
+    LlmCallResult extendedChunkChat(ReviewPolicySettings settings, ReviewTask task, String prompt,
+        java.util.function.LongSupplier remaining, LlmEvaluationBudget budget, LlmChatTransport.UsageSink sink) {
+        return callChat(task, settings, promptBuilder.systemPrompt(), prompt,
+            LlmChatTransport.EXTENDED_CHUNK, 2048, budget, remaining, sink);
     }
 
     LlmCallResult reviewChat(ReviewPolicySettings settings, ReviewTask task, String prompt,

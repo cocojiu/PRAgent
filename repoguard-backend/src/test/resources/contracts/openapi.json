@@ -11488,6 +11488,9 @@
           },
           "promptVersion" : {
             "type" : "string"
+          },
+          "extendedChunkOutput" : {
+            "type" : "boolean"
           }
         }
       },
@@ -13532,6 +13535,9 @@
             "maxItems" : 100
           },
           "compactPrompt" : {
+            "type" : "boolean"
+          },
+          "extendedChunkOutput" : {
             "type" : "boolean"
           }
         },

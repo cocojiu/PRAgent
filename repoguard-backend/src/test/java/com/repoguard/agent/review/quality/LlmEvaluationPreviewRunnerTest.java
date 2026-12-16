@@ -30,7 +30,7 @@ class LlmEvaluationPreviewRunnerTest {
         rows.set(2, new ReviewFindingResult("MEDIUM", "LLM", null, "src/App.java", 2,
             "message", "fix", "MEDIUM", "", "", "", false, "DATA", "OBSERVE",
             "llm_candidate_precheck_rejected:schema_incomplete", "TYPE", "", List.of(), false, "PRECHECK_REJECTED"));
-        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"), "review-prompt-v5");
+        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"), "review-prompt-v5", false);
         for (boolean includeRule : List.of(false, true)) {
             if (includeRule) rows.add(new ReviewFindingResult("LOW", "RULE", "R", "src/App.java", null, "m", "f"));
             var result = ReviewResult.completed("HIGH", rows, "openai", "gpt-test", 120, LlmParseStatus.PARSED.code(),
@@ -132,7 +132,7 @@ class LlmEvaluationPreviewRunnerTest {
         when(reviewer.reviewForEvaluation(any(), any(), any(), eq("openai"), eq("gpt-test"))).thenReturn(result);
         var trace = new LlmEvaluationDiagnostics.Trace();
         var observation = runner.run(sample(false, null), "openai", "gpt-test", ReviewDeadline.unlimited(), null, trace);
-        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"), "review-prompt-v5");
+        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"), "review-prompt-v5", false);
         var updated = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null, observation, trace);
         var signals = updated.samples().getFirst().findingSignals();
         assertThat(signals).hasSize(10);

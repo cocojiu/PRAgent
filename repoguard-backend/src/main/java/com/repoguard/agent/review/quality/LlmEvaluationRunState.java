@@ -71,8 +71,8 @@ final class LlmEvaluationRunState {
         return state;
     }
 
-    synchronized void initializeDiagnostics(java.util.List<String> ids, String promptVersion) {
-        diagnostics = LlmEvaluationDiagnostics.initialize(ids, promptVersion);
+    synchronized void initializeDiagnostics(java.util.List<String> ids, String promptVersion, boolean extended) {
+        diagnostics = LlmEvaluationDiagnostics.initialize(ids, promptVersion, extended);
         if (diagnostics != null) totalSamples.set(ids.size());
     }
 
@@ -113,7 +113,7 @@ final class LlmEvaluationRunState {
     synchronized void accountBudget(LlmEvaluationBudget budget) {
         if (diagnostics != null && budget.rejection() != null)
             diagnostics = new LlmEvaluationRunDto.Diagnostics(diagnostics.sampleIds(), diagnostics.samples(),
-                budget.rejection(), diagnostics.promptVersion());
+                budget.rejection(), diagnostics.promptVersion(), diagnostics.extendedChunkOutput());
         totalTokens.accumulateAndGet(budget.accountedTokens(), Math::max);
         totalCost.accumulateAndGet(budget.accountedCost(), BigDecimal::max);
     }

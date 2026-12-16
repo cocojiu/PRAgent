@@ -49,16 +49,17 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
             snapshot.estimatedAmount(), result.executionProvenance(), snapshot);
     }
 
-    private final boolean compact;
+    private final boolean compact, extended;
     private final LlmPullRequestReviewer.TruncationListener limits;
 
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
         LlmEvaluationBudget budget) {
-        this(reviewer, promptBuilder, budget, false, null);
+        this(reviewer, promptBuilder, budget, false, false, null);
     }
 
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
-        LlmEvaluationBudget budget, boolean compact, LlmPullRequestReviewer.TruncationListener limits) {
+        LlmEvaluationBudget budget, boolean compact, boolean extended, LlmPullRequestReviewer.TruncationListener limits) {
+        this.extended = extended;
         this.compact = compact;
         this.limits = limits;
         this.reviewer = Objects.requireNonNull(reviewer, "reviewer");
@@ -94,12 +95,8 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     }
 
     @Override
-    public LlmCallResult callLlm(
-        ReviewPolicySettings settings,
-        ReviewTask task,
-        PullRequestDiff diff,
-        LlmReviewContext context
-    ) {
+    public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
+        LlmReviewContext context) {
         return callLlm(settings, task, diff, context, () -> Long.MAX_VALUE);
     }
 
@@ -114,8 +111,10 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     public LlmCallResult callChunk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiffChunk chunk,
         LlmReviewContext context, java.util.function.LongSupplier remaining) {
         requireUsableSample();
-        return reviewer.reviewChat(settings, task, promptBuilder.buildPrompt(task, chunk.diff(), context, compact),
-            remaining, budget, capture("CHUNK", chunk));
+        String prompt = promptBuilder.buildPrompt(task, chunk.diff(), context, compact);
+        var sink = capture("CHUNK", chunk);
+        return extended ? reviewer.extendedChunkChat(settings, task, prompt, remaining, budget, sink)
+            : reviewer.reviewChat(settings, task, prompt, remaining, budget, sink);
     }
 
     @Override
@@ -124,13 +123,8 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     }
 
     @Override
-    public LlmCallResult verifyHighRisk(
-        ReviewPolicySettings settings,
-        ReviewTask task,
-        PullRequestDiff diff,
-        ReviewFindingResult candidate,
-        LlmReviewContext context
-    ) {
+    public LlmCallResult verifyHighRisk(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
+        ReviewFindingResult candidate, LlmReviewContext context) {
         return verifyHighRisk(settings, task, diff, candidate, context, () -> Long.MAX_VALUE);
     }
 

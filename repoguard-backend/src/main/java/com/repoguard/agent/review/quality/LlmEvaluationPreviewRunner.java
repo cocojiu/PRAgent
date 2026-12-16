@@ -70,7 +70,7 @@ public class LlmEvaluationPreviewRunner {
             sample.prNumber(), sample.headSha(), files);
         ReviewResult result = budget == null
             ? reviewer.reviewForEvaluation(task, diff, deadline, provider, model)
-            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace != null && trace.compact, trace == null ? null :
+            : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace != null && trace.compact, trace != null && trace.extended, trace == null ? null :
                 (stage, reason, limit, thinking, output, input, index, total, lines) -> trace.accept(
                     new Truncation(stage, reason, limit, thinking, output, input, index, total, lines)));
         if (trace != null && result.findings() != null) trace.capture(sample, result.findings());

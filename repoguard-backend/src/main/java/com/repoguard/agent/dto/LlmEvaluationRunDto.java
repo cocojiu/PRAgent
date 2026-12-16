@@ -38,11 +38,15 @@ public record LlmEvaluationRunDto(
         BigDecimal requiredCost, BigDecimal maxCost) { }
 
     public record Diagnostics(java.util.List<String> sampleIds, java.util.List<SampleDiagnostic> samples,
-        BudgetStop budgetStop, String promptVersion) {
+        BudgetStop budgetStop, String promptVersion, Boolean extendedChunkOutput) {
+        public Diagnostics(java.util.List<String> ids, java.util.List<SampleDiagnostic> samples, BudgetStop stop, String prompt) {
+            this(ids, samples, stop, prompt, false);
+        }
         public Diagnostics(java.util.List<String> sampleIds, java.util.List<SampleDiagnostic> samples) {
             this(sampleIds, samples, null, null);
         }
         public Diagnostics {
+            extendedChunkOutput = Boolean.TRUE.equals(extendedChunkOutput);
             sampleIds = java.util.List.copyOf(sampleIds);
             samples = java.util.List.copyOf(samples);
         }

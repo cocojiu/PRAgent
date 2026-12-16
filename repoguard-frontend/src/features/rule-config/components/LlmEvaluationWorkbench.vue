@@ -44,9 +44,11 @@
         <span>数据目录必须由平台管理员预置在受控根目录下，系统不会上传或持久化源码。</span>
       </div>
       <p v-if="selectedReport && !diagnosticMode" role="status">{{ budgetHint(selectedReport, runForm.maxTokens, runForm.maxCost) }}</p>
-      <el-switch v-model="diagnosticMode" active-text="指定样本诊断（不生成质量报告）" @change="compactPrompt = false" />
+      <el-switch v-model="diagnosticMode" active-text="指定样本诊断（不生成质量报告）" @change="compactPrompt = extendedChunkOutput = false" />
       <div v-if="diagnosticMode">
         <el-switch v-model="compactPrompt" active-text="试用精简提示（仅主审和分块）" />
+        <el-switch v-model="extendedChunkOutput" active-text="试用 2,048 Token 分块输出" />
+        <p>仅适用于通义千问 qwen3.7-plus。开启后分块思考预算固定为 256 Token，单次预算预留增加，整批上限不变。更改设置请使用新运行幂等键。</p>
         <p>同批样本共享令牌和费用上限。建议将小样本排在前面，最大并发设为 1，后续样本可用剩余预算。</p>
         <p>分块输出截断后，该样本停止发起新的分块和复核，已发出的请求仍可能计费。</p>
         <p>对照时保持样本和预算一致，切换提示后请使用新的运行幂等键。每次启动均可能产生模型费用。</p>
@@ -93,6 +95,7 @@
       </el-alert>
       <p v-if="activeRun?.payloadPurgedAt">该运行的过期诊断载荷已于 {{ formatDate(activeRun.payloadPurgedAt) }} 清理；汇总和幂等键仍保留，重复提交不会再次调用模型。</p>
       <template v-if="activeRun?.diagnostics">
+        <p v-if="activeRun.diagnostics.extendedChunkOutput">分块输出上限 2,048 Token，思考预算 256 Token</p>
         <p>主审与分块提示版本：{{ activeRun.diagnostics.promptVersion ?? "历史记录未提供" }}</p>
         <p>诊断仅用于排查，不生成正式质量报告。逐样本用量为系统记录值；未知费用和中断请求不代表免费，运行合计可能包含保守预算预留。</p>
         <p v-if="activeRun.diagnostics.budgetStop" role="status">
@@ -254,6 +257,7 @@ const lookupRunId = ref("");
 const lookupLoading = ref(false);
 const diagnosticMode = ref(false);
 const compactPrompt = ref(false);
+const extendedChunkOutput = ref(false);
 const sampleIdsText = ref("");
 const activeRun = ref<LlmEvaluationRun | null>(null);
 const runForm = ref<LlmEvaluationRunRequest>({
@@ -337,6 +341,7 @@ const startRun = async () => {
   try {
     const sampleIds = selectedEvaluationSampleIds(diagnosticMode.value, sampleIdsText.value);
     const result = await startLlmEvaluationRun({ ...runForm.value, sampleIds,
+      extendedChunkOutput: diagnosticMode.value && extendedChunkOutput.value ? true : undefined,
       compactPrompt: diagnosticMode.value && compactPrompt.value ? true : undefined }, { signal: controller.signal });
     if (!isCurrent(version, controller)) return;
     activeRun.value = result;

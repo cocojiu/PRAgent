@@ -85,7 +85,7 @@ class JdbcLlmEvaluationRunStoreTest {
 
     @Test
     void diagnosticMetadataRoundTripsAndRecoveryTerminatesPendingSamples() {
-        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1", "case-2"), "review-prompt-v5");
+        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1", "case-2"), "review-prompt-v5", true);
         var updated = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null,
             new LlmEvaluationObservation("case-1", "java", false, "NONE", false, "NONE", true,
                 "", true, 1, 3, new BigDecimal("0.01")));
@@ -103,13 +103,16 @@ class JdbcLlmEvaluationRunStoreTest {
         var stop = new com.repoguard.agent.dto.LlmEvaluationRunDto.BudgetStop(
             "RESERVE", 2001, 2000, BigDecimal.ONE, BigDecimal.TEN);
         var stopped = LlmEvaluationDiagnostics.terminal(new com.repoguard.agent.dto.LlmEvaluationRunDto.Diagnostics(
-            failure.sampleIds(), failure.samples(), stop, failure.promptVersion()), "FAILED", "BUDGET_EXHAUSTED");
+            failure.sampleIds(), failure.samples(), stop, failure.promptVersion(), failure.extendedChunkOutput()), "FAILED", "BUDGET_EXHAUSTED");
         String stoppedJson = LlmEvaluationDiagnostics.encode(objectMapper, stopped);
         assertThat(LlmEvaluationDiagnostics.decode(objectMapper, stoppedJson)).isEqualTo(stopped);
         assertThat(stopped.samples().get(1).status()).isEqualTo("NOT_STARTED");
         String json = LlmEvaluationDiagnostics.encode(objectMapper, updated);
         assertThat(updated.promptVersion()).isEqualTo("review-prompt-v5");
         assertThat(stopped.promptVersion()).isEqualTo(updated.promptVersion());
+        assertThat(stopped.extendedChunkOutput()).isTrue();
+        var legacy = LlmEvaluationDiagnostics.decode(objectMapper, "{\"sampleIds\":[],\"samples\":[]}");
+        assertThat(legacy.extendedChunkOutput()).isFalse();
         assertThat(json.replace("promptVersion", "").replace("review-prompt-v5", ""))
             .doesNotContain("patch", "prompt", "response", "dataDirectory");
         assertThat(LlmEvaluationDiagnostics.decode(objectMapper, json)).isEqualTo(updated);
