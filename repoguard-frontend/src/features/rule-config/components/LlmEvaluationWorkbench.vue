@@ -57,13 +57,13 @@
         v-if="diagnosticMode" v-model="sampleIdsText" type="textarea"
         placeholder="输入受控数据集中的样本 ID，以换行或逗号分隔" aria-label="诊断样本 ID"
       />
-      <div class="evaluation-run-form">
+      <div class="evaluation-run-form run-limits">
         <el-input v-model="runForm.runKey" placeholder="运行幂等键" aria-label="运行幂等键" />
         <el-input v-model="runForm.dataDirectory" placeholder="受控数据目录相对路径" aria-label="受控数据目录" />
-        <el-input-number v-model="runForm.maxConcurrency" :min="1" :max="8" controls-position="right" aria-label="最大并发" />
-        <el-input-number v-model="runForm.maxTokens" :min="1" :max="1000000" controls-position="right" aria-label="最大令牌数" />
-        <el-input-number v-model="runForm.maxCost" :min="0" :precision="4" :step="1" controls-position="right" aria-label="最大估算费用（人民币）" />
-        <el-input-number v-model="runForm.maxDurationSeconds" :min="1" :max="3600" controls-position="right" aria-label="最大时长秒数" />
+        <div class="run-limit"><span>最大并发</span><el-input-number v-model="runForm.maxConcurrency" :min="1" :max="8" controls-position="right" aria-label="最大并发" /></div>
+        <div class="run-limit"><span>最大 Token 数</span><el-input-number v-model="runForm.maxTokens" :min="1" :max="1000000" controls-position="right" aria-label="最大令牌数" /></div>
+        <div class="run-limit"><span>最大估算费用（元）</span><el-input-number v-model="runForm.maxCost" :min="0" :precision="4" :step="1" controls-position="right" aria-label="最大估算费用（人民币）" /></div>
+        <div class="run-limit"><span>最长运行时间（秒）</span><el-input-number v-model="runForm.maxDurationSeconds" :min="1" :max="3600" controls-position="right" aria-label="最大时长秒数" /></div>
         <el-button type="primary" :loading="runLoading" :disabled="lookupLoading || runCancelling" @click="startRun">{{ diagnosticMode ? "启动诊断" : "启动评估" }}</el-button>
       </div>
       <el-alert
@@ -137,9 +137,9 @@
         <template v-for="sample in activeRun.diagnostics.samples" :key="sample.sampleId">
           <details v-if="sample.findingSignals?.length">
             <summary>{{ sample.sampleId }} · 发现详情（{{ sample.findingSignals.length }} 条，最多展示前 10 条）</summary>
-            <p>文件序号从 1 开始，按受控样本中的文件顺序排列。数量与详情保留原始发现。新诊断的标注对比排除缺少有效行号、预检或复核未通过的模型候选。单条发现需对照原始改动复核。</p>
+            <p>文件序号从 1 开始，按受控样本中的文件顺序排列。数量与详情保留原始发现。计入标注对比仅表示该候选参与样本判定，不能证明缺陷成立。单条发现需对照原始改动复核。</p>
             <ol>
-              <li v-for="(item, index) in sample.findingSignals" :key="index">{{ findingText(item) }}</li>
+              <li v-for="(item, index) in sample.findingSignals" :key="index">{{ findingText(item, sample) }}</li>
             </ol>
           </details>
         </template>
@@ -533,3 +533,19 @@ onUnmounted(() => {
   document.removeEventListener("visibilitychange", handleVisibility);
 });
 </script>
+
+<style scoped>
+.run-limits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin-block: 12px;
+}
+.run-limit {
+  display: grid;
+  gap: 4px;
+  color: var(--el-text-color-regular);
+  font-size: 14px;
+}
+</style>

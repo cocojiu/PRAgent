@@ -65,7 +65,7 @@ afterEach(() => { app?.unmount(); app = null; host.remove(); vi.useRealTimers();
 
 it("renders saved finding details only for samples with signals", async () => {
   api.load.mockResolvedValueOnce({ ...run, diagnostics: { ...run.diagnostics, samples: [
-    { sampleId: "pr-89", status: "SUCCEEDED", predictedFinding: true, findingSignals: [
+    { sampleId: "pr-89", status: "SUCCEEDED", predictedFinding: true, retainedFinding: true, findingSignals: [
       { source: "LLM", dimension: "DATA", severity: "HIGH", confidence: "MEDIUM",
         verification: "VERIFIED", fileOrdinal: 2, lineNumber: 42 }
     ] },
@@ -74,6 +74,10 @@ it("renders saved finding details only for samples with signals", async () => {
   await load();
   const details = host.querySelectorAll("details");
   expect(details).toHaveLength(1);
+  expect(details[0]?.querySelector("li")?.textContent).toContain("计入对比");
+  expect([...host.querySelectorAll(".run-limit span")].map(el => el.textContent)).toEqual([
+    "最大并发", "最大 Token 数", "最大估算费用（元）", "最长运行时间（秒）"
+  ]);
   expect(details[0]?.querySelector("summary")?.textContent).toContain("pr-89 · 发现详情");
   details[0]?.querySelector("summary")?.click();
   expect(details[0]?.open).toBe(true);

@@ -65,3 +65,18 @@ it("marks rejected coordinates and only renders known reasons", () => {
   expect(findingText({ ...item, anchorReason: "secret" })).not.toContain("secret");
   expect(findingText({ ...item, anchorReason: "schema_incomplete", lineNumber: 7 })).toContain("第 7 行 · 候选必填信息不完整");
 });
+
+it("distinguishes retained observations and excluded anchors without relabeling older runs", () => {
+  const row = { status: "SUCCEEDED", retainedFinding: true };
+  const item = { source: "LLM", dimension: "CORRECTNESS", severity: "LOW", confidence: "MEDIUM",
+    verification: "NOT_REQUIRED", fileOrdinal: 6, lineNumber: 146 };
+  expect(findingText(item, row)).toContain("计入对比（仅观察，未复核）");
+  expect(findingText({ ...item, lineNumber: null, reportedLine: 62 }, row)).toContain("已排除");
+  for (const verification of ["REJECTED", "PRECHECK_REJECTED"]) {
+    expect(findingText({ ...item, verification }, row)).toContain("已排除");
+  }
+  expect(findingText({ ...item, verification: "VERIFIED" }, row)).toMatch(/^计入对比 · /);
+  expect(findingText({ ...item, source: "RULE" }, row)).not.toContain("仅观察");
+  expect(findingText(item, { status: "SUCCEEDED" })).not.toContain("计入");
+  expect(findingText(item, { ...row, status: "FAILED" })).not.toContain("计入");
+});
