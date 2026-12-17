@@ -17503,6 +17503,12 @@
           },
           "retainedFinding" : {
             "type" : "boolean"
+          },
+          "modelLocationHit" : {
+            "type" : "boolean"
+          },
+          "ruleLocationHit" : {
+            "type" : "boolean"
           }
         },
         "required" : [ "totalTokens" ]
@@ -17946,6 +17952,13 @@
           "changedLines" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "fileOrdinals" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
           }
         },
         "required" : [ "outputLimit" ]

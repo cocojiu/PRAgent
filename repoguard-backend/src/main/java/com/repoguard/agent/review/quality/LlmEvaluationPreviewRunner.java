@@ -33,12 +33,8 @@ public class LlmEvaluationPreviewRunner {
         this.reviewer = Objects.requireNonNull(reviewer, "reviewer");
     }
 
-    public LlmEvaluationObservation run(
-        LlmEvaluationDatasetLoader.EvaluationCase sample,
-        String provider,
-        String model,
-        ReviewDeadline deadline
-    ) {
+    public LlmEvaluationObservation run(LlmEvaluationDatasetLoader.EvaluationCase sample,
+        String provider, String model, ReviewDeadline deadline) {
         return run(sample, provider, model, deadline, null, null);
     }
 
@@ -71,8 +67,9 @@ public class LlmEvaluationPreviewRunner {
         ReviewResult result = budget == null
             ? reviewer.reviewForEvaluation(task, diff, deadline, provider, model)
             : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace != null && trace.compact, trace != null && trace.extended, trace == null ? null :
-                (stage, reason, limit, thinking, output, input, index, total, lines) -> trace.accept(
-                    new Truncation(stage, reason, limit, thinking, output, input, index, total, lines)));
+                (stage, reason, limit, thinking, output, input, index, total, lines, chunk) -> trace.accept(
+                    new Truncation(stage, reason, limit, thinking, output, input, index, total, lines,
+                        fileOrdinals(diff, chunk))));
         if (trace != null && result.findings() != null) trace.capture(sample, result.findings());
         return observation(sample, result);
     }
@@ -89,13 +86,11 @@ public class LlmEvaluationPreviewRunner {
             .max(Comparator.comparingInt(this::severityRank))
             .orElse("NONE");
         boolean anchorValid = !predictedFinding || findings.stream().anyMatch(
-            finding -> locationKey(finding).equalsIgnoreCase(normalize(sample.expectedLocationKey()))
+            finding -> LlmEvaluationDiagnostics.locationKey(finding).equalsIgnoreCase(normalize(sample.expectedLocationKey()))
         );
         long ruleFindings = findings.stream().filter(finding -> "RULE".equalsIgnoreCase(finding.source())).count();
         long llmFindings = findings.stream().filter(finding -> "LLM".equalsIgnoreCase(finding.source())).count();
-        long verifiedFindings = findings.stream().filter(
-            finding -> "VERIFIED".equalsIgnoreCase(finding.verificationStatus())
-        ).count();
+        long verifiedFindings = findings.stream().filter(finding -> "VERIFIED".equalsIgnoreCase(finding.verificationStatus())).count();
         Integer duration = result.llmDurationMs();
         Integer totalTokens = result.llmTotalTokens();
         BigDecimal estimatedCost = result.llmEstimatedCost();
@@ -107,13 +102,8 @@ public class LlmEvaluationPreviewRunner {
         int changedLines = sample.files().stream()
             .mapToInt(file -> Math.max(0, file.additions()) + Math.max(0, file.deletions()))
             .sum();
-        LlmEvaluationSampleContext context = new LlmEvaluationSampleContext(
-            sample.language(),
-            sample.files().size(),
-            changedLines,
-            sample.fileTypeGroup(),
-            contextLocationKey(sample.expectedLocationKey())
-        );
+        var context = new LlmEvaluationSampleContext(sample.language(), sample.files().size(), changedLines,
+            sample.fileTypeGroup(), contextLocationKey(sample.expectedLocationKey()));
         return new LlmEvaluationObservation(sample.caseId(), sample.fileTypeGroup(), sample.expectedFinding(),
             sample.expectedSeverity(), predictedFinding, predictedSeverity, anchorValid, predictionKey(findings),
             parseSucceeded, duration == null ? 0L : duration, totalTokens == null ? 0L : totalTokens, estimatedCost,
@@ -123,33 +113,25 @@ public class LlmEvaluationPreviewRunner {
     }
 
     private String failureCategories(ReviewResult result) {
-        String detail = result.statusDetail();
+        String detail = Objects.toString(result.statusDetail(), "");
         String marker = "llmFailureCategories=";
-        if (detail != null) {
-            int start = detail.indexOf(marker);
-            if (start >= 0) {
-                String value = detail.substring(start + marker.length());
-                int end = value.indexOf(';');
-                return end < 0 ? value : value.substring(0, end);
-            }
-        }
-        return "fallback".equalsIgnoreCase(result.llmStatus()) ? "llm_fallback" : "";
+        int start = detail.indexOf(marker);
+        if (start < 0) return "fallback".equalsIgnoreCase(result.llmStatus()) ? "llm_fallback" : "";
+        int end = detail.indexOf(';', start);
+        return detail.substring(start + marker.length(), end < 0 ? detail.length() : end);
     }
 
     private LlmEvaluationObservation.EvaluationSplit split(String value) {
-        if (value == null || value.isBlank()) {
-            return LlmEvaluationObservation.EvaluationSplit.UNSPECIFIED;
-        }
-        try {
-            return LlmEvaluationObservation.EvaluationSplit.valueOf(value.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ex) {
-            return LlmEvaluationObservation.EvaluationSplit.UNSPECIFIED;
-        }
+        String name = normalize(value).toUpperCase(Locale.ROOT);
+        return java.util.Arrays.stream(LlmEvaluationObservation.EvaluationSplit.values())
+            .filter(split -> split.name().equals(name)).findFirst().orElse(LlmEvaluationObservation.EvaluationSplit.UNSPECIFIED);
     }
 
-    private String locationKey(ReviewFindingResult finding) {
-        String path = finding.filePath() == null ? "" : finding.filePath().trim();
-        return path + ":" + (finding.lineNumber() == null ? "" : finding.lineNumber());
+    static List<Integer> fileOrdinals(PullRequestDiff original, PullRequestDiff chunk) {
+        if (chunk == null) return List.of();
+        var paths = original.files().stream().map(PullRequestChangedFile::filename).toList();
+        return chunk.files().stream().map(file -> paths.indexOf(file.filename()) + 1)
+            .filter(index -> index > 0).distinct().limit(10).toList();
     }
 
     private String predictionKey(List<ReviewFindingResult> findings) {
@@ -182,17 +164,10 @@ public class LlmEvaluationPreviewRunner {
         }
     }
 
+    private static final List<String> SEVERITIES = List.of("LOW", "MEDIUM", "HIGH", "CRITICAL");
+
     private int severityRank(String severity) {
-        if (severity == null) {
-            return 0;
-        }
-        return switch (severity.trim().toUpperCase(Locale.ROOT)) {
-            case "CRITICAL" -> 5;
-            case "HIGH" -> 4;
-            case "MEDIUM" -> 3;
-            case "LOW" -> 2;
-            default -> 1;
-        };
+        return SEVERITIES.indexOf(normalize(severity).toUpperCase(Locale.ROOT));
     }
 
     private String normalize(String value) {

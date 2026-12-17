@@ -101,13 +101,17 @@
         <p v-if="activeRun.diagnostics.budgetStop" role="status">
           {{ budgetStopText(activeRun.diagnostics.budgetStop) }}
         </p>
+        <p v-for="summary in sourceSummary(activeRun.diagnostics.samples)" :key="summary">{{ summary }}</p>
         <el-table :data="activeRun.diagnostics.samples" row-key="sampleId" aria-label="逐样本诊断">
           <el-table-column prop="sampleId" label="样本 ID" />
           <el-table-column label="执行状态">
             <template #default="{ row }">{{ sampleStatus(row) }}</template>
           </el-table-column>
           <el-table-column label="标注对比" min-width="200">
-            <template #default="{ row }">{{ diagnosticOutcome(row) }}</template>
+            <template #default="{ row }">
+              {{ diagnosticOutcome(row) }}
+              <div v-if="locationText(row)">{{ locationText(row) }}</div>
+            </template>
           </el-table-column>
           <el-table-column label="模型 / 规则发现" min-width="150">
             <template #default="{ row }">
@@ -225,7 +229,7 @@
 </template>
 
 <script setup lang="ts">
-import { budgetStopText, diagnosticOutcome, findingText, sampleStatus, truncationText } from "../diagnosticOutcome";
+import { budgetStopText, diagnosticOutcome, findingText, locationText, sourceSummary, sampleStatus, truncationText } from "../diagnosticOutcome";
 import { blockerSummary, budgetHint, checkExport } from "../evaluationHistory";
 import LlmEvaluationHistory from "./LlmEvaluationHistory.vue";
 import { reportRate } from "../evaluationRate";

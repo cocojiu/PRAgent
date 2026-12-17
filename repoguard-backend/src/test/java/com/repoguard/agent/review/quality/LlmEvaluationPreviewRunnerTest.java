@@ -19,6 +19,16 @@ import org.junit.jupiter.api.Test;
 class LlmEvaluationPreviewRunnerTest {
 
     @Test
+    void identifiesChunkFilesByOriginalPositionOnly() {
+        var a = new com.repoguard.agent.review.PullRequestChangedFile("a", "modified", 1, 0, "+a");
+        var b = new com.repoguard.agent.review.PullRequestChangedFile("b", "modified", 1, 0, "+b");
+        var original = new com.repoguard.agent.review.PullRequestDiff("o", "r", 1, "h", List.of(a, b));
+        var chunk = new com.repoguard.agent.review.PullRequestDiff("o", "r", 1, "h", List.of(b, b));
+        assertThat(LlmEvaluationPreviewRunner.fileOrdinals(original, chunk)).containsExactly(2);
+        assertThat(LlmEvaluationPreviewRunner.fileOrdinals(original, null)).isEmpty();
+    }
+
+    @Test
     void keepsRawPredictionsAndSeparatesRejectedCandidatesBeforeDisplayLimit() {
         var reviewer = org.mockito.Mockito.mock(LlmPullRequestReviewer.class);
         var runner = new LlmEvaluationPreviewRunner(reviewer);
@@ -32,7 +42,7 @@ class LlmEvaluationPreviewRunnerTest {
             "llm_candidate_precheck_rejected:schema_incomplete", "TYPE", "", List.of(), false, "PRECHECK_REJECTED"));
         var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"), "review-prompt-v5", false);
         for (boolean includeRule : List.of(false, true)) {
-            if (includeRule) rows.add(new ReviewFindingResult("LOW", "RULE", "R", "src/App.java", null, "m", "f"));
+            if (includeRule) rows.add(new ReviewFindingResult("LOW", "RULE", "R", "src/App.java", 2, "m", "f"));
             var result = ReviewResult.completed("HIGH", rows, "openai", "gpt-test", 120, LlmParseStatus.PARSED.code(),
                 "summary", 10, 20, 30, BigDecimal.ONE);
             when(reviewer.reviewForEvaluation(any(), any(), any(), eq("openai"), eq("gpt-test"))).thenReturn(result);
@@ -42,6 +52,14 @@ class LlmEvaluationPreviewRunnerTest {
                 .samples().getFirst();
             assertThat(row.predictedFinding()).isTrue();
             assertThat(row.retainedFinding()).isEqualTo(includeRule);
+            assertThat(row.modelLocationHit()).isNull();
+            var positive = new LlmEvaluationDiagnostics.Trace();
+            var observed = runner.run(sample(true, "src/App.java:2"), "openai", "gpt-test",
+                ReviewDeadline.unlimited(), null, positive);
+            var labeled = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null, observed, positive)
+                .samples().getFirst();
+            assertThat(labeled.ruleLocationHit()).isEqualTo(includeRule);
+            assertThat(labeled.modelLocationHit()).isFalse();
             assertThat(row.excludedModelCount()).isEqualTo(11);
             assertThat(row.findingSignals()).hasSize(10);
             var signal = row.findingSignals().getFirst();

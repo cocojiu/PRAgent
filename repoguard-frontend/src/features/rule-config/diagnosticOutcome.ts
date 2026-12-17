@@ -14,6 +14,39 @@ export function diagnosticOutcome(row: Pick<Sample, "status" | "expectedFinding"
   return predictedFinding ? "误报（预期无，实际有）" : "符合预期（均无发现）";
 }
 
+type Comparison = Pick<Sample, "status" | "expectedFinding" | "modelLocationHit" | "ruleLocationHit"
+  | "llmFindingCount" | "ruleFindingCount" | "excludedModelCount">;
+
+function hasLocations(row: Comparison) {
+  return row.status === "SUCCEEDED" && row.expectedFinding === true
+    && typeof row.modelLocationHit === "boolean" && typeof row.ruleLocationHit === "boolean";
+}
+
+export function locationText(row: Comparison) {
+  if (!hasLocations(row)) return "";
+  return "标注位置 · 模型" + (row.modelLocationHit ? "命中" : "未命中")
+    + " · 规则" + (row.ruleLocationHit ? "命中" : "未命中");
+}
+
+export function sourceSummary(rows: Comparison[]) {
+  const valid = rows.filter(r => r.status === "SUCCEEDED" && typeof r.expectedFinding === "boolean"
+    && r.llmFindingCount != null && r.ruleFindingCount != null && r.excludedModelCount != null);
+  if (!valid.length) return [];
+  const positives = valid.filter(r => r.expectedFinding);
+  const negatives = valid.filter(r => !r.expectedFinding);
+  const located = positives.filter(hasLocations);
+  function ratio(group: Comparison[], matches: (r: Comparison) => boolean) {
+    return group.length ? group.filter(matches).length + "/" + group.length : "—";
+  }
+  return [true, false].map(model => {
+    const found = (r: Comparison) => model
+      ? Number(r.llmFindingCount) > Number(r.excludedModelCount) : Number(r.ruleFindingCount) > 0;
+    return (model ? "模型（排除无效候选后）" : "规则") + " · 正例有发现 " + ratio(positives, found)
+      + " · 命中标注位置 " + ratio(located, r => !!(model ? r.modelLocationHit : r.ruleLocationHit))
+      + " · 负例误报 " + ratio(negatives, found);
+  });
+}
+
 type BudgetStop = NonNullable<NonNullable<LlmEvaluationRun["diagnostics"]>["budgetStop"]>;
 
 export function budgetStopText(stop: BudgetStop) {
@@ -38,8 +71,11 @@ export function truncationText(item: NonNullable<Sample["truncations"]>[number])
     ? " · 第 " + item.chunkIndex + " / " + item.chunkTotal + " 块" : "";
   const lines = item.changedLines == null ? "" : " · 增删 " + item.changedLines + " 行";
   const input = item.promptTokens == null ? "" : " · 输入 " + item.promptTokens;
+  const files = item.fileOrdinals?.length ? " · 涉及文件（最多 10 个）#" + item.fileOrdinals.join("、#") : "";
+  const hint = item.stage === "CHUNK" && item.outputLimit === 1024 && ["length", "max_tokens", "max_output_tokens"].includes(item.reason)
+    ? "。如使用 qwen3.7-plus，可核对预算后单独试用 2,048 Token 分块输出，重新运行会产生费用。" : "";
   return (stages[item.stage] ?? "未知阶段") + chunk + lines + input + " · " + item.reason
-    + " · 返回输出 / 上限 " + (item.completionTokens ?? "未知") + " / " + item.outputLimit + thinking;
+    + " · 返回输出 / 上限 " + (item.completionTokens ?? "未知") + " / " + item.outputLimit + thinking + files + hint;
 }
 
 const labels = new Map(Object.entries({

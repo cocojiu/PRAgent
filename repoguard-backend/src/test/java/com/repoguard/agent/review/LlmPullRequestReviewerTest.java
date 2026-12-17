@@ -829,12 +829,12 @@ class LlmPullRequestReviewerTest {
                     });
                 assertThat(calls).hasValue(1);
                 assertThat(budget.rejection().phase()).isEqualTo("RECONCILE");
-                assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20, 100000, null, null, null));
+                assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20, 100000, null, null, null, List.of()));
                 return;
             }
             var result = reviewer(provider, rules, null, null).reviewForEvaluation(task, diff,
                 ReviewDeadline.unlimited(), "openai", "gpt-test", budget, collectLimits(limits));
-            assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20, 100, null, null, null));
+            assertThat(limits).containsExactly(new Truncation("REVIEW", "length", 1024, null, 20, 100, null, null, null, List.of()));
             assertThat(result.statusDetail()).contains("llmFailureCategories=llm_response_truncated")
                 .doesNotContain("private partial output");
             assertThat(result.findings()).isEmpty();
@@ -919,8 +919,8 @@ class LlmPullRequestReviewerTest {
     }
 
     private LlmPullRequestReviewer.TruncationListener collectLimits(List<Truncation> limits) {
-        return (stage, reason, limit, thinking, output, input, index, total, lines) ->
-            limits.add(new Truncation(stage, reason, limit, thinking, output, input, index, total, lines));
+        return (stage, reason, limit, thinking, output, input, index, total, lines, chunk) ->
+            limits.add(new Truncation(stage, reason, limit, thinking, output, input, index, total, lines, List.of()));
     }
 
     @Test
@@ -952,9 +952,9 @@ class LlmPullRequestReviewerTest {
         sinks.getValue().record(usage, "max_output_tokens", 1200, 600);
         sinks.getValue().record(usage, null, 1200, 600);
         assertThat(limits).containsExactly(
-            new Truncation("CHUNK", "length", 1024, 256, null, 100, 1, 3, 5),
-            new Truncation("CHUNK", "max_tokens", 4096, 1024, null, 100, 2, 3, 13),
-            new Truncation("VERIFICATION", "max_output_tokens", 1200, 600, null, 100, null, null, null));
+            new Truncation("CHUNK", "length", 1024, 256, null, 100, 1, 3, 5, List.of()),
+            new Truncation("CHUNK", "max_tokens", 4096, 1024, null, 100, 2, 3, 13, List.of()),
+            new Truncation("VERIFICATION", "max_output_tokens", 1200, 600, null, 100, null, null, null, List.of()));
     }
 
     private ReviewResult reviewAgainstHttpStatus(int statusCode, String contentType, String responseBody) throws Exception {

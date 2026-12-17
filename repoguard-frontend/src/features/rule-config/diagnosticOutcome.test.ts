@@ -1,5 +1,25 @@
 import { expect, it } from "vitest";
-import { budgetStopText, diagnosticOutcome, findingText, sampleStatus, truncationText } from "./diagnosticOutcome";
+import { budgetStopText, diagnosticOutcome, findingText, locationText, sourceSummary, sampleStatus, truncationText } from "./diagnosticOutcome";
+
+it("separates rule location hits from model coverage and ignores unknown outcomes", () => {
+  const row = { status: "SUCCEEDED", expectedFinding: true, llmFindingCount: 1, ruleFindingCount: 1,
+    excludedModelCount: 0, modelLocationHit: false, ruleLocationHit: true };
+  expect(locationText(row)).toBe("标注位置 · 模型未命中 · 规则命中");
+  expect(sourceSummary([row, { ...row, status: "FAILED" }, { ...row, excludedModelCount: null },
+    { ...row, expectedFinding: false, excludedModelCount: 1 }])).toEqual([
+    "模型（排除无效候选后） · 正例有发现 1/1 · 命中标注位置 0/1 · 负例误报 0/1",
+    "规则 · 正例有发现 1/1 · 命中标注位置 1/1 · 负例误报 1/1"
+  ]);
+  expect(sourceSummary([{ ...row, status: "FAILED" }])).toEqual([]);
+  expect(locationText({ ...row, modelLocationHit: null })).toBe("");
+});
+
+it("shows file ordinals and suggests a manual output trial only for eligible limits", () => {
+  const item = { stage: "CHUNK", reason: "length", outputLimit: 1024, fileOrdinals: [2, 5] };
+  expect(truncationText(item)).toContain("#2、#5");
+  expect(truncationText(item)).toContain("试用");
+  expect(truncationText({ ...item, outputLimit: 2048 })).not.toContain("试用");
+});
 
 it.each([
   [true, true, "命中"], [true, false, "漏报"], [false, true, "误报"], [false, false, "符合预期"]
@@ -36,7 +56,7 @@ it("labels output caps by stage without treating missing counts as zero", () => 
   const item = { stage: "VERIFICATION", reason: "length", outputLimit: 1200, thinkingBudget: 600 };
   expect(truncationText({ ...item, stage: "CHUNK", chunkIndex: 2, chunkTotal: 3,
     promptTokens: 5080, changedLines: 13, completionTokens: 1027, outputLimit: 1024, thinkingBudget: 256 }))
-    .toBe("分块审查 · 第 2 / 3 块 · 增删 13 行 · 输入 5080 · length · 返回输出 / 上限 1027 / 1024，思考预算 256");
+    .toContain("分块审查 · 第 2 / 3 块 · 增删 13 行 · 输入 5080 · length · 返回输出 / 上限 1027 / 1024，思考预算 256");
   expect(truncationText(item)).toBe("高风险复核 · length · 返回输出 / 上限 未知 / 1200，思考预算 600");
   expect(truncationText({ ...item, stage: "REVIEW", completionTokens: 0 })).toContain("主审 · length · 返回输出 / 上限 0 /");
   expect(truncationText({ ...item, stage: "CHUNK", thinkingBudget: null })).toBe("分块审查 · length · 返回输出 / 上限 未知 / 1200");
