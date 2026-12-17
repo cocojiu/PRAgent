@@ -12,6 +12,35 @@ class LlmReviewQualityScorerTest {
     private final LlmReviewQualityScorer scorer = new LlmReviewQualityScorer();
 
     @Test
+    void requiresCompleteEvidenceForAnchoredLowObservationsWithoutEscalatingThem() {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var parser = new LlmReviewResultParser(mapper, new LlmReviewJsonExtractor(),
+            new LlmReviewSchemaRepairer(mapper), new LlmReviewFindingMapper(), new LlmReviewParseFailureSummarizer());
+        String path = "src/retry.ts";
+        var input = new PullRequestDiff("offline", "retry", 1, List.of(
+            new PullRequestChangedFile(path, "modified", 1, 0, "@@ -38,0 +39 @@\n+await retryReview(task.id);")));
+        var item = mapper.createObjectNode().put("filePath", path).put("lineNumber", 39)
+            .put("severity", "LOW").put("confidence", "MEDIUM").put("reviewDimension", "CORRECTNESS")
+            .put("message", "Stale retry").put("recommendation", "Recheck after confirmation")
+            .put("issueType", "STALE_REQUEST").put("preconditions", "Filter changes during confirmation")
+            .put("evidence", "Retry uses the original task after confirmation").put("impact", "Old task is queued");
+        for (String missing : List.of("none", "evidence", "impact", "preconditions", "issueType")) {
+            var candidate = item.deepCopy();
+            candidate.remove(missing);
+            var root = mapper.createObjectNode().put("riskLevel", "LOW");
+            root.putArray("findings").add(candidate);
+            var scored = scorer.score(parser.parse(root.toString()), input).findings().getFirst();
+            assertThat(scored.lineNumber()).isEqualTo(39);
+            assertThat(scored.enforcementMode()).isEqualTo("OBSERVE");
+            assertThat(scored.isBlocking()).isFalse();
+            boolean complete = missing.equals("none");
+            assertThat(scored.verificationStatus()).as(missing).isEqualTo(complete ? "NOT_REQUIRED" : "PRECHECK_REJECTED");
+            assertThat(scored.policyReason()).isEqualTo(complete ? "llm_observation_only"
+                : "llm_candidate_precheck_rejected:schema_incomplete");
+        }
+    }
+
+    @Test
     void countsOnlyTargetLinesAndKeepsAllSegmentsForTheSameFile() {
         String file = "src/main/java/com/example/AdminController.java";
         var diff = new PullRequestDiff("octocat", "Hello-World", 1, List.of(
