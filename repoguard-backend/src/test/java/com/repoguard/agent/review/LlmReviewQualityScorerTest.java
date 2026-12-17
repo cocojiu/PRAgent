@@ -11,6 +11,33 @@ class LlmReviewQualityScorerTest {
 
     private final LlmReviewQualityScorer scorer = new LlmReviewQualityScorer();
 
+    private ReviewFindingResult scoreAnchor(String severity, String line, String evidence) {
+        var file = new PullRequestChangedFile("ui.ts", "modified", 3, 0,
+            "@@ -146,0 +147,3 @@\n+  format: formatKiB\n+" + line + "\n+  {");
+        var candidate = new ReviewFindingResult(severity, "LLM", null, "ui.ts", 148,
+            "Unexpected closing delimiter", "Correct the object boundary", "MEDIUM", evidence,
+            "Build fails", "", false, "CORRECTNESS", "OBSERVE", "", "SYNTAX", "During build", List.of(), false, "NOT_REQUIRED");
+        return scorer.score(ReviewResult.completed(severity, List.of(candidate)),
+            new PullRequestDiff("offline", "ui", 1, List.of(file))).findings().getFirst();
+    }
+
+    @Test
+    void keepsWeakObservationCoordinatesButRequiresCorroboration() {
+        for (String line : List.of("  },", "", "  ", "])", "  )")) {
+            var weak = scoreAnchor("LOW", line, "Unrelated code in a different object");
+            assertThat(weak.lineNumber()).isEqualTo(148);
+            assertThat(weak.policyReason()).isEqualTo("llm_candidate_precheck_rejected:weak_anchor");
+            assertThat(weak.verificationStatus()).isEqualTo("PRECHECK_REJECTED");
+            assertThat(weak.enforcementMode()).isEqualTo("OBSERVE");
+            assertThat(weak.isBlocking()).isFalse();
+        }
+        assertThat(scoreAnchor("LOW", "},", "Check formatKiB").verificationStatus()).isEqualTo("PRECHECK_REJECTED");
+        assertThat(scoreAnchor("LOW", "},", "Extra } after format: formatKiB").verificationStatus()).isEqualTo("NOT_REQUIRED");
+        assertThat(scoreAnchor("LOW", "catch (Exception ex) {", "Catch masks failures").verificationStatus()).isEqualTo("NOT_REQUIRED");
+        assertThat(scoreAnchor("MEDIUM", "}", "Closing brace breaks parsing").verificationStatus()).isEqualTo("PENDING");
+        assertThat(scoreAnchor("HIGH", "}", "Closing brace breaks parsing").verificationStatus()).isEqualTo("PENDING");
+    }
+
     @Test
     void requiresCompleteEvidenceForAnchoredLowObservationsWithoutEscalatingThem() {
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
