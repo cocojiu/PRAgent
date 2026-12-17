@@ -53,7 +53,12 @@ public record LlmEvaluationRunDto(
     }
 
     public record Truncation(String stage, String reason, int outputLimit, Integer thinkingBudget,
-        Integer completionTokens, Integer promptTokens, Integer chunkIndex, Integer chunkTotal, Integer changedLines) { }
+        Integer completionTokens, Integer promptTokens, Integer chunkIndex, Integer chunkTotal, Integer changedLines,
+        java.util.List<Integer> fileOrdinals) {
+        public Truncation {
+            fileOrdinals = fileOrdinals == null ? java.util.List.of() : java.util.List.copyOf(fileOrdinals);
+        }
+    }
 
     public record FindingSignal(String source, String dimension, String severity, String confidence,
         String verification, Integer fileOrdinal, Integer lineNumber, String anchorReason, Integer reportedLine) { }
@@ -62,7 +67,8 @@ public record LlmEvaluationRunDto(
         long totalTokens, BigDecimal estimatedCost, String usageSource, String costSource,
         LlmUsageCostSnapshot costSnapshot, Boolean expectedFinding, Boolean predictedFinding,
         Long ruleFindingCount, Long llmFindingCount, java.util.List<Truncation> truncations,
-        java.util.List<FindingSignal> findingSignals, Integer excludedModelCount, Boolean retainedFinding) {
+        java.util.List<FindingSignal> findingSignals, Integer excludedModelCount, Boolean retainedFinding,
+        Boolean modelLocationHit, Boolean ruleLocationHit) {
         public SampleDiagnostic {
             findingSignals = findingSignals == null ? null : java.util.List.copyOf(findingSignals);
             truncations = truncations == null ? java.util.List.of() : java.util.List.copyOf(truncations);
@@ -71,7 +77,7 @@ public record LlmEvaluationRunDto(
             long totalTokens, BigDecimal estimatedCost, String usageSource, String costSource,
             LlmUsageCostSnapshot costSnapshot) {
             this(sampleId, status, failureCode, totalTokens, estimatedCost, usageSource, costSource,
-                costSnapshot, null, null, null, null, null, null, null, null);
+                costSnapshot, null, null, null, null, null, null, null, null, null, null);
         }
 
         public SampleDiagnostic(String sampleId, String status, String failureCode,

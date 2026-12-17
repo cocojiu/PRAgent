@@ -74,7 +74,7 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
             if (limits != null && reason != null)
                 limits.record(stage, reason, limit, thinking, usage.completionTokens(), usage.promptTokens(),
                     chunk == null ? null : chunk.index(), chunk == null ? null : chunk.total(),
-                    chunk == null ? null : chunk.additions() + chunk.deletions());
+                    chunk == null ? null : chunk.additions() + chunk.deletions(), chunk == null ? null : chunk.diff());
         };
     }
 

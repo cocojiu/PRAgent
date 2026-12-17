@@ -143,11 +143,14 @@ export interface LlmEvaluationRun {
         chunkIndex?: number | null;
         chunkTotal?: number | null;
         changedLines?: number | null;
+        fileOrdinals?: number[] | null;
       }[] | null;
       expectedFinding?: boolean | null;
       predictedFinding?: boolean | null;
       excludedModelCount?: number | null;
       retainedFinding?: boolean | null;
+      modelLocationHit?: boolean | null;
+      ruleLocationHit?: boolean | null;
       ruleFindingCount?: number | null;
       llmFindingCount?: number | null;
       status: string;

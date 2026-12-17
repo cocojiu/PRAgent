@@ -23,6 +23,14 @@ final class LlmEvaluationDiagnostics {
         private List<FindingSignal> signals;
         private Integer excludedModelCount;
         private Boolean retainedFinding;
+        private Boolean modelLocationHit;
+        private Boolean ruleLocationHit;
+
+        private static boolean excluded(ReviewFindingResult row) {
+            return row.lineNumber() == null || row.lineNumber() <= 0
+                || "PRECHECK_REJECTED".equalsIgnoreCase(row.verificationStatus())
+                || "REJECTED".equalsIgnoreCase(row.verificationStatus());
+        }
         private static final java.util.regex.Pattern ANCHOR = java.util.regex.Pattern.compile(
             "llm_(?:candidate_precheck_rejected|observation_only):(missing|invalid|file_not_in_diff|not_changed_line|schema_incomplete)(?::([0-9]{1,10}))?");
         final boolean compact, extended;
@@ -38,9 +46,14 @@ final class LlmEvaluationDiagnostics {
             var paths = sample.files().stream().map(file -> file.filename()).toList();
             // Count before limiting the display. Keep raw predictions for historical and release metrics.
             excludedModelCount = (int) findings.stream().filter(row -> "LLM".equalsIgnoreCase(row.source()))
-                .filter(row -> row.lineNumber() == null || row.lineNumber() <= 0
-                    || "PRECHECK_REJECTED".equalsIgnoreCase(row.verificationStatus())
-                    || "REJECTED".equalsIgnoreCase(row.verificationStatus())).count();
+                .filter(Trace::excluded).count();
+            String expected = sample.expectedLocationKey();
+            if (sample.expectedFinding() && expected != null && !expected.isBlank()) {
+                var matches = findings.stream().filter(row -> row.lineNumber() != null && row.lineNumber() > 0
+                    && LlmEvaluationPreviewRunner.locationKey(row).equalsIgnoreCase(expected.trim())).toList();
+                modelLocationHit = matches.stream().anyMatch(row -> "LLM".equalsIgnoreCase(row.source()) && !excluded(row));
+                ruleLocationHit = matches.stream().anyMatch(row -> "RULE".equalsIgnoreCase(row.source()));
+            }
             retainedFinding = findings.size() > excludedModelCount;
             signals = findings.stream().limit(10).map(row -> {
                 int index = row.filePath() == null ? -1 : paths.indexOf(row.filePath());
@@ -124,7 +137,8 @@ final class LlmEvaluationDiagnostics {
             evaluated ? observation.predictedFinding() : null,
             evaluated ? observation.ruleFindingCount() : null,
             evaluated ? observation.llmFindingCount() : null, trace.limits, evaluated ? trace.signals : null,
-            evaluated ? trace.excludedModelCount : null, evaluated ? trace.retainedFinding : null);
+            evaluated ? trace.excludedModelCount : null, evaluated ? trace.retainedFinding : null,
+            evaluated ? trace.modelLocationHit : null, evaluated ? trace.ruleLocationHit : null);
         return replace(value, next);
     }
 

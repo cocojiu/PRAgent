@@ -71,8 +71,9 @@ public class LlmEvaluationPreviewRunner {
         ReviewResult result = budget == null
             ? reviewer.reviewForEvaluation(task, diff, deadline, provider, model)
             : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace != null && trace.compact, trace != null && trace.extended, trace == null ? null :
-                (stage, reason, limit, thinking, output, input, index, total, lines) -> trace.accept(
-                    new Truncation(stage, reason, limit, thinking, output, input, index, total, lines)));
+                (stage, reason, limit, thinking, output, input, index, total, lines, chunk) -> trace.accept(
+                    new Truncation(stage, reason, limit, thinking, output, input, index, total, lines,
+                        fileOrdinals(diff, chunk))));
         if (trace != null && result.findings() != null) trace.capture(sample, result.findings());
         return observation(sample, result);
     }
@@ -147,7 +148,14 @@ public class LlmEvaluationPreviewRunner {
         }
     }
 
-    private String locationKey(ReviewFindingResult finding) {
+    static List<Integer> fileOrdinals(PullRequestDiff original, PullRequestDiff chunk) {
+        if (chunk == null) return List.of();
+        var paths = original.files().stream().map(PullRequestChangedFile::filename).toList();
+        return chunk.files().stream().map(file -> paths.indexOf(file.filename()) + 1)
+            .filter(index -> index > 0).distinct().limit(10).toList();
+    }
+
+    static String locationKey(ReviewFindingResult finding) {
         String path = finding.filePath() == null ? "" : finding.filePath().trim();
         return path + ":" + (finding.lineNumber() == null ? "" : finding.lineNumber());
     }
