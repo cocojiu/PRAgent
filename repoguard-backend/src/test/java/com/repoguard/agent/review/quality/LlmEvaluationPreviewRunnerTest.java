@@ -40,6 +40,9 @@ class LlmEvaluationPreviewRunnerTest {
         rows.set(2, new ReviewFindingResult("MEDIUM", "LLM", null, "src/App.java", 2,
             "message", "fix", "MEDIUM", "", "", "", false, "DATA", "OBSERVE",
             "llm_candidate_precheck_rejected:schema_incomplete", "TYPE", "", List.of(), false, "PRECHECK_REJECTED"));
+        rows.set(3, new ReviewFindingResult("LOW", "LLM", null, "src/App.java", 2,
+            "message", "fix", "MEDIUM", "", "", "", false, "DATA", "OBSERVE",
+            "llm_candidate_precheck_rejected:weak_anchor", "TYPE", "", List.of(), false, "PRECHECK_REJECTED"));
         var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"), "review-prompt-v5", false);
         for (boolean includeRule : List.of(false, true)) {
             if (includeRule) rows.add(new ReviewFindingResult("LOW", "RULE", "R", "src/App.java", 2, "m", "f"));
@@ -67,8 +70,28 @@ class LlmEvaluationPreviewRunnerTest {
             assertThat(signal.reportedLine()).isEqualTo(42);
             assertThat(signal.lineNumber()).isNull();
             assertThat(row.findingSignals().get(2).anchorReason()).isEqualTo("schema_incomplete");
+            assertThat(row.findingSignals().get(3).anchorReason()).isEqualTo("weak_anchor");
+            assertThat(row.findingSignals().get(3).lineNumber()).isEqualTo(2);
             assertThat(row.findingSignals().get(2).lineNumber()).isEqualTo(2);
         }
+    }
+
+    @Test
+    void creditsModelAloneWhenItLocatesTheLabeledCatch() {
+        var reviewer = org.mockito.Mockito.mock(LlmPullRequestReviewer.class);
+        var sample = sample(true, "src/App.java:38");
+        var finding = new ReviewFindingResult("MEDIUM", "LLM", "CATCH", "src/App.java", 38, "Broad catch", "Limit scope");
+        var result = ReviewResult.completed("MEDIUM", List.of(finding), "openai", "gpt-test", 120,
+            LlmParseStatus.PARSED.code(), "summary", 10, 20, 30, BigDecimal.ONE);
+        when(reviewer.reviewForEvaluation(any(), any(), any(), eq("openai"), eq("gpt-test"))).thenReturn(result);
+        var trace = new LlmEvaluationDiagnostics.Trace();
+        var observed = new LlmEvaluationPreviewRunner(reviewer).run(sample, "openai", "gpt-test",
+            ReviewDeadline.unlimited(), null, trace);
+        var initial = LlmEvaluationDiagnostics.initialize(List.of("case-1"), "review-prompt-v5", false);
+        var row = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null, observed, trace).samples().getFirst();
+        assertThat(row.modelLocationHit()).isTrue();
+        assertThat(row.ruleLocationHit()).isFalse();
+        assertThat(row.retainedFinding()).isTrue();
     }
 
     @Test

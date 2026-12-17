@@ -88,7 +88,8 @@ const labels = new Map(Object.entries({
 
 const anchorReasons = new Map(Object.entries({
   missing: "未提供可用行号", invalid: "行号无效", file_not_in_diff: "文件不在补丁中",
-  not_changed_line: "未匹配新增行", schema_incomplete: "候选必填信息不完整"
+  not_changed_line: "未匹配新增行", schema_incomplete: "候选必填信息不完整",
+  weak_anchor: "空行或纯分隔符，缺少相邻新增代码引用，待人工核对"
 }));
 
 type Signal = NonNullable<Sample["findingSignals"]>[number];

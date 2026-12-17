@@ -37,7 +37,7 @@ final class LlmEvaluationDiagnostics {
                 || "REJECTED".equalsIgnoreCase(row.verificationStatus());
         }
         private static final java.util.regex.Pattern ANCHOR = java.util.regex.Pattern.compile(
-            "llm_(?:candidate_precheck_rejected|observation_only):(missing|invalid|file_not_in_diff|not_changed_line|schema_incomplete)(?::([0-9]{1,10}))?");
+            "llm_(?:candidate_precheck_rejected|observation_only):(missing|invalid|file_not_in_diff|not_changed_line|schema_incomplete|weak_anchor)(?::([0-9]{1,10}))?");
         final boolean compact, extended;
         Trace() { this(null); }
         Trace(Diagnostics run) {

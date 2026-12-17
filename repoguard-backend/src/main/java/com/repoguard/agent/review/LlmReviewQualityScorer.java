@@ -2,11 +2,9 @@ package com.repoguard.agent.review;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -63,7 +61,7 @@ class LlmReviewQualityScorer {
         DiffLineIndex diffLineIndex,
         LlmReviewContext promptContext
     ) {
-        Set<Integer> addedLines = diffLineIndex.addedLinesByFile().get(normalizePath(finding.filePath()));
+        Map<Integer, String> addedLines = diffLineIndex.addedLinesByFile().get(normalizePath(finding.filePath()));
         boolean fileExists = addedLines != null;
         LineCheck lineCheck = checkLine(finding.lineNumber(), addedLines);
         boolean schemaComplete = completeCandidateSchema(finding);
@@ -87,16 +85,17 @@ class LlmReviewQualityScorer {
             && !contextUnavailable;
         String severity = effectiveSeverity(finding.severity(), strongEvidence);
         boolean verificationPending = verificationCandidate && lineCheck.validAddedLine() && schemaComplete;
-        boolean incompleteObservation = "LOW".equalsIgnoreCase(finding.severity())
-            && lineCheck.validAddedLine() && !schemaComplete;
-        boolean precheckRejected = !verificationPending && (verificationCandidate || incompleteObservation);
+        boolean lowObservation = !verificationCandidate && "LOW".equalsIgnoreCase(finding.severity()) && lineCheck.validAddedLine();
+        boolean weakAnchor = lowObservation && schemaComplete && lacksAnchorEvidence(finding, addedLines);
+        boolean precheckRejected = !verificationPending && (verificationCandidate || lowObservation && (!schemaComplete || weakAnchor));
         String enforcementMode = verificationPending
             ? EnforcementMode.COMMENT.name()
             : EnforcementMode.OBSERVE.name();
         String policyReason = verificationPending
             ? "llm_candidate_requires_adversarial_verification"
             : precheckRejected
-                ? "llm_candidate_precheck_rejected:" + (lineCheck.validAddedLine() ? "schema_incomplete" : lineCheck.reason())
+                ? "llm_candidate_precheck_rejected:" + (weakAnchor ? "weak_anchor"
+                    : lineCheck.validAddedLine() ? "schema_incomplete" : lineCheck.reason())
                 : "llm_observation_only";
         if (!lineCheck.validAddedLine()) {
             if (!verificationCandidate) policyReason += ":" + lineCheck.reason();
@@ -174,34 +173,35 @@ class LlmReviewQualityScorer {
         };
     }
 
-    private LineCheck checkLine(Integer line, Set<Integer> addedLines) {
+    private LineCheck checkLine(Integer line, Map<Integer, String> addedLines) {
         if (line == null) return new LineCheck(false, "missing");
         if (line < 1) return new LineCheck(false, "invalid");
         if (addedLines == null) return new LineCheck(false, "file_not_in_diff");
-        return addedLines.contains(line)
+        return addedLines.containsKey(line)
             ? new LineCheck(true, "added_line")
             : new LineCheck(false, "not_changed_line");
     }
 
+    private static final Pattern DELIMITERS = Pattern.compile("[\\s{}(),\\[\\]]*");
+
+    private boolean lacksAnchorEvidence(ReviewFindingResult finding, Map<Integer, String> additions) {
+        int line = finding.lineNumber();
+        if (!DELIMITERS.matcher(additions.get(line).substring(1).strip()).matches()) return false;
+        for (int neighbor : new int[] {line - 1, line + 1}) {
+            String code = additions.getOrDefault(neighbor, "+").substring(1).strip();
+            if (code.startsWith("//") || code.startsWith("/*") || code.startsWith("#")) continue;
+            if (code.length() >= 4 && code.chars().anyMatch(Character::isLetterOrDigit)
+                && finding.evidence().contains(code)) return false;
+        }
+        return true;
+    }
+
     private int qualityScore(ReviewFindingResult finding, boolean fileExists, LineCheck lineCheck) {
-        int score = 0;
-        if (fileExists) {
-            score += 30;
-        }
-        if (lineCheck.validAddedLine()) {
-            score += 30;
-        } else if ("missing".equals(lineCheck.reason())) {
-            score += 10;
-        }
-        if (hasSubstantiveText(finding.message())) {
-            score += 20;
-        }
-        if (hasSubstantiveText(finding.recommendation())) {
-            score += 15;
-        }
-        if (StringUtils.hasText(finding.evidence())) {
-            score += 5;
-        }
+        int score = fileExists ? 30 : 0;
+        score += lineCheck.validAddedLine() ? 30 : "missing".equals(lineCheck.reason()) ? 10 : 0;
+        if (hasSubstantiveText(finding.message())) score += 20;
+        if (hasSubstantiveText(finding.recommendation())) score += 15;
+        if (StringUtils.hasText(finding.evidence())) score += 5;
         return Math.min(100, score);
     }
 
@@ -248,22 +248,18 @@ class LlmReviewQualityScorer {
     private record LineCheck(boolean validAddedLine, String reason) {
     }
 
-    private record DiffLineIndex(Map<String, Set<Integer>> addedLinesByFile) {
+    private record DiffLineIndex(Map<String, Map<Integer, String>> addedLinesByFile) {
         static DiffLineIndex from(PullRequestDiff diff) {
-            Map<String, Set<Integer>> addedLinesByFile = new LinkedHashMap<>();
-            List<PullRequestChangedFile> files = diff == null || diff.files() == null ? List.of() : diff.files();
-            for (PullRequestChangedFile file : files) {
-                addedLinesByFile.computeIfAbsent(normalizePath(file.filename()), key -> new LinkedHashSet<>())
-                    .addAll(parseAddedLines(file.patch()));
+            Map<String, Map<Integer, String>> files = new LinkedHashMap<>();
+            if (diff == null) return new DiffLineIndex(files);
+            for (PullRequestChangedFile file : diff.files()) {
+                parseAddedLines(file.patch(), files.computeIfAbsent(normalizePath(file.filename()), key -> new LinkedHashMap<>()));
             }
-            return new DiffLineIndex(addedLinesByFile);
+            return new DiffLineIndex(files);
         }
 
-        private static Set<Integer> parseAddedLines(String patch) {
-            Set<Integer> addedLines = new LinkedHashSet<>();
-            if (!StringUtils.hasText(patch)) {
-                return addedLines;
-            }
+        private static void parseAddedLines(String patch, Map<Integer, String> addedLines) {
+            if (!StringUtils.hasText(patch)) return;
             Integer newLine = null;
             for (String line : patch.split("\\R")) {
                 Matcher matcher = HUNK_HEADER.matcher(line);
@@ -279,14 +275,12 @@ class LlmReviewQualityScorer {
                     continue;
                 }
                 if (line.startsWith("+")) {
-                    addedLines.add(newLine);
-                    newLine++;
+                    addedLines.put(newLine++, line);
                 } else if (line.startsWith(" ")) {
                     // Only context and additions advance the target side of a unified diff.
                     newLine++;
                 }
             }
-            return addedLines;
         }
     }
 }

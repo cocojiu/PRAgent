@@ -83,6 +83,9 @@ it("marks rejected coordinates and only renders known reasons", () => {
     verification: "PRECHECK_REJECTED", reportedLine: 42, anchorReason: "not_changed_line" };
   expect(findingText(item)).toContain("模型原报第 42 行（未验证） · 未匹配新增行");
   expect(findingText({ ...item, anchorReason: "secret" })).not.toContain("secret");
+  expect(findingText({ ...item, anchorReason: "weak_anchor", lineNumber: 148 },
+    { status: "SUCCEEDED", retainedFinding: false })).toContain("已排除 · 模型");
+  expect(findingText({ ...item, anchorReason: "weak_anchor", lineNumber: 148 })).toContain("第 148 行 · 空行或纯分隔符");
   expect(findingText({ ...item, anchorReason: "schema_incomplete", lineNumber: 7 })).toContain("第 7 行 · 候选必填信息不完整");
 });
 
