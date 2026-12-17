@@ -18,6 +18,11 @@ import java.util.stream.Collectors;
 final class LlmEvaluationDiagnostics {
     private LlmEvaluationDiagnostics() { }
 
+    static String locationKey(ReviewFindingResult finding) {
+        String path = finding.filePath() == null ? "" : finding.filePath().trim();
+        return path + ":" + (finding.lineNumber() == null ? "" : finding.lineNumber());
+    }
+
     static final class Trace implements java.util.function.Consumer<Truncation> {
         final List<Truncation> limits = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         private List<FindingSignal> signals;
@@ -50,7 +55,7 @@ final class LlmEvaluationDiagnostics {
             String expected = sample.expectedLocationKey();
             if (sample.expectedFinding() && expected != null && !expected.isBlank()) {
                 var matches = findings.stream().filter(row -> row.lineNumber() != null && row.lineNumber() > 0
-                    && LlmEvaluationPreviewRunner.locationKey(row).equalsIgnoreCase(expected.trim())).toList();
+                    && locationKey(row).equalsIgnoreCase(expected.trim())).toList();
                 modelLocationHit = matches.stream().anyMatch(row -> "LLM".equalsIgnoreCase(row.source()) && !excluded(row));
                 ruleLocationHit = matches.stream().anyMatch(row -> "RULE".equalsIgnoreCase(row.source()));
             }
