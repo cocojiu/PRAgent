@@ -87,12 +87,15 @@ class LlmReviewQualityScorer {
             && !contextUnavailable;
         String severity = effectiveSeverity(finding.severity(), strongEvidence);
         boolean verificationPending = verificationCandidate && lineCheck.validAddedLine() && schemaComplete;
+        boolean incompleteObservation = "LOW".equalsIgnoreCase(finding.severity())
+            && lineCheck.validAddedLine() && !schemaComplete;
+        boolean precheckRejected = !verificationPending && (verificationCandidate || incompleteObservation);
         String enforcementMode = verificationPending
             ? EnforcementMode.COMMENT.name()
             : EnforcementMode.OBSERVE.name();
         String policyReason = verificationPending
             ? "llm_candidate_requires_adversarial_verification"
-            : verificationCandidate
+            : precheckRejected
                 ? "llm_candidate_precheck_rejected:" + (lineCheck.validAddedLine() ? "schema_incomplete" : lineCheck.reason())
                 : "llm_observation_only";
         if (!lineCheck.validAddedLine()) {
@@ -101,7 +104,7 @@ class LlmReviewQualityScorer {
         }
         String verificationStatus = verificationPending
             ? LlmVerificationStatus.PENDING.name()
-            : verificationCandidate
+            : precheckRejected
                 ? LlmVerificationStatus.PRECHECK_REJECTED.name()
                 : LlmVerificationStatus.NOT_REQUIRED.name();
 
