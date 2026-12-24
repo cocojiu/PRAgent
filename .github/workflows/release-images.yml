@@ -33,6 +33,11 @@ on:
         required: false
         default: false
         type: boolean
+      install_blind_inputs:
+        description: Install the reviewed eight blind samples in a new directory after main deployment
+        required: false
+        default: false
+        type: boolean
       frontend_progress_stream:
         description: Build the opt-in SSE frontend variant; backend activation is separate
         required: false
@@ -927,3 +932,38 @@ jobs:
              MIGRATE_LEGACY_SECRET_FILES='${MIGRATE_LEGACY_SECRET_FILES}' \
              INITIALIZE_MISSING_ENCRYPTION_SALT='${INITIALIZE_MISSING_ENCRYPTION_SALT}' \
              sh scripts/deploy-prod.sh"
+
+      - name: Install approved blind diagnostic inputs
+        if: ${{ inputs.install_blind_inputs && github.ref == 'refs/heads/main' && !inputs.deploy_existing_tag }}
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/behavior-blind"
+          node scripts/package-blind-inputs.mjs "$package" "$GITHUB_SHA"
+          directory="behavior-blind-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          remote=$(cat <<'REMOTE'
+          set -eu
+          volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/repoguard/evaluation-data"}}{{if not .RW}}{{.Name}}{{end}}{{end}}{{end}}' repoguard-backend)
+          test -n "$volume"
+          image=$(docker inspect -f '{{.Image}}' repoguard-backend)
+          docker run --rm -i --pull=never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user 0:0 --mount "type=volume,source=$volume,target=/data,volume-nocopy" \
+            --entrypoint /bin/sh "$image" -ec '
+              mkdir -m 755 "/data/$1"
+              cd "/data/$1"
+              tar -xf -
+              sha256sum -c SHA256SUMS
+            ' sh "$directory"
+          REMOTE
+          )
+          cd "$package"
+          chmod 644 case-*.json manifest.json
+          sha256sum case-*.json manifest.json > SHA256SUMS
+          tar --owner=0 --group=0 -cf - case-*.json SHA256SUMS manifest.json | \
+            timeout 120s ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+              -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" "${DEPLOY_USER}@${DEPLOY_HOST}" "directory=$directory; $remote"
+          echo "Installed blind diagnostic directory: $directory"
