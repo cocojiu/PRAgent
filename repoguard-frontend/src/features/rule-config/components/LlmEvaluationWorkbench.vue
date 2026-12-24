@@ -117,6 +117,7 @@
           <el-table-column label="模型 / 规则发现" min-width="150">
             <template #default="{ row }">
               {{ row.llmFindingCount ?? "—" }} / {{ row.ruleFindingCount ?? "—" }}
+              <div v-if="candidateFlow(row)">{{ candidateFlow(row) }}</div>
               <span v-if="row.excludedModelCount">（模型候选中排除 {{ row.excludedModelCount }} 条）</span>
               <span v-if="row.predictedFinding && !row.findingSignals?.length">（未记录详情）</span>
             </template>
@@ -142,7 +143,7 @@
         <template v-for="sample in activeRun.diagnostics.samples" :key="sample.sampleId">
           <details v-if="sample.findingSignals?.length">
             <summary>{{ sample.sampleId }} · 发现详情（{{ sample.findingSignals.length }} 条，最多展示前 10 条）</summary>
-            <p>文件序号从 1 开始，按受控样本中的文件顺序排列。数量与详情保留原始发现。计入标注对比仅表示该候选参与样本判定，不能证明缺陷成立。单条发现需对照原始改动复核。</p>
+            <p>文件序号从 1 开始，按受控样本中的文件顺序排列。数量与详情保留原始发现。计入标注对比仅表示该候选参与样本判定，不能证明缺陷成立。单条发现需对照原始改动复核。问题与触发条件线索按关键词归类，证据行仅供核对，不改变评分。</p>
             <ol>
               <li v-for="(item, index) in sample.findingSignals" :key="index">{{ findingText(item, sample) }}</li>
             </ol>
@@ -230,7 +231,7 @@
 </template>
 
 <script setup lang="ts">
-import { budgetStopText, diagnosticOutcome, findingText, locationText, sourceSummary, sampleStatus, truncationText } from "../diagnosticOutcome";
+import { budgetStopText, candidateFlow, diagnosticOutcome, findingText, locationText, sourceSummary, sampleStatus, truncationText } from "../diagnosticOutcome";
 import { blockerSummary, budgetHint, checkExport } from "../evaluationHistory";
 import LlmEvaluationHistory from "./LlmEvaluationHistory.vue";
 import { reportRate } from "../evaluationRate";

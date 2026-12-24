@@ -74,6 +74,15 @@ class LlmChunkReviewAggregator {
         );
     }
 
+    LlmHighRiskVerificationOutcome scoreAndVerify(ReviewPipelineContext context, PullRequestDiff slice,
+        PullRequestDiff fullDiff, ReviewResult raw, ReviewBudget budget) {
+        var scored = qualityScorer.score(raw, slice, context.promptContext());
+        var verified = verificationService.verify(context, fullDiff, scored, budget);
+        context.llmReviewCaller().recordCandidates(raw.findings() == null ? 0 : raw.findings().size(),
+            scored.findings().size(), verified.review().findings().size());
+        return verified;
+    }
+
     ReviewResult aggregate(
         ReviewPipelineContext context,
         PullRequestDiff fullDiff,
@@ -120,17 +129,8 @@ class LlmChunkReviewAggregator {
                     context.promptContext(),
                     budget::remainingNanos
                 );
-                ReviewResult parsed = qualityScorer.score(
-                    reviewResultParser.parse(callResult.content()),
-                    chunk.diff(),
-                    context.promptContext()
-                );
-                LlmHighRiskVerificationOutcome verified = verificationService.verify(
-                    context,
-                    fullDiff,
-                    parsed,
-                    budget
-                );
+                var verified = scoreAndVerify(context, chunk.diff(), fullDiff,
+                    reviewResultParser.parse(callResult.content()), budget);
                 return LlmChunkReviewOutcome.llm(
                     verified.review(),
                     LlmCallResult.combine(callResult, verified.verificationUsage()),

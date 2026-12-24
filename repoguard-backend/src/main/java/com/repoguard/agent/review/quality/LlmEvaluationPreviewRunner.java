@@ -67,9 +67,16 @@ public class LlmEvaluationPreviewRunner {
         ReviewResult result = budget == null
             ? reviewer.reviewForEvaluation(task, diff, deadline, provider, model)
             : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace != null && trace.compact, trace != null && trace.extended, trace == null ? null :
-                (stage, reason, limit, thinking, output, input, index, total, lines, chunk) -> trace.accept(
-                    new Truncation(stage, reason, limit, thinking, output, input, index, total, lines,
-                        fileOrdinals(diff, chunk))));
+                new LlmPullRequestReviewer.TruncationListener() {
+                    @Override public void candidates(int parsed, int scored, int verified) {
+                        trace.count(parsed, scored, verified);
+                    }
+                    @Override public void record(String stage, String reason, int limit, Integer thinking, Integer output,
+                        Integer input, Integer index, Integer total, Integer lines, PullRequestDiff chunk) {
+                        trace.accept(new Truncation(stage, reason, limit, thinking, output, input, index, total, lines,
+                            fileOrdinals(diff, chunk)));
+                    }
+                });
         if (trace != null && result.findings() != null) trace.capture(sample, result.findings());
         return observation(sample, result);
     }

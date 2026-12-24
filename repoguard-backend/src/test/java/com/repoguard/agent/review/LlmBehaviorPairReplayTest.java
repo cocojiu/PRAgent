@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import com.repoguard.agent.review.ReviewFindingResult.DiagnosticHint;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
@@ -107,6 +108,31 @@ class LlmBehaviorPairReplayTest {
             } else {
                 assertThat(hit.verificationStatus()).isEqualTo("NOT_REQUIRED");
             }
+        }
+    }
+
+    @Test
+    void diagnosticHintsRequireUniqueNearbyEvidenceAndNeverMoveTheOriginalAnchor() throws IOException {
+        var pairs = corpus().pairs();
+        for (int[] test : List.of(new int[]{2, 370, 371}, new int[]{0, 289, 287}, new int[]{3, 110, 110})) {
+            var sample = pairs.get(test[0]).introduced();
+            String evidence = LlmReviewQualityScorer.diagnosticAdditions(sample.patch()).get(test[2]).substring(1).strip();
+            var row = replay(sample, test[1], "MEDIUM", evidence, "Unsupported option PRIVATE_VALUE",
+                "During initialization PRIVATE_VALUE", "Check the input");
+            var hint = DiagnosticHint.from(row, sample.patch());
+            assertThat(hint).isEqualTo(new DiagnosticHint("COMPATIBILITY", "STARTUP", test[2]));
+            assertThat(JSON.writeValueAsString(hint)).doesNotContain("PRIVATE_VALUE", sample.path(), evidence);
+            assertThat(row.lineNumber()).isEqualTo(test[1]);
+            assertThat(DiagnosticHint.from(row, sample.patch() + "\n@@ -0,0 +" + (test[1] - 1) + " @@\n+" + evidence).line()).isNull();
+            assertThat(DiagnosticHint.from(row, null).line()).isNull();
+        }
+        var sample = pairs.get(0).introduced();
+        var lines = LlmReviewQualityScorer.diagnosticAdditions(sample.patch());
+        String quote = lines.get(287).substring(1).strip();
+        for (int original : List.of(283, 288, 430)) {
+            String evidence = original == 288 ? quote + "\n" + lines.get(289).substring(1).strip() : quote;
+            var row = replay(sample, original, "MEDIUM", evidence, "Unknown", "Unknown", "Inspect");
+            assertThat(DiagnosticHint.from(row, sample.patch()).line()).isNull();
         }
     }
 

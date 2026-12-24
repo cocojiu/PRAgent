@@ -4,9 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.repoguard.agent.common.BusinessException;
 import com.repoguard.agent.common.ErrorCode;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.Diagnostics;
+import com.repoguard.agent.dto.LlmEvaluationRunDto.CandidateCounts;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.SampleDiagnostic;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.FindingSignal;
 import com.repoguard.agent.review.ReviewFindingResult;
+import com.repoguard.agent.review.ReviewFindingResult.DiagnosticHint;
 import java.util.LinkedHashSet;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.Truncation;
 import java.util.List;
@@ -30,6 +32,13 @@ final class LlmEvaluationDiagnostics {
         private Boolean retainedFinding;
         private Boolean modelLocationHit;
         private Boolean ruleLocationHit;
+        private volatile CandidateCounts counts;
+
+        synchronized void count(int parsed, int scored, int verified) {
+            var previous = counts == null ? new CandidateCounts(0, 0, 0) : counts;
+            counts = new CandidateCounts(previous.parsed() + parsed, previous.scored() + scored,
+                previous.afterVerification() + verified);
+        }
 
         private static boolean excluded(ReviewFindingResult row) {
             return row.lineNumber() == null || row.lineNumber() <= 0
@@ -67,12 +76,14 @@ final class LlmEvaluationDiagnostics {
                 var match = ANCHOR.matcher(java.util.Objects.toString(row.policyReason(), ""));
                 boolean matched = "LLM".equalsIgnoreCase(row.source()) && match.matches();
                 long reported = matched && match.group(2) != null ? Long.parseLong(match.group(2)) : 0;
+                var hint = DiagnosticHint.from(row, index < 0 ? null : sample.files().get(index).patch());
                 return new FindingSignal(tag(row.source(), "RULE|LLM"),
                     tag(row.reviewDimension(), "SECURITY|CORRECTNESS|RELIABILITY|DATA|CONCURRENCY|OPERABILITY"),
                     tag(row.severity(), "LOW|MEDIUM|HIGH|CRITICAL"), tag(row.confidence(), "LOW|MEDIUM|HIGH"),
                     tag(row.verificationStatus(), "NOT_REQUIRED|PENDING|VERIFIED|REJECTED|UNCERTAIN|UNAVAILABLE|PRECHECK_REJECTED|LIMIT_EXCEEDED"),
                     index < 0 ? null : index + 1, row.lineNumber() != null && row.lineNumber() > 0 ? row.lineNumber() : null,
-                    matched ? match.group(1) : null, reported > 0 && reported <= Integer.MAX_VALUE ? (int) reported : null);
+                    matched ? match.group(1) : null, reported > 0 && reported <= Integer.MAX_VALUE ? (int) reported : null,
+                    hint.issue(), hint.trigger(), hint.line());
             }).toList();
         }
 
@@ -147,7 +158,8 @@ final class LlmEvaluationDiagnostics {
             evaluated ? observation.ruleFindingCount() : null,
             evaluated ? observation.llmFindingCount() : null, trace.limits, evaluated ? trace.signals : null,
             evaluated ? trace.excludedModelCount : null, evaluated ? trace.retainedFinding : null,
-            evaluated ? trace.modelLocationHit : null, evaluated ? trace.ruleLocationHit : null, trace.blind);
+            evaluated ? trace.modelLocationHit : null, evaluated ? trace.ruleLocationHit : null, trace.blind,
+            evaluated ? trace.counts : null);
         return replace(value, next);
     }
 
