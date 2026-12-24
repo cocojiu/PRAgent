@@ -2,10 +2,13 @@ import type { LlmEvaluationRun } from "@/types/llmModelRelease";
 
 type Sample = NonNullable<LlmEvaluationRun["diagnostics"]>["samples"][number];
 
-export function diagnosticOutcome(row: Pick<Sample, "status" | "expectedFinding" | "predictedFinding" | "retainedFinding">) {
+export function diagnosticOutcome(row: Pick<Sample, "status" | "expectedFinding" | "predictedFinding" | "retainedFinding" | "blindDiagnostic">) {
   if (row.status === "QUEUED" || row.status === "RUNNING") return "待完成";
   if (row.status !== "SUCCEEDED") return "无法判定";
   const { expectedFinding, predictedFinding } = row;
+  if (row.blindDiagnostic && typeof row.retainedFinding === "boolean") {
+    return row.retainedFinding ? "盲测 · 有保留发现，待评分" : "盲测 · 无保留发现，待评分";
+  }
   if (typeof expectedFinding !== "boolean" || typeof predictedFinding !== "boolean") return "未记录";
   if (predictedFinding && row.retainedFinding === false) {
     return expectedFinding ? "漏报（仅有被排除的候选）" : "仅有被排除的候选（预期无）";
@@ -94,16 +97,19 @@ const anchorReasons = new Map(Object.entries({
 
 type Signal = NonNullable<Sample["findingSignals"]>[number];
 
-function disposition(item: Signal, sample?: Pick<Sample, "status" | "retainedFinding">) {
+function disposition(item: Signal, sample?: Pick<Sample, "status" | "retainedFinding" | "blindDiagnostic">) {
   if (sample?.status !== "SUCCEEDED" || typeof sample.retainedFinding !== "boolean" || item.source !== "LLM") return "";
   if (!item.lineNumber || item.lineNumber <= 0 || ["PRECHECK_REJECTED", "REJECTED"].includes(item.verification)) {
     return "已排除 · ";
   }
   if (!sample.retainedFinding) return "";
+  if (sample.blindDiagnostic) {
+    return item.verification === "NOT_REQUIRED" ? "待评分（仅观察，未复核） · " : "待评分 · ";
+  }
   return item.verification === "NOT_REQUIRED" ? "计入对比（仅观察，未复核） · " : "计入对比 · ";
 }
 
-export function findingText(item: Signal, sample?: Pick<Sample, "status" | "retainedFinding">) {
+export function findingText(item: Signal, sample?: Pick<Sample, "status" | "retainedFinding" | "blindDiagnostic">) {
   const file = item.fileOrdinal ? "文件 #" + item.fileOrdinal : "文件未匹配";
   const reported = Number.isSafeInteger(item.reportedLine) && (item.reportedLine ?? 0) > 0
     ? "模型原报第 " + item.reportedLine + " 行（未验证）" : "行号未知";

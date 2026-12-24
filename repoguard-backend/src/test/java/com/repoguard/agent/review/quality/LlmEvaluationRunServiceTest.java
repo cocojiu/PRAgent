@@ -412,6 +412,33 @@ class LlmEvaluationRunServiceTest {
     }
 
     @Test
+    void blindRunRetainsPredictionsWithoutInventingLabelsOrReports() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            when(datasetLoader.validateDirectory(anyString())).thenReturn(Path.of("dataset"));
+            var meta = new LlmEvaluationDatasetMetadata("blind", "1",
+                LlmEvaluationDatasetMetadata.DatasetKind.BLIND_DIAGNOSTIC, 1, 1, 1, 0, true, false, false, "a".repeat(64));
+            when(datasetLoader.load(anyString())).thenReturn(new LlmEvaluationDatasetLoader.Dataset(
+                meta, dataset(sample()).version(), List.of(sample()), 1));
+            when(previewRunner.run(any(), anyString(), anyString(), any(), any(), any())).thenAnswer(call -> {
+                var trace = call.<LlmEvaluationDiagnostics.Trace>getArgument(5);
+                trace.capture(sample(), List.of());
+                return new LlmEvaluationObservation("case-1", "jvm", false, "NONE", false, "NONE",
+                    true, "", true, 10, 0, BigDecimal.ZERO);
+            });
+            var service = new LlmEvaluationRunService(datasetLoader, previewRunner, modelReleaseService, store, executor);
+            var result = await(service, service.start(new LlmEvaluationRunRequest("blind-run", "dataset", 1,
+                100L, BigDecimal.ONE, 5, List.of("case-1")), "operator").runId(), "COMPLETE");
+            var row = result.diagnostics().samples().getFirst();
+            assertThat(row.blindDiagnostic()).isTrue();
+            assertThat(row.expectedFinding()).isNull();
+            assertThat(row.predictedFinding()).isFalse();
+            assertThat(row.retainedFinding()).isFalse();
+            assertThat(result.reportId()).isNull();
+        } finally { executor.shutdownNow(); }
+    }
+
+    @Test
     void failedDiagnosticIsNotSuccessfulAndHasNoReport() throws Exception {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {

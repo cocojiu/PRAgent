@@ -17509,6 +17509,9 @@
           },
           "ruleLocationHit" : {
             "type" : "boolean"
+          },
+          "blindDiagnostic" : {
+            "type" : "boolean"
           }
         },
         "required" : [ "totalTokens" ]

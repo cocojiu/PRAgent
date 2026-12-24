@@ -44,6 +44,7 @@
         <span>数据目录必须由平台管理员预置在受控根目录下，系统不会上传或持久化源码。</span>
       </div>
       <p v-if="selectedReport && !diagnosticMode" role="status">{{ budgetHint(selectedReport, runForm.maxTokens, runForm.maxCost) }}</p>
+      <p v-if="diagnosticMode">盲测目录仅支持指定样本诊断。结果只显示发现和位置，需使用独立评分表核对，不计入命中或误报统计。</p>
       <el-switch v-model="diagnosticMode" active-text="指定样本诊断（不生成质量报告）" @change="compactPrompt = extendedChunkOutput = false" />
       <div v-if="diagnosticMode">
         <el-switch v-model="compactPrompt" active-text="试用精简提示（仅主审和分块）" />

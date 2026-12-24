@@ -38,9 +38,11 @@ final class LlmEvaluationDiagnostics {
         }
         private static final java.util.regex.Pattern ANCHOR = java.util.regex.Pattern.compile(
             "llm_(?:candidate_precheck_rejected|observation_only):(missing|invalid|file_not_in_diff|not_changed_line|schema_incomplete|weak_anchor)(?::([0-9]{1,10}))?");
-        final boolean compact, extended;
+        final boolean compact, extended, blind;
         Trace() { this(null); }
-        Trace(Diagnostics run) {
+        Trace(Diagnostics run) { this(run, false); }
+        Trace(Diagnostics run, boolean blind) {
+            this.blind = blind;
             compact = run != null && com.repoguard.agent.review.LlmReviewVersions.COMPACT_PROMPT.equals(run.promptVersion());
             extended = run != null && run.extendedChunkOutput();
         }
@@ -97,6 +99,8 @@ final class LlmEvaluationDiagnostics {
     static List<LlmEvaluationDatasetLoader.EvaluationCase> select(
         LlmEvaluationDatasetLoader.Dataset dataset, Diagnostics diagnostics
     ) {
+        if (diagnostics == null && dataset.metadata().kind() == LlmEvaluationDatasetMetadata.DatasetKind.BLIND_DIAGNOSTIC)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "盲测数据集只能用于指定样本诊断");
         if (diagnostics == null) return dataset.cases();
         if (!dataset.metadata().authorized()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "诊断数据集未经授权");
@@ -138,12 +142,12 @@ final class LlmEvaluationDiagnostics {
             snapshot != null ? snapshot.costSource()
                 : observation != null && observation.estimatedCost().signum() > 0 ? "ESTIMATED" : "UNKNOWN",
             snapshot,
-            evaluated ? observation.expectedFinding() : null,
+            evaluated && !trace.blind ? observation.expectedFinding() : null,
             evaluated ? observation.predictedFinding() : null,
             evaluated ? observation.ruleFindingCount() : null,
             evaluated ? observation.llmFindingCount() : null, trace.limits, evaluated ? trace.signals : null,
             evaluated ? trace.excludedModelCount : null, evaluated ? trace.retainedFinding : null,
-            evaluated ? trace.modelLocationHit : null, evaluated ? trace.ruleLocationHit : null);
+            evaluated ? trace.modelLocationHit : null, evaluated ? trace.ruleLocationHit : null, trace.blind);
         return replace(value, next);
     }
 

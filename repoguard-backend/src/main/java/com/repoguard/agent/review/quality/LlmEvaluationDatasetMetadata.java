@@ -27,6 +27,7 @@ public record LlmEvaluationDatasetMetadata(
     public enum DatasetKind {
         REAL_PR,
         PROVISIONAL_REAL_PR,
+        BLIND_DIAGNOSTIC,
         OFFLINE_SYNTHETIC
     }
 
