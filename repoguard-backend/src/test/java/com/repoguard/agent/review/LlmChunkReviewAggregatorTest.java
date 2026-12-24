@@ -138,6 +138,25 @@ class LlmChunkReviewAggregatorTest {
     }
 
     @Test
+    void recordsEachChunkBeforeFinalAggregation() {
+        var fullDiff = diff("src/A.java", "src/B.java");
+        var counts = new java.util.concurrent.CopyOnWriteArrayList<List<Integer>>();
+        var caller = new LlmReviewCaller() {
+            @Override public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff) {
+                return new LlmCallResult(llmJson(diff.files().getFirst().filename()), 100, 25, 125);
+            }
+            @Override public void recordCandidates(int parsed, int scored, int verified) {
+                counts.add(List.of(parsed, scored, verified));
+            }
+        };
+        var context = new ReviewPipelineContext(new ReviewTask(), fullDiff, settings(), "summary",
+            System.nanoTime(), caller);
+        aggregator.aggregate(context, fullDiff, List.of(chunk(1, 2, "src/A.java"), chunk(2, 2, "src/B.java")),
+            parser, budget());
+        assertThat(counts).containsExactly(List.of(1, 1, 1), List.of(1, 1, 1));
+    }
+
+    @Test
     void verifiesChunkCandidatesAgainstTheFullDiff() {
         PullRequestDiff fullDiff = diff("src/A.java", "src/B.java");
         LlmHighRiskVerificationService verificationService = org.mockito.Mockito.mock(

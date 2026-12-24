@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { budgetStopText, diagnosticOutcome, findingText, locationText, sourceSummary, sampleStatus, truncationText } from "./diagnosticOutcome";
+import { budgetStopText, candidateFlow, diagnosticOutcome, findingText, locationText, sourceSummary, sampleStatus, truncationText } from "./diagnosticOutcome";
 
 it("leaves unlabelled blind runs out of quality denominators", () => {
   const row = { status: "SUCCEEDED", blindDiagnostic: true, predictedFinding: true, expectedFinding: null, retainedFinding: true,
@@ -113,4 +113,25 @@ it("distinguishes retained observations and excluded anchors without relabeling 
   expect(findingText({ ...item, source: "RULE" }, row)).not.toContain("仅观察");
   expect(findingText(item, { status: "SUCCEEDED" })).not.toContain("计入");
   expect(findingText(item, { ...row, status: "FAILED" })).not.toContain("计入");
+});
+
+it("shows stage counts only when measured, keeping rules out of the model total", () => {
+  const row = { status: "SUCCEEDED", llmFindingCount: 2, excludedModelCount: 1,
+    candidateCounts: { parsed: 4, scored: 3, afterVerification: 3 } };
+  expect(candidateFlow(row)).toContain("解析后 4 → 评分去重后 3 → 复核后 3 → 汇总后 2 → 诊断保留 1");
+  expect(candidateFlow({ ...row, candidateCounts: null })).toBe("");
+  expect(candidateFlow({ ...row, status: "FAILED" })).toBe("");
+  expect(candidateFlow({ ...row, llmFindingCount: 0, excludedModelCount: 0,
+    candidateCounts: { parsed: 0, scored: 0, afterVerification: 0 } })).toBe("解析后无模型候选");
+});
+
+it("keeps the original anchor and ignores arbitrary model text", () => {
+  const item = { source: "LLM", dimension: "DATA", severity: "LOW", confidence: "HIGH", verification: "VERIFIED",
+    issueCategory: "COMPATIBILITY", triggerCategory: "DECRYPT", lineNumber: 289, evidenceLine: 287 };
+  const text = findingText(item);
+  for (const part of ["第 289 行", "证据指向第 287 行", "兼容性", "解密"]) expect(text).toContain(part);
+  expect(findingText({ ...item, lineNumber: 287 })).toContain("证据与原报行一致");
+  expect(findingText({ ...item, issueCategory: "PRIVATE", triggerCategory: "PRIVATE" })).not.toContain("PRIVATE");
+  expect(findingText({ ...item, verification: "REJECTED" })).not.toContain("证据指向");
+  expect(findingText({ ...item, evidenceLine: 430 })).not.toContain("证据指向");
 });

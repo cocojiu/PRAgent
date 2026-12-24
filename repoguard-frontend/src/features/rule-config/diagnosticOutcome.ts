@@ -97,6 +97,40 @@ const anchorReasons = new Map(Object.entries({
 
 type Signal = NonNullable<Sample["findingSignals"]>[number];
 
+const topics = new Map(Object.entries({
+  READINESS: "服务就绪检查", AUTH: "身份认证", EMPTY: "空文件", COMPATIBILITY: "兼容性",
+  COMPARISON: "摘要或校验和比较", RACE: "并发竞态", TIMEOUT: "超时", NULL_VALUE: "空值",
+  RESTORE: "数据还原", STARTUP: "初始化", STRICT_EXIT: "非零状态退出", DECRYPT: "解密"
+}));
+
+export function candidateFlow(row: Pick<Sample, "status" | "candidateCounts" | "llmFindingCount" | "excludedModelCount">) {
+  const counts = row.candidateCounts;
+  if (row.status !== "SUCCEEDED" || !counts) return "";
+  const { parsed, scored, afterVerification } = counts;
+  const total = row.llmFindingCount;
+  const excluded = row.excludedModelCount;
+  if (total == null || excluded == null || excluded > total ||
+      ![parsed, scored, afterVerification, total, excluded].every(n => Number.isSafeInteger(n) && n >= 0)) return "";
+  if (!parsed && !scored && !afterVerification && !total) return "解析后无模型候选";
+  return "模型候选数（各分块合计） · 解析后 " + parsed + " → 评分去重后 " + scored +
+    " → 复核后 " + afterVerification + " → 汇总后 " + total + " → 诊断保留 " + (total - excluded);
+}
+
+function hintText(item: Signal) {
+  if (item.source !== "LLM") return "";
+  const issue = topics.get(item.issueCategory ?? "");
+  const trigger = topics.get(item.triggerCategory ?? "");
+  const line = item.evidenceLine;
+  const parts = [];
+  if (issue) parts.push("问题线索：" + issue);
+  if (trigger) parts.push("触发条件线索：" + trigger);
+  if (line && Number.isSafeInteger(line) && line > 0 && item.lineNumber && item.lineNumber > 0 &&
+      Math.abs(line - item.lineNumber) <= 2 && !["PRECHECK_REJECTED", "REJECTED"].includes(item.verification)) {
+    parts.push(line === item.lineNumber ? "证据与原报行一致" : "证据指向第 " + line + " 行（保留原报行，待核对）");
+  }
+  return parts.length ? " · " + parts.join(" · ") : "";
+}
+
 function disposition(item: Signal, sample?: Pick<Sample, "status" | "retainedFinding" | "blindDiagnostic">) {
   if (sample?.status !== "SUCCEEDED" || typeof sample.retainedFinding !== "boolean" || item.source !== "LLM") return "";
   if (!item.lineNumber || item.lineNumber <= 0 || ["PRECHECK_REJECTED", "REJECTED"].includes(item.verification)) {
@@ -118,5 +152,5 @@ export function findingText(item: Signal, sample?: Pick<Sample, "status" | "reta
   const line = reason ? position + " · " + reason : position;
   return disposition(item, sample) + [labels.get(item.source) ?? "来源未知", labels.get(item.dimension) ?? "维度未知",
     file, line, "严重度" + (labels.get(item.severity) ?? "未知"),
-    "置信度" + (labels.get(item.confidence) ?? "未知"), labels.get(item.verification) ?? "复核状态未知"].join(" · ");
+    "置信度" + (labels.get(item.confidence) ?? "未知"), labels.get(item.verification) ?? "复核状态未知"].join(" · ") + hintText(item);
 }

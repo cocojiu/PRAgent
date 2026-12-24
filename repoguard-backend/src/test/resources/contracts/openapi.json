@@ -10683,6 +10683,25 @@
           }
         }
       },
+      "CandidateCounts" : {
+        "type" : "object",
+        "x-java-type" : "CandidateCounts",
+        "properties" : {
+          "parsed" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "scored" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "afterVerification" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "parsed", "scored", "afterVerification" ]
+      },
       "ChangedFileDto" : {
         "type" : "object",
         "x-java-type" : "ChangedFileDto",
@@ -12175,6 +12194,16 @@
           },
           "anchorReason" : {
             "type" : "string"
+          },
+          "issueCategory" : {
+            "type" : "string"
+          },
+          "triggerCategory" : {
+            "type" : "string"
+          },
+          "evidenceLine" : {
+            "type" : "integer",
+            "format" : "int32"
           },
           "reportedLine" : {
             "type" : "integer",
@@ -17509,6 +17538,9 @@
           },
           "ruleLocationHit" : {
             "type" : "boolean"
+          },
+          "candidateCounts" : {
+            "$ref" : "#/components/schemas/CandidateCounts"
           },
           "blindDiagnostic" : {
             "type" : "boolean"

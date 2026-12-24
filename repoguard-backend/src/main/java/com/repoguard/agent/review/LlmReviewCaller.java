@@ -5,6 +5,8 @@ import com.repoguard.agent.entity.ReviewTask;
 
 interface LlmReviewCaller {
 
+    default void recordCandidates(int parsed, int scored, int verified) { }
+
     LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff);
 
     default LlmCallResult callLlm(

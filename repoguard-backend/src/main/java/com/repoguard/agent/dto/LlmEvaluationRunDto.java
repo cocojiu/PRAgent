@@ -61,14 +61,17 @@ public record LlmEvaluationRunDto(
     }
 
     public record FindingSignal(String source, String dimension, String severity, String confidence,
-        String verification, Integer fileOrdinal, Integer lineNumber, String anchorReason, Integer reportedLine) { }
+        String verification, Integer fileOrdinal, Integer lineNumber, String anchorReason, Integer reportedLine,
+        String issueCategory, String triggerCategory, Integer evidenceLine) { }
+
+    public record CandidateCounts(int parsed, int scored, int afterVerification) { }
 
     public record SampleDiagnostic(String sampleId, String status, String failureCode,
         long totalTokens, BigDecimal estimatedCost, String usageSource, String costSource,
         LlmUsageCostSnapshot costSnapshot, Boolean expectedFinding, Boolean predictedFinding,
         Long ruleFindingCount, Long llmFindingCount, java.util.List<Truncation> truncations,
         java.util.List<FindingSignal> findingSignals, Integer excludedModelCount, Boolean retainedFinding,
-        Boolean modelLocationHit, Boolean ruleLocationHit, Boolean blindDiagnostic) {
+        Boolean modelLocationHit, Boolean ruleLocationHit, Boolean blindDiagnostic, CandidateCounts candidateCounts) {
         public SampleDiagnostic {
             findingSignals = findingSignals == null ? null : java.util.List.copyOf(findingSignals);
             truncations = truncations == null ? java.util.List.of() : java.util.List.copyOf(truncations);
@@ -77,7 +80,7 @@ public record LlmEvaluationRunDto(
             long totalTokens, BigDecimal estimatedCost, String usageSource, String costSource,
             LlmUsageCostSnapshot costSnapshot) {
             this(sampleId, status, failureCode, totalTokens, estimatedCost, usageSource, costSource,
-                costSnapshot, null, null, null, null, null, null, null, null, null, null, null);
+                costSnapshot, null, null, null, null, null, null, null, null, null, null, null, null);
         }
 
         public SampleDiagnostic(String sampleId, String status, String failureCode,

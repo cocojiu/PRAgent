@@ -248,6 +248,12 @@ class LlmReviewQualityScorer {
     private record LineCheck(boolean validAddedLine, String reason) {
     }
 
+    static Map<Integer, String> diagnosticAdditions(String patch) {
+        Map<Integer, String> lines = new LinkedHashMap<>();
+        DiffLineIndex.parseAddedLines(patch, lines);
+        return lines;
+    }
+
     private record DiffLineIndex(Map<String, Map<Integer, String>> addedLinesByFile) {
         static DiffLineIndex from(PullRequestDiff diff) {
             Map<String, Map<Integer, String>> files = new LinkedHashMap<>();

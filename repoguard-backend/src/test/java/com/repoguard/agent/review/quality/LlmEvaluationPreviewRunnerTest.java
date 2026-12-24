@@ -50,9 +50,14 @@ class LlmEvaluationPreviewRunnerTest {
                 "summary", 10, 20, 30, BigDecimal.ONE);
             when(reviewer.reviewForEvaluation(any(), any(), any(), eq("openai"), eq("gpt-test"))).thenReturn(result);
             var trace = new LlmEvaluationDiagnostics.Trace();
+            trace.count(8, 7, 7);
+            trace.count(5, 4, 4);
             var observation = runner.run(sample(false, null), "openai", "gpt-test", ReviewDeadline.unlimited(), null, trace);
             var row = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null, observation, trace)
                 .samples().getFirst();
+            assertThat(row.candidateCounts().parsed()).isEqualTo(13);
+            assertThat(row.candidateCounts().scored()).isEqualTo(11);
+            assertThat(row.candidateCounts().afterVerification()).isEqualTo(11);
             assertThat(row.predictedFinding()).isTrue();
             assertThat(row.retainedFinding()).isEqualTo(includeRule);
             assertThat(row.modelLocationHit()).isNull();

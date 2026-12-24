@@ -1,6 +1,9 @@
 package com.repoguard.agent.review;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import org.springframework.util.StringUtils;
 
 public record ReviewFindingResult(
@@ -44,152 +47,53 @@ public record ReviewFindingResult(
     }
 
     public ReviewFindingResult(
-        String severity,
-        String source,
-        String ruleId,
-        String filePath,
-        Integer lineNumber,
-        String message,
-        String recommendation,
-        String confidence,
-        String evidence,
-        String impact,
-        String fixExample,
-        boolean isBlocking,
-        String reviewDimension,
-        String enforcementMode,
-        String policyReason,
-        String issueType,
-        String preconditions,
-        List<String> relatedFiles,
-        boolean blockingCandidate,
+        String severity, String source, String ruleId, String filePath, Integer lineNumber, String message,
+        String recommendation, String confidence, String evidence, String impact, String fixExample,
+        boolean isBlocking, String reviewDimension, String enforcementMode, String policyReason,
+        String issueType, String preconditions, List<String> relatedFiles, boolean blockingCandidate,
         String verificationStatus
     ) {
         this(
-            severity,
-            source,
-            ruleId,
-            filePath,
-            lineNumber,
-            message,
-            recommendation,
-            confidence,
-            evidence,
-            impact,
-            fixExample,
-            isBlocking,
-            reviewDimension,
-            enforcementMode,
-            policyReason,
-            issueType,
-            preconditions,
-            relatedFiles,
-            blockingCandidate,
-            verificationStatus,
+            severity, source, ruleId, filePath, lineNumber, message, recommendation, confidence, evidence,
+            impact, fixExample, isBlocking, reviewDimension, enforcementMode, policyReason, issueType,
+            preconditions, relatedFiles, blockingCandidate, verificationStatus,
             FindingProvenance.legacy(source, ruleId, severity, confidence)
         );
     }
 
     public ReviewFindingResult(
-        String severity,
-        String source,
-        String ruleId,
-        String filePath,
-        Integer lineNumber,
-        String message,
-        String recommendation,
-        String confidence,
-        String evidence,
-        String impact,
-        String fixExample,
-        boolean isBlocking,
-        String reviewDimension,
-        String enforcementMode,
-        String policyReason
+        String severity, String source, String ruleId, String filePath, Integer lineNumber, String message,
+        String recommendation, String confidence, String evidence, String impact, String fixExample,
+        boolean isBlocking, String reviewDimension, String enforcementMode, String policyReason
     ) {
         this(
-            severity,
-            source,
-            ruleId,
-            filePath,
-            lineNumber,
-            message,
-            recommendation,
-            confidence,
-            evidence,
-            impact,
-            fixExample,
-            isBlocking,
-            reviewDimension,
-            enforcementMode,
-            policyReason,
-            StringUtils.hasText(ruleId) ? ruleId : "GENERAL",
-            "",
-            List.of(),
-            false,
+            severity, source, ruleId, filePath, lineNumber, message, recommendation, confidence, evidence,
+            impact, fixExample, isBlocking, reviewDimension, enforcementMode, policyReason,
+            StringUtils.hasText(ruleId) ? ruleId : "GENERAL", "", List.of(), false,
             LlmVerificationStatus.NOT_REQUIRED.name()
         );
     }
 
     public ReviewFindingResult(
-        String severity,
-        String source,
-        String ruleId,
-        String filePath,
-        Integer lineNumber,
-        String message,
-        String recommendation,
-        String confidence,
-        String evidence,
-        String impact,
-        String fixExample,
-        boolean isBlocking,
-        String reviewDimension
+        String severity, String source, String ruleId, String filePath, Integer lineNumber, String message,
+        String recommendation, String confidence, String evidence, String impact, String fixExample,
+        boolean isBlocking, String reviewDimension
     ) {
         this(
-            severity,
-            source,
-            ruleId,
-            filePath,
-            lineNumber,
-            message,
-            recommendation,
-            confidence,
-            evidence,
-            impact,
-            fixExample,
-            isBlocking,
-            reviewDimension,
-            isBlocking ? EnforcementMode.BLOCK.name() : EnforcementMode.COMMENT.name(),
-            "legacy_finding"
+            severity, source, ruleId, filePath, lineNumber, message, recommendation, confidence, evidence,
+            impact, fixExample, isBlocking, reviewDimension,
+            isBlocking ? EnforcementMode.BLOCK.name() : EnforcementMode.COMMENT.name(), "legacy_finding"
         );
     }
 
     public ReviewFindingResult(
-        String severity,
-        String source,
-        String ruleId,
-        String filePath,
-        Integer lineNumber,
-        String message,
+        String severity, String source, String ruleId, String filePath, Integer lineNumber, String message,
         String recommendation
     ) {
         this(
-            severity,
-            source,
-            ruleId,
-            filePath,
-            lineNumber,
-            message,
-            recommendation,
-            defaultConfidence(severity),
-            "",
-            "",
-            recommendation,
-            false,
-            defaultReviewDimension(source, ruleId),
-            EnforcementMode.COMMENT.name(),
-            "default_non_blocking"
+            severity, source, ruleId, filePath, lineNumber, message, recommendation, defaultConfidence(severity),
+            "", "", recommendation, false, defaultReviewDimension(source, ruleId),
+            EnforcementMode.COMMENT.name(), "default_non_blocking"
         );
     }
 
@@ -212,5 +116,70 @@ public record ReviewFindingResult(
             return "LLM";
         }
         return source == null || source.isBlank() ? "UNKNOWN" : source;
+    }
+
+    /** Diagnostic metadata only. Never return free text or change the anchor used for scoring. */
+    public record DiagnosticHint(String issue, String trigger, Integer line) {
+        private enum Topic {
+            READINESS("readiness|not ready|就绪|探活|健康检查"),
+            AUTH("authentication|认证|鉴权|登录失败"),
+            EMPTY("zero.byte|empty file|零字节|空文件|大小为零"),
+            COMPATIBILITY("unsupported|incompatible|不支持|不兼容|无效选项"),
+            COMPARISON("checksum|hash mismatch|摘要|哈希|字节比较|校验和"),
+            RACE("race condition|并发冲突|竞态"),
+            TIMEOUT("timeout|timed out|超时"),
+            NULL_VALUE("null pointer|空指针|空值"),
+            RESTORE("restore|还原|恢复数据"),
+            STARTUP("startup|initialization|初始化|启动期间"),
+            STRICT_EXIT("set -e|errexit|非零退出|严格模式"),
+            DECRYPT("decrypt|解密");
+
+            final Pattern pattern;
+            Topic(String expression) { pattern = Pattern.compile(expression); }
+            static String classify(String text) {
+                if (text == null || text.isBlank()) return null;
+                String normalized = text.toLowerCase(Locale.ROOT);
+                for (Topic topic : values()) {
+                    if (topic.pattern.matcher(normalized).find()) return topic.name();
+                }
+                return null;
+            }
+        }
+
+        public static DiagnosticHint from(ReviewFindingResult row, String patch) {
+            if (!"LLM".equalsIgnoreCase(row.source())) return new DiagnosticHint(null, null, null);
+            return new DiagnosticHint(Topic.classify(row.issueType() + " " + row.message()),
+                Topic.classify(row.preconditions()), evidenceLine(row, patch));
+        }
+
+        private static Integer evidenceLine(ReviewFindingResult row, String patch) {
+            Integer anchor = row.lineNumber();
+            if (anchor == null || anchor < 1 || patch == null || row.evidence() == null
+                || "PRECHECK_REJECTED".equals(row.verificationStatus()) || "REJECTED".equals(row.verificationStatus())) {
+                return null;
+            }
+            String evidence = row.evidence().split(" \\| LLM quality score=", 2)[0];
+            if (evidence.startsWith("LLM quality score=")) return null;
+            Map<Integer, String> lines = LlmReviewQualityScorer.diagnosticAdditions(patch);
+            if (!lines.containsKey(anchor)) return null;
+            Integer match = null;
+            for (var entry : lines.entrySet()) {
+                int candidate = entry.getKey();
+                long distance = Math.abs((long) candidate - anchor);
+                if (distance > 2) continue;
+                if (distance == 2) {
+                    int first = Math.min(anchor, candidate);
+                    if (!lines.get(first).stripTrailing().endsWith("\\")
+                        || !lines.getOrDefault(first + 1, "").stripTrailing().endsWith("\\")) continue;
+                }
+                String code = entry.getValue().substring(1).strip();
+                if (code.endsWith("\\")) code = code.substring(0, code.length() - 1).stripTrailing();
+                if (code.length() < 8 || code.startsWith("#") || code.startsWith("//") || code.startsWith("/*")
+                    || code.chars().noneMatch(Character::isLetterOrDigit) || !evidence.contains(code)) continue;
+                if (match != null) return null;
+                match = entry.getKey();
+            }
+            return match;
+        }
     }
 }

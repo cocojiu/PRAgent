@@ -52,6 +52,10 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     private final boolean compact, extended;
     private final LlmPullRequestReviewer.TruncationListener limits;
 
+    @Override public void recordCandidates(int parsed, int scored, int verified) {
+        if (limits != null) limits.candidates(parsed, scored, verified);
+    }
+
     LlmEvaluationReviewCaller(LlmPullRequestReviewer reviewer, LlmReviewPromptBuilder promptBuilder,
         LlmEvaluationBudget budget) {
         this(reviewer, promptBuilder, budget, false, false, null);
