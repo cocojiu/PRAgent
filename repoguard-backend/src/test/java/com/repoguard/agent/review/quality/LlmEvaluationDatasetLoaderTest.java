@@ -21,6 +21,34 @@ class LlmEvaluationDatasetLoaderTest {
     private final ObjectMapper objectMapper = new JacksonConfig().objectMapper();
 
     @Test
+    void blindInputsAreLabelFreeAndDiagnosticOnly(@TempDir Path root) throws Exception {
+        var dir = Files.createDirectory(root.resolve("blind"));
+        var manifest = objectMapper.valueToTree(provisionalManifest(List.of("one.json")));
+        var node = (com.fasterxml.jackson.databind.node.ObjectNode) manifest;
+        node.put("datasetKind", "BLIND_DIAGNOSTIC").put("fixedRegressionSamples", 1)
+            .put("rollingObservationSamples", 0).put("minimumSamples", 0).put("humanReviewed", false);
+        var input = objectMapper.createObjectNode().put("id", "case-01").put("filename", "src/File.java")
+            .put("patch", "@@ -1 +1 @@\n-old\n+new");
+        Files.writeString(dir.resolve("manifest.json"), node.toString());
+        Files.writeString(dir.resolve("one.json"), input.toString());
+        var loader = loader(properties(root));
+        var data = loader.load("blind");
+        var run = LlmEvaluationDiagnostics.initialize(List.of("case-01"), "review-prompt-v5", false);
+        var item = LlmEvaluationDiagnostics.select(data, run).getFirst();
+        assertThat(item.files().getFirst().additions()).isOne();
+        assertThat(item.files().getFirst().deletions()).isOne();
+        assertThat(item.title()).isEqualTo("Review change");
+        assertThatThrownBy(() -> LlmEvaluationDiagnostics.select(data, null)).isInstanceOf(BusinessException.class);
+        Files.writeString(dir.resolve("manifest.json"), node.put("authorized", false).toString());
+        assertThatThrownBy(() -> LlmEvaluationDiagnostics.select(loader.load("blind"), run))
+            .isInstanceOf(BusinessException.class).hasMessageContaining("未经授权");
+        Files.writeString(dir.resolve("one.json"), input.put("expectedFinding", true).toString());
+        assertThatThrownBy(() -> loader.load("blind")).isInstanceOf(BusinessException.class).hasMessageContaining("样本格式");
+        Files.writeString(dir.resolve("manifest.json"), node.put("datasetKind", "PROVISIONAL_REAL_PR").toString());
+        assertThatThrownBy(() -> loader.load("blind")).isInstanceOf(BusinessException.class).hasMessageContaining("样本数量");
+    }
+
+    @Test
     void loadsAuthorizedRealPrManifestAndAllSamplesWithinTheBoundedRoot(@TempDir Path tempDir) throws Exception {
         Path datasetDirectory = Files.createDirectories(tempDir.resolve("dataset"));
         List<String> sampleFiles = new ArrayList<>();

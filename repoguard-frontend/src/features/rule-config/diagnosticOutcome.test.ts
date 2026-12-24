@@ -1,6 +1,17 @@
 import { expect, it } from "vitest";
 import { budgetStopText, diagnosticOutcome, findingText, locationText, sourceSummary, sampleStatus, truncationText } from "./diagnosticOutcome";
 
+it("leaves unlabelled blind runs out of quality denominators", () => {
+  const row = { status: "SUCCEEDED", blindDiagnostic: true, predictedFinding: true, expectedFinding: null, retainedFinding: true,
+    llmFindingCount: 1, excludedModelCount: 0, ruleFindingCount: 0 };
+  expect(diagnosticOutcome(row)).toBe("盲测 · 有保留发现，待评分");
+  expect(diagnosticOutcome({ ...row, retainedFinding: false })).toBe("盲测 · 无保留发现，待评分");
+  expect(findingText({ source: "LLM", dimension: "DATA", severity: "LOW", confidence: "MEDIUM",
+    verification: "NOT_REQUIRED", lineNumber: 3 }, row)).toContain("待评分（仅观察，未复核）");
+  expect(sourceSummary([row])).toEqual([]);
+  expect(locationText(row)).toBe("");
+});
+
 it("separates rule location hits from model coverage and ignores unknown outcomes", () => {
   const row = { status: "SUCCEEDED", expectedFinding: true, llmFindingCount: 1, ruleFindingCount: 1,
     excludedModelCount: 0, modelLocationHit: false, ruleLocationHit: true };

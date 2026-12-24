@@ -151,6 +151,7 @@ export interface LlmEvaluationRun {
       retainedFinding?: boolean | null;
       modelLocationHit?: boolean | null;
       ruleLocationHit?: boolean | null;
+      blindDiagnostic?: boolean | null;
       ruleFindingCount?: number | null;
       llmFindingCount?: number | null;
       status: string;

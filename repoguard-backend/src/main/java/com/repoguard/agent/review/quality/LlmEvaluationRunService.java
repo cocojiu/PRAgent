@@ -338,7 +338,8 @@ public class LlmEvaluationRunService {
         try (TenantContext.Scope ignored = TenantContext.withTenant(state.tenantId)) {
             if (state.cancelled.get() || Thread.currentThread().isInterrupted()) throw new CancellationException();
             budget.requireAvailable();
-            var trace = new LlmEvaluationDiagnostics.Trace(state.diagnostics());
+            var trace = new LlmEvaluationDiagnostics.Trace(state.diagnostics(),
+                dataset.metadata().kind() == LlmEvaluationDatasetMetadata.DatasetKind.BLIND_DIAGNOSTIC);
             state.recordSample(sample.caseId(), "RUNNING", null, null, trace);
             persist(state);
             LlmEvaluationObservation result = null;

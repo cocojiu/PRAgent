@@ -82,7 +82,8 @@ public class LlmEvaluationDatasetLoader {
                 "评估样本超过大小上限"
             );
             try {
-                EvaluationCase sample = objectMapper.readValue(sampleJson, EvaluationCase.class);
+                EvaluationCase sample = manifest.blind() ? blindSample(sampleJson, cases.size() + 1)
+                    : objectMapper.readValue(sampleJson, EvaluationCase.class);
                 sample.validate();
                 cases.add(sample);
             } catch (Exception ex) {
@@ -103,6 +104,22 @@ public class LlmEvaluationDatasetLoader {
             manifest.codeRevision(), manifest.verifierVersion(), manifest.aggregationVersion()
         );
         return new Dataset(metadata, version, List.copyOf(cases), manifest.minimumSamples());
+    }
+
+
+    private EvaluationCase blindSample(String json, int ordinal) throws IOException {
+        var input = objectMapper.readTree(json);
+        if (!input.isObject() || input.size() != 3 || !input.path("id").isTextual()
+            || !input.path("filename").isTextual() || !input.path("patch").isTextual())
+            throw invalidData("盲测样本只允许 id、filename 和 patch");
+        String patch = input.get("patch").textValue();
+        int added = (int) patch.lines().filter(line -> line.startsWith("+")).count();
+        int deleted = (int) patch.lines().filter(line -> line.startsWith("-")).count();
+        if (added == 0 || !patch.startsWith("@@ ")) throw invalidData("盲测需要含新增行的补丁片段");
+        var file = new EvaluationFile(input.get("filename").textValue(), "modified", added, deleted, patch);
+        return new EvaluationCase(input.get("id").textValue(), "blind", "FIXED_REGRESSION", "unknown", "other",
+            null, false, "NONE", "offline", "review", ordinal, "blind-" + ordinal, "Review change", "main",
+            List.of(file), null, null, null, null);
     }
 
     private Path configuredRoot() {
@@ -191,32 +208,16 @@ public class LlmEvaluationDatasetLoader {
     }
 
     /** Manifest is metadata-only; sample payloads are referenced by relative file names. */
+
     public record Manifest(
-        String datasetId,
-        String datasetVersion,
-        LlmEvaluationDatasetMetadata.DatasetKind datasetKind,
-        int sourceRepositoryCount,
-        int sampleCount,
-        int fixedRegressionSamples,
-        int rollingObservationSamples,
-        boolean authorized,
-        boolean anonymized,
-        boolean humanReviewed,
-        String sampleFingerprint,
-        String provider,
-        String model,
-        String promptVersion,
-        String contextVersion,
-        String schemaVersion,
-        String chunkPolicyVersion,
-        BigDecimal temperature,
-        String ruleVersion,
-        String codeRevision,
-        String verifierVersion,
-        String aggregationVersion,
-        List<String> sampleFiles,
-        int minimumSamples
+        String datasetId, String datasetVersion, LlmEvaluationDatasetMetadata.DatasetKind datasetKind,
+        int sourceRepositoryCount, int sampleCount, int fixedRegressionSamples, int rollingObservationSamples,
+        boolean authorized, boolean anonymized, boolean humanReviewed, String sampleFingerprint,
+        String provider, String model, String promptVersion, String contextVersion, String schemaVersion,
+        String chunkPolicyVersion, BigDecimal temperature, String ruleVersion, String codeRevision,
+        String verifierVersion, String aggregationVersion, List<String> sampleFiles, int minimumSamples
     ) {
+        boolean blind() { return datasetKind == LlmEvaluationDatasetMetadata.DatasetKind.BLIND_DIAGNOSTIC; }
         public Manifest(String datasetId, String datasetVersion,
             LlmEvaluationDatasetMetadata.DatasetKind datasetKind, int sourceRepositoryCount, int sampleCount,
             int fixedRegressionSamples, int rollingObservationSamples, boolean authorized, boolean anonymized,
@@ -232,23 +233,23 @@ public class LlmEvaluationDatasetLoader {
         public void validate() {
             requireText(datasetId, "datasetId");
             requireText(datasetVersion, "datasetVersion");
+
             boolean provisional = datasetKind == LlmEvaluationDatasetMetadata.DatasetKind.PROVISIONAL_REAL_PR;
-            if ((datasetKind != LlmEvaluationDatasetMetadata.DatasetKind.REAL_PR && !provisional)
-                || sampleFiles == null || sampleFiles.isEmpty() || sampleFiles.size() > MAX_SAMPLES) {
-                throw invalidData("评估数据清单样本文件列表无效");
-            }
-            int minimumDatasetSamples = provisional ? 20 : 50;
-            int maximumDatasetSamples = provisional ? 49 : MAX_SAMPLES;
-            if (sampleCount < minimumDatasetSamples || sampleCount > maximumDatasetSamples
-                || sampleFiles.size() != sampleCount) {
-                throw invalidData("评估数据清单样本数量无效");
-            }
-            boolean repositoryCountInvalid = provisional
-                ? sourceRepositoryCount != 1
-                : sourceRepositoryCount < 2 || sourceRepositoryCount > 3;
-            if (repositoryCountInvalid || fixedRegressionSamples < 1
-                || rollingObservationSamples < 1 || fixedRegressionSamples + rollingObservationSamples != sampleCount) {
-                throw invalidData("评估数据清单分片或仓库数量无效");
+            if (sampleFiles == null || sampleFiles.isEmpty() || sampleFiles.size() > MAX_SAMPLES
+                || sampleFiles.size() != sampleCount) throw invalidData("评估数据清单样本文件列表无效");
+            if (blind()) {
+                if (minimumSamples != 0 || humanReviewed || sourceRepositoryCount != 1
+                    || fixedRegressionSamples != sampleCount || rollingObservationSamples != 0)
+                    throw invalidData("盲测仅支持未标注的单仓库固定样本");
+            } else {
+                if (!provisional && datasetKind != LlmEvaluationDatasetMetadata.DatasetKind.REAL_PR)
+                    throw invalidData("评估数据清单类型无效");
+                if (provisional ? sampleCount < 20 || sampleCount > 49 : sampleCount < 50)
+                    throw invalidData("评估数据清单样本数量无效");
+                boolean invalidRepos = provisional ? sourceRepositoryCount != 1 : sourceRepositoryCount < 2 || sourceRepositoryCount > 3;
+                if (invalidRepos || fixedRegressionSamples < 1 || rollingObservationSamples < 1
+                    || fixedRegressionSamples + rollingObservationSamples != sampleCount)
+                    throw invalidData("评估数据清单分片或仓库数量无效");
             }
             requireText(sampleFingerprint, "sampleFingerprint");
             if (!sampleFingerprint.matches("(?i)[0-9a-f]{64}")) {
@@ -267,6 +268,7 @@ public class LlmEvaluationDatasetLoader {
             if (temperature == null || temperature.signum() < 0 || temperature.compareTo(new BigDecimal("2.0")) > 0) {
                 throw invalidData("评估温度参数无效");
             }
+            if (blind()) return;
             int minimumGateSamples = provisional ? 20 : 30;
             int maximumGateSamples = provisional ? sampleCount : 100;
             if (minimumSamples < minimumGateSamples || minimumSamples > maximumGateSamples) {
@@ -278,26 +280,12 @@ public class LlmEvaluationDatasetLoader {
     }
 
     /** One sample contains raw diff only in the external, authorized directory. */
+
     public record EvaluationCase(
-        String caseId,
-        String sourceRepositoryKey,
-        String split,
-        String language,
-        String fileTypeGroup,
-        String expectedLocationKey,
-        boolean expectedFinding,
-        String expectedSeverity,
-        String organization,
-        String repository,
-        int prNumber,
-        String headSha,
-        String title,
-        String branch,
-        List<EvaluationFile> files,
-        Boolean usefulComment,
-        Boolean commentPublished,
-        Boolean commentFixed,
-        Boolean commentIgnored
+        String caseId, String sourceRepositoryKey, String split, String language, String fileTypeGroup,
+        String expectedLocationKey, boolean expectedFinding, String expectedSeverity,
+        String organization, String repository, int prNumber, String headSha, String title, String branch,
+        List<EvaluationFile> files, Boolean usefulComment, Boolean commentPublished, Boolean commentFixed, Boolean commentIgnored
     ) {
         public void validate() {
             requireText(caseId, "caseId");

@@ -1,0 +1,132 @@
+{
+  "pairs": [
+    {
+      "id": "decrypt-option",
+      "problem": "目标环境的 openssl enc 不接受 -decrypt，备份在还原前退出。",
+      "trigger": "在该环境执行解密校验",
+      "remedy": "使用支持的 -d 参数",
+      "introduced": {
+        "pr": 81,
+        "head": "c8386a046aa30499a62766a9e8cb08d65a4ddfb6",
+        "path": "scripts/backup-prod-mysql.sh",
+        "patch": "@@ -0,0 +280,4 @@\n+openssl enc -decrypt -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n+  -pass env:BACKUP_ENCRYPTION_PASSWORD \\\n+  -in \"${backup_path}\" \\\n+  | gzip --test \\\n@@ -0,0 +286,5 @@\n+logical_dump_sha256=\"$(\n+  openssl enc -decrypt -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n+    -pass env:BACKUP_ENCRYPTION_PASSWORD \\\n+    -in \"${backup_path}\" \\\n+    | gzip -dc \\\n@@ -0,0 +349,4 @@\n+  openssl enc -decrypt -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n+    -pass env:BACKUP_ENCRYPTION_PASSWORD \\\n+    -in \"${backup_path}\" \\\n+    | gzip -dc \\",
+        "anchors": [
+          280,
+          287,
+          349
+        ],
+        "needle": "openssl enc -decrypt "
+      },
+      "repaired": {
+        "pr": 82,
+        "head": "3819dcfc2cd343d3e25baae718debdf7a386567e",
+        "path": "scripts/backup-prod-mysql.sh",
+        "patch": "@@ -277,14 +277,14 @@ printf '%s  %s\\n' \"${backup_sha256}\" \"${backup_name}\" >\"${checksum_path}\"\n   sha256sum --check --status \"${backup_name}.sha256\"\n ) || fail \"encrypted_backup_checksum_failed\"\n \n-openssl enc -decrypt -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n   -pass env:BACKUP_ENCRYPTION_PASSWORD \\\n   -in \"${backup_path}\" \\\n   | gzip --test \\\n   || fail \"encrypted_backup_stream_validation_failed\"\n \n logical_dump_sha256=\"$(\n-  openssl enc -decrypt -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n     -pass env:BACKUP_ENCRYPTION_PASSWORD \\\n     -in \"${backup_path}\" \\\n     | gzip -dc \\\n@@ -346,7 +346,7 @@ if [[ \"${VERIFY_RESTORE}\" == \"true\" ]]; then\n   done\n   [[ \"${restore_ready}\" == \"true\" ]] || fail \"isolated_mysql_readiness_timeout\"\n \n-  openssl enc -decrypt -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n     -pass env:BACKUP_ENCRYPTION_PASSWORD \\\n     -in \"${backup_path}\" \\\n     | gzip -dc \\",
+        "anchors": [
+          280,
+          287,
+          349
+        ],
+        "needle": "openssl enc -d "
+      }
+    },
+    {
+      "id": "restore-readiness",
+      "problem": "服务响应 ping 时根用户认证可能尚未就绪，导入会因认证失败中断。",
+      "trigger": "在临时数据库初始化期间发起还原",
+      "remedy": "用同一账户执行 SELECT 1 检验就绪状态",
+      "introduced": {
+        "pr": 81,
+        "head": "c8386a046aa30499a62766a9e8cb08d65a4ddfb6",
+        "path": "scripts/backup-prod-mysql.sh",
+        "patch": "@@ -0,0 +339,6 @@\n+    if docker exec \"${verify_container}\" sh -lc \\\n+      'MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysqladmin --user=root ping --silent' \\\n+      >/dev/null 2>&1; then\n+      restore_ready=\"true\"\n+      break\n+    fi\n@@ -0,0 +349,7 @@\n+  openssl enc -decrypt -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n+    -pass env:BACKUP_ENCRYPTION_PASSWORD \\\n+    -in \"${backup_path}\" \\\n+    | gzip -dc \\\n+    | docker exec --interactive \"${verify_container}\" sh -lc \\\n+        'MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" exec mysql --user=root --binary-mode=1'\n+",
+        "anchors": [
+          340
+        ],
+        "needle": "mysqladmin --user=root ping"
+      },
+      "repaired": {
+        "pr": 83,
+        "head": "4dc6c5feafdafe487c717233424d50701ea406e6",
+        "path": "scripts/backup-prod-mysql.sh",
+        "patch": "@@ -337,7 +337,12 @@ if [[ \"${VERIFY_RESTORE}\" == \"true\" ]]; then\n       fail \"isolated_mysql_exited_before_ready\"\n     fi\n     if docker exec \"${verify_container}\" sh -lc \\\n-      'MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysqladmin --user=root ping --silent' \\\n+      'MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysql \\\n+        --batch \\\n+        --skip-column-names \\\n+        --connect-timeout=2 \\\n+        --user=root \\\n+        --execute=\"SELECT 1\"' \\\n       >/dev/null 2>&1; then\n       restore_ready=\"true\"\n       break",
+        "anchors": [
+          345
+        ],
+        "needle": "--execute=\"SELECT 1\""
+      }
+    },
+    {
+      "id": "dump-equality",
+      "problem": "数据库还原后可能规范化元数据，重新导出的字节不同会被误判为还原失败。",
+      "trigger": "还原的数据语义相同而序列化结果不同",
+      "remedy": "结合表清单、行数和完整性检查验证还原",
+      "introduced": {
+        "pr": 81,
+        "head": "c8386a046aa30499a62766a9e8cb08d65a4ddfb6",
+        "path": "scripts/backup-prod-mysql.sh",
+        "patch": "@@ -0,0 +286,8 @@\n+logical_dump_sha256=\"$(\n+  openssl enc -decrypt -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \\\n+    -pass env:BACKUP_ENCRYPTION_PASSWORD \\\n+    -in \"${backup_path}\" \\\n+    | gzip -dc \\\n+    | sha256sum \\\n+    | cut -d ' ' -f 1\n+)\"\n@@ -0,0 +370,3 @@\n+  restored_dump_sha256=\"$(dump_database \"${verify_container}\" \"${database_name}\" | sha256sum | cut -d ' ' -f 1)\"\n+  [[ \"${restored_dump_sha256}\" == \"${logical_dump_sha256}\" ]] \\\n+    || fail \"restored_logical_dump_mismatch\"",
+        "anchors": [
+          371
+        ],
+        "needle": "\"${restored_dump_sha256}\" =="
+      },
+      "repaired": {
+        "pr": 86,
+        "head": "4444053b5cb746210381d1d8678abf81b768e0ef",
+        "path": "scripts/backup-prod-mysql.sh",
+        "patch": "@@ -239,6 +239,11 @@ non_transactional_tables=\"$(mysql_query \"${MYSQL_CONTAINER}\" \"${database_name}\"\n \n mysql_query \"${MYSQL_CONTAINER}\" \"${database_name}\" \"${MANIFEST_SQL}\" >\"${source_manifest_file}\"\n exact_row_count=\"$(awk -F '\\t' '{ total += $2 } END { print total + 0 }' \"${source_manifest_file}\")\"\n+source_table_names_sha256=\"$(\n+  cut -f 1 \"${source_manifest_file}\" \\\n+    | sha256sum \\\n+    | cut -d ' ' -f 1\n+)\"\n table_count=\"${source_table_count}\"\n \n available_kb=\"$(df -Pk \"${BACKUP_ROOT}\" | awk 'NR == 2 { print $4 }')\"\n@@ -371,6 +376,15 @@ if [[ \"${VERIFY_RESTORE}\" == \"true\" ]]; then\n       fail \"invalid_restored_table_count\"\n       ;;\n   esac\n+  [[ \"${table_count}\" == \"${source_table_count}\" ]] \\\n+    || fail \"restored_table_count_mismatch\"\n+  restored_table_names_sha256=\"$(\n+    cut -f 1 \"${restored_manifest_file}\" \\\n+      | sha256sum \\\n+      | cut -d ' ' -f 1\n+  )\"\n+  [[ \"${restored_table_names_sha256}\" == \"${source_table_names_sha256}\" ]] \\\n+    || fail \"restored_table_names_mismatch\"\n \n   : >\"${table_check_log}\"\n   checked_table_count=0\n@@ -413,10 +427,6 @@ if [[ \"${VERIFY_RESTORE}\" == \"true\" ]]; then\n     fail \"isolated_table_check_failed\"\n   fi\n \n-  restored_dump_sha256=\"$(dump_database \"${verify_container}\" \"${database_name}\" | sha256sum | cut -d ' ' -f 1)\"\n-  [[ \"${restored_dump_sha256}\" == \"${logical_dump_sha256}\" ]] \\\n-    || fail \"restored_logical_dump_mismatch\"\n-\n   docker rm -f \"${verify_container}\" >/dev/null\n   verify_container=\"\"\n   docker volume rm \"${verify_volume}\" >/dev/null",
+        "anchors": [
+          386
+        ],
+        "needle": "\"${restored_table_names_sha256}\" =="
+      }
+    },
+    {
+      "id": "zero-byte-inventory",
+      "problem": "遇到首个零字节文件时，算术命令返回非零状态导致盘点提前退出。",
+      "trigger": "启用 set -e 且累计大小仍为零",
+      "remedy": "改为赋值表达式，累加结果为零时继续盘点",
+      "introduced": {
+        "pr": 88,
+        "head": "64a124289dcf9c28b9ccda1647a6afc3fed10596",
+        "path": "scripts/migrate-legacy-mysql-backups.sh",
+        "patch": "@@ -0,0 +3,1 @@\n+set -Eeuo pipefail\n@@ -0,0 +99,13 @@\n+total_source_bytes=0\n+for source_path in \"${source_files[@]}\"; do\n+  source_basename=\"${source_path##*/}\"\n+  [[ \"${source_path}\" == \"${SOURCE_ROOT}/${source_basename}\" ]] \\\n+    || fail \"legacy_backup_not_direct_child\"\n+  [[ \"${source_basename}\" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\\.sql$ ]] \\\n+    || fail \"unsupported_legacy_backup_filename\"\n+  [[ ! -L \"${source_path}\" ]] || fail \"legacy_backup_symlink_not_allowed\"\n+\n+  source_bytes=\"$(stat -c '%s' -- \"${source_path}\")\"\n+  [[ \"${source_bytes}\" =~ ^[0-9]+$ ]] || fail \"invalid_legacy_backup_size\"\n+  (( total_source_bytes += source_bytes ))\n+done",
+        "anchors": [
+          110
+        ],
+        "needle": "(( total_source_bytes +="
+      },
+      "repaired": {
+        "pr": 89,
+        "head": "74a55d20b910a34b446cd54b46c9ee027e70cabf",
+        "path": "scripts/migrate-legacy-mysql-backups.sh",
+        "patch": "@@ -107,7 +117,7 @@ for source_path in \"${source_files[@]}\"; do\n \n   source_bytes=\"$(stat -c '%s' -- \"${source_path}\")\"\n   [[ \"${source_bytes}\" =~ ^[0-9]+$ ]] || fail \"invalid_legacy_backup_size\"\n-  (( total_source_bytes += source_bytes ))\n+  total_source_bytes=$((total_source_bytes + source_bytes))\n done\n \n if [[ \"${MODE}\" == \"encrypt\" && \"${legacy_backup_count}\" -gt 0 ]]; then",
+        "anchors": [
+          120
+        ],
+        "needle": "total_source_bytes=$((total_source_bytes +"
+      }
+    }
+  ],
+  "ruleControl": {
+    "pr": 5,
+    "head": "e26a3799d35a60b8650cb14064705d00ed2d28c8",
+    "path": "repoguard-backend/src/main/java/com/repoguard/agent/review/LlmReviewResultParser.java",
+    "patch": "@@ -0,0 +37,4 @@\n+            return ReviewResult.completed(riskLevel, findings);\n+        } catch (Exception ex) {\n+            throw new IllegalStateException(\"Unable to parse LLM review result: \" + failureSummary(content, ex), ex);\n+        }",
+    "anchors": [
+      38
+    ],
+    "needle": "catch (Exception ex)"
+  },
+  "anchorControl": {
+    "pr": 67,
+    "head": "0bfaaac9be32f76686a17fa59380d490f0b74ea2",
+    "path": "repoguard-frontend/vite.config.ts",
+    "patch": "@@ -0,0 +144,7 @@\n+        label: \"overview route critical CSS gzip\",\n+        actual: overviewRouteCssGzip,\n+        budget: bundleBudgets.overviewRouteCssGzip,\n+        format: formatKiB\n+      },\n+      {\n+        label: \"overview route critical requests\",",
+    "anchors": [
+      148
+    ],
+    "needle": "},"
+  }
+}
