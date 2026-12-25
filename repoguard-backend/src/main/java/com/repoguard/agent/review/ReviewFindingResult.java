@@ -119,7 +119,7 @@ public record ReviewFindingResult(
     }
 
     /** Diagnostic metadata only. Never return free text or change the anchor used for scoring. */
-    public record DiagnosticHint(String issue, String trigger, Integer line) {
+    public record DiagnosticHint(String issue, String trigger, Integer line, Integer decisionLine) {
         private enum Topic {
             READINESS("readiness|not ready|就绪|探活|健康检查"),
             AUTH("authentication|认证|鉴权|登录失败"),
@@ -147,20 +147,48 @@ public record ReviewFindingResult(
         }
 
         public static DiagnosticHint from(ReviewFindingResult row, String patch) {
-            if (!"LLM".equalsIgnoreCase(row.source())) return new DiagnosticHint(null, null, null);
-            return new DiagnosticHint(Topic.classify(row.issueType() + " " + row.message()),
-                Topic.classify(row.preconditions()), evidenceLine(row, patch));
-        }
-
-        private static Integer evidenceLine(ReviewFindingResult row, String patch) {
+            if (!"LLM".equalsIgnoreCase(row.source())) return new DiagnosticHint(null, null, null, null);
+            String issue = Topic.classify(row.issueType() + " " + row.message());
+            String trigger = Topic.classify(row.preconditions());
             Integer anchor = row.lineNumber();
             if (anchor == null || anchor < 1 || patch == null || row.evidence() == null
                 || "PRECHECK_REJECTED".equals(row.verificationStatus()) || "REJECTED".equals(row.verificationStatus())) {
-                return null;
+                return new DiagnosticHint(issue, trigger, null, null);
             }
-            String evidence = row.evidence().split(" \\| LLM quality score=", 2)[0];
+            var lines = LlmReviewQualityScorer.diagnosticAdditions(patch);
+            Integer line = evidenceLine(anchor, row.evidence(), lines);
+            Integer comparison = line != null && row.filePath() != null && row.filePath().endsWith(".sh")
+                && "COMPARISON".equals(issue) ? decision(lines, line) : null;
+            return new DiagnosticHint(issue, trigger, line, comparison);
+        }
+
+        private static final Pattern ASSIGN = Pattern.compile("^([a-zA-Z_][a-zA-Z_0-9]*)=");
+        private static final String OPERAND = "\"\\$\\{([a-zA-Z_][a-zA-Z_0-9]*)}\"";
+        private static final Pattern COMPARE = Pattern.compile("^\\[\\[\\s+" + OPERAND
+            + "\\s+(?:==|!=)\\s+" + OPERAND + "\\s+\\]\\](?:\\s+\\\\)?$");
+
+        // Only suggest a comparison. A partial patch cannot establish runtime control flow.
+        private static Integer decision(Map<Integer, String> lines, int evidence) {
+            var assignment = ASSIGN.matcher(lines.get(evidence).substring(1).strip());
+            if (!assignment.find()) return null;
+            String variable = assignment.group(1);
+            Integer result = null;
+            for (var entry : lines.entrySet()) {
+                String code = entry.getValue().substring(1).strip();
+                if (entry.getKey() != evidence && code.startsWith(variable + "=")) return null;
+                if (entry.getKey() <= evidence) continue;
+                var comparison = COMPARE.matcher(code);
+                if (!comparison.matches() || comparison.group(1).equals(comparison.group(2))) continue;
+                if (!variable.equals(comparison.group(1)) && !variable.equals(comparison.group(2))) continue;
+                if (result != null) return null;
+                result = entry.getKey();
+            }
+            return result;
+        }
+
+        private static Integer evidenceLine(int anchor, String text, Map<Integer, String> lines) {
+            String evidence = text.split(" \\| LLM quality score=", 2)[0];
             if (evidence.startsWith("LLM quality score=")) return null;
-            Map<Integer, String> lines = LlmReviewQualityScorer.diagnosticAdditions(patch);
             if (!lines.containsKey(anchor)) return null;
             Integer match = null;
             for (var entry : lines.entrySet()) {

@@ -5,6 +5,8 @@ import com.repoguard.agent.entity.ReviewTask;
 
 interface LlmReviewCaller {
 
+    default ReviewResult parseReview(LlmReviewResultParser parser, String content) { return parser.parse(content); }
+
     default void recordCandidates(int parsed, int scored, int verified) { }
 
     LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff);

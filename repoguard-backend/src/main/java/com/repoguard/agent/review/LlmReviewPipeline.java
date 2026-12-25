@@ -44,17 +44,8 @@ class LlmReviewPipeline {
         ReviewPipelineBudgetProperties budgetProperties
     ) {
         this(
-            ruleBasedReviewer,
-            promptBuilder,
-            reviewMerger,
-            qualityScorer,
-            costEstimator,
-            reviewResultParser,
-            metrics,
-            fallbackReasonClassifier,
-            diffChunker,
-            llmChunkExecutor,
-            budgetProperties,
+            ruleBasedReviewer, promptBuilder, reviewMerger, qualityScorer, costEstimator, reviewResultParser,
+            metrics, fallbackReasonClassifier, diffChunker, llmChunkExecutor, budgetProperties,
             LlmHighRiskVerificationService.defaults()
         );
     }
@@ -91,14 +82,8 @@ class LlmReviewPipeline {
         Objects.requireNonNull(verificationService, "verificationService");
         this.fallbackPolicy = new FallbackPolicy(ruleBasedReviewer, metrics, fallbackReasonClassifier);
         var chunkReviewAggregator = new LlmChunkReviewAggregator(
-            promptBuilder,
-            reviewMerger,
-            qualityScorer,
-            costEstimator,
-            metrics,
-            llmChunkExecutor,
-            pipelineProperties.getMaxTotalChunks(),
-            pipelineProperties.getMaxInFlightChunks(),
+            promptBuilder, reviewMerger, qualityScorer, costEstimator, metrics, llmChunkExecutor,
+            pipelineProperties.getMaxTotalChunks(), pipelineProperties.getMaxInFlightChunks(),
             verificationService
         );
         this.stages = List.of(
@@ -180,21 +165,14 @@ class LlmReviewPipeline {
             if (chunks.size() == 1) {
                 LlmCallResult callResult = callSingleChunk(context, settings, diff, budget);
                 var verified = chunkReviewAggregator.scoreAndVerify(context, diff, diff,
-                    reviewResultParser.parse(callResult.content()), budget);
+                    context.llmReviewCaller().parseReview(reviewResultParser, callResult.content()), budget);
                 LlmCallResult completeUsage = LlmCallResult.combine(callResult, verified.verificationUsage());
                 LlmUsageCostSnapshot snapshot = costEstimator.snapshot(settings, completeUsage, false);
                 return ReviewResult.completed(
-                    verified.review().riskLevel(),
-                    verified.review().findings(),
-                    null,
-                    null,
-                    null,
-                    null,
+                    verified.review().riskLevel(), verified.review().findings(), null, null, null, null,
                     promptBuilder.promptSummary(diff, context.promptContext())
                         + promptBuilder.verificationSummary(verified.summary()),
-                    completeUsage.promptTokens(),
-                    completeUsage.completionTokens(),
-                    completeUsage.totalTokens(),
+                    completeUsage.promptTokens(), completeUsage.completionTokens(), completeUsage.totalTokens(),
                     snapshot.estimatedAmount()
                 ).withCostSnapshot(snapshot);
             }

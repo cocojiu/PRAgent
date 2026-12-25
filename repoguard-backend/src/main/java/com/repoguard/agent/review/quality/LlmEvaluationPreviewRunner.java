@@ -68,6 +68,9 @@ public class LlmEvaluationPreviewRunner {
             ? reviewer.reviewForEvaluation(task, diff, deadline, provider, model)
             : reviewer.reviewForEvaluation(task, diff, deadline, provider, model, budget, trace != null && trace.compact, trace != null && trace.extended, trace == null ? null :
                 new LlmPullRequestReviewer.TruncationListener() {
+                    @Override public void input(String shape, int raw, int discarded) {
+                        trace.input(shape, raw, discarded);
+                    }
                     @Override public void candidates(int parsed, int scored, int verified) {
                         trace.count(parsed, scored, verified);
                     }

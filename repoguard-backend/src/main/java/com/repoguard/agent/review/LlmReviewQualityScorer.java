@@ -108,27 +108,11 @@ class LlmReviewQualityScorer {
                 : LlmVerificationStatus.NOT_REQUIRED.name();
 
         return new ReviewFindingResult(
-            severity,
-            finding.source(),
-            finding.ruleId(),
-            finding.filePath(),
-            lineNumber,
-            finding.message(),
-            finding.recommendation(),
-            confidence(score),
-            evidence,
-            finding.impact(),
-            finding.fixExample(),
-            false,
-            finding.reviewDimension(),
-            enforcementMode,
-            policyReason,
-            finding.issueType(),
-            finding.preconditions(),
-            finding.relatedFiles(),
-            verificationPending && finding.blockingCandidate(),
-            verificationStatus,
-            finding.provenance()
+            severity, finding.source(), finding.ruleId(), finding.filePath(), lineNumber, finding.message(),
+            finding.recommendation(), confidence(score), evidence, finding.impact(), finding.fixExample(), false,
+            finding.reviewDimension(), enforcementMode, policyReason, finding.issueType(),
+            finding.preconditions(), finding.relatedFiles(), verificationPending && finding.blockingCandidate(),
+            verificationStatus, finding.provenance()
         );
     }
 

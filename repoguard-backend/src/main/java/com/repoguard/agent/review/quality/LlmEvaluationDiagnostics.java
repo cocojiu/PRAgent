@@ -5,6 +5,7 @@ import com.repoguard.agent.common.BusinessException;
 import com.repoguard.agent.common.ErrorCode;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.Diagnostics;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.CandidateCounts;
+import com.repoguard.agent.dto.LlmEvaluationRunDto.InputCounts;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.SampleDiagnostic;
 import com.repoguard.agent.dto.LlmEvaluationRunDto.FindingSignal;
 import com.repoguard.agent.review.ReviewFindingResult;
@@ -33,6 +34,15 @@ final class LlmEvaluationDiagnostics {
         private Boolean modelLocationHit;
         private Boolean ruleLocationHit;
         private volatile CandidateCounts counts;
+        volatile InputCounts inputs;
+
+        synchronized void input(String shape, int raw, int discarded) {
+            var c = inputs == null ? new InputCounts(0, 0, 0, 0, 0, 0, 0, 0) : inputs;
+            inputs = new InputCounts(c.raw() + raw, c.emptyArrays() + ("EMPTY".equals(shape) ? 1 : 0),
+                c.missing() + ("MISSING".equals(shape) ? 1 : 0), c.nullFields() + ("NULL".equals(shape) ? 1 : 0),
+                c.invalid() + ("INVALID".equals(shape) ? 1 : 0), c.singleObjects() + ("SINGLE".equals(shape) ? 1 : 0),
+                c.discarded() + discarded, c.failures() + ("FAILED".equals(shape) ? 1 : 0));
+        }
 
         synchronized void count(int parsed, int scored, int verified) {
             var previous = counts == null ? new CandidateCounts(0, 0, 0) : counts;
@@ -83,7 +93,7 @@ final class LlmEvaluationDiagnostics {
                     tag(row.verificationStatus(), "NOT_REQUIRED|PENDING|VERIFIED|REJECTED|UNCERTAIN|UNAVAILABLE|PRECHECK_REJECTED|LIMIT_EXCEEDED"),
                     index < 0 ? null : index + 1, row.lineNumber() != null && row.lineNumber() > 0 ? row.lineNumber() : null,
                     matched ? match.group(1) : null, reported > 0 && reported <= Integer.MAX_VALUE ? (int) reported : null,
-                    hint.issue(), hint.trigger(), hint.line());
+                    hint.issue(), hint.trigger(), hint.line(), hint.decisionLine());
             }).toList();
         }
 
@@ -159,7 +169,7 @@ final class LlmEvaluationDiagnostics {
             evaluated ? observation.llmFindingCount() : null, trace.limits, evaluated ? trace.signals : null,
             evaluated ? trace.excludedModelCount : null, evaluated ? trace.retainedFinding : null,
             evaluated ? trace.modelLocationHit : null, evaluated ? trace.ruleLocationHit : null, trace.blind,
-            evaluated ? trace.counts : null);
+            evaluated ? trace.counts : null, trace.inputs);
         return replace(value, next);
     }
 

@@ -133,6 +133,7 @@ export interface LlmEvaluationRun {
         issueCategory?: string | null;
         triggerCategory?: string | null;
         evidenceLine?: number | null;
+        decisionLine?: number | null;
         fileOrdinal?: number | null;
         lineNumber?: number | null;
       }[] | null;
@@ -157,6 +158,10 @@ export interface LlmEvaluationRun {
       blindDiagnostic?: boolean | null;
       ruleFindingCount?: number | null;
       llmFindingCount?: number | null;
+      inputCounts?: {
+        raw: number; emptyArrays: number; missing: number; nullFields: number; invalid: number;
+        singleObjects: number; discarded: number; failures: number;
+      } | null;
       candidateCounts?: { parsed: number; scored: number; afterVerification: number } | null;
       status: string;
       failureCode: string | null;

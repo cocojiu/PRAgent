@@ -44,34 +44,18 @@ public class LlmReviewSchemaRepairer {
     }
 
     private ArrayNode repairFindings(JsonNode findingsNode) {
-        ArrayNode repairedFindings = objectMapper.createArrayNode();
-        if (findingsNode == null || findingsNode.isMissingNode() || findingsNode.isNull()) {
-            return repairedFindings;
-        }
-        if (findingsNode.isObject()) {
-            ObjectNode finding = repairFinding(findingsNode);
-            if (finding != null) {
-                repairedFindings.add(finding);
-            }
-            return repairedFindings;
-        }
-        if (!findingsNode.isArray()) {
-            return repairedFindings;
-        }
-        for (JsonNode findingNode : findingsNode) {
-            ObjectNode finding = repairFinding(findingNode);
-            if (finding != null) {
-                repairedFindings.add(finding);
+        ArrayNode result = objectMapper.createArrayNode();
+        if (findingsNode == null) return result;
+        if (findingsNode.isObject()) result.add(repairFinding(findingsNode));
+        if (findingsNode.isArray()) {
+            for (JsonNode item : findingsNode) {
+                if (item.isObject()) result.add(repairFinding(item));
             }
         }
-        return repairedFindings;
+        return result;
     }
 
     private ObjectNode repairFinding(JsonNode finding) {
-        if (!finding.isObject()) {
-            return null;
-        }
-
         ObjectNode repaired = objectMapper.createObjectNode();
         String severity = normalizeEnum(readText(finding, "severity", "level"), SEVERITY_LEVELS, "LOW");
         String confidence = readText(finding, "confidence");

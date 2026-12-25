@@ -50,11 +50,18 @@ class LlmEvaluationPreviewRunnerTest {
                 "summary", 10, 20, 30, BigDecimal.ONE);
             when(reviewer.reviewForEvaluation(any(), any(), any(), eq("openai"), eq("gpt-test"))).thenReturn(result);
             var trace = new LlmEvaluationDiagnostics.Trace();
+            trace.input("ARRAY", 14, 2);
+            trace.input("SINGLE", 1, 0);
+            trace.input("EMPTY", 0, 0);
             trace.count(8, 7, 7);
             trace.count(5, 4, 4);
             var observation = runner.run(sample(false, null), "openai", "gpt-test", ReviewDeadline.unlimited(), null, trace);
             var row = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null, observation, trace)
                 .samples().getFirst();
+            assertThat(row.inputCounts().raw()).isEqualTo(15);
+            assertThat(row.inputCounts().emptyArrays()).isOne();
+            assertThat(row.inputCounts().discarded()).isEqualTo(2);
+            assertThat(row.inputCounts().singleObjects()).isOne();
             assertThat(row.candidateCounts().parsed()).isEqualTo(13);
             assertThat(row.candidateCounts().scored()).isEqualTo(11);
             assertThat(row.candidateCounts().afterVerification()).isEqualTo(11);

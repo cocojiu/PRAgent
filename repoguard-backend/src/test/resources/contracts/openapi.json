@@ -12201,6 +12201,10 @@
           "triggerCategory" : {
             "type" : "string"
           },
+          "decisionLine" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
           "evidenceLine" : {
             "type" : "integer",
             "format" : "int32"
@@ -13186,6 +13190,45 @@
             "type" : "string"
           }
         }
+      },
+      "InputCounts" : {
+        "type" : "object",
+        "x-java-type" : "InputCounts",
+        "properties" : {
+          "raw" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "emptyArrays" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "missing" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "nullFields" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "invalid" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "singleObjects" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "discarded" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "failures" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "raw", "emptyArrays", "missing", "nullFields", "invalid", "singleObjects", "discarded", "failures" ]
       },
       "LlmEvaluationObservationRequest" : {
         "type" : "object",
@@ -17538,6 +17581,9 @@
           },
           "ruleLocationHit" : {
             "type" : "boolean"
+          },
+          "inputCounts" : {
+            "$ref" : "#/components/schemas/InputCounts"
           },
           "candidateCounts" : {
             "$ref" : "#/components/schemas/CandidateCounts"
