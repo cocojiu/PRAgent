@@ -52,6 +52,10 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
     private final boolean compact, extended;
     private final LlmPullRequestReviewer.TruncationListener limits;
 
+    @Override public ReviewResult parseReview(LlmReviewResultParser parser, String content) {
+        return limits == null ? parser.parse(content) : parser.parse(content, limits::input);
+    }
+
     @Override public void recordCandidates(int parsed, int scored, int verified) {
         if (limits != null) limits.candidates(parsed, scored, verified);
     }

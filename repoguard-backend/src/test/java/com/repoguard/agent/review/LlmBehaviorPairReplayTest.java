@@ -120,7 +120,7 @@ class LlmBehaviorPairReplayTest {
             var row = replay(sample, test[1], "MEDIUM", evidence, "Unsupported option PRIVATE_VALUE",
                 "During initialization PRIVATE_VALUE", "Check the input");
             var hint = DiagnosticHint.from(row, sample.patch());
-            assertThat(hint).isEqualTo(new DiagnosticHint("COMPATIBILITY", "STARTUP", test[2]));
+            assertThat(hint).isEqualTo(new DiagnosticHint("COMPATIBILITY", "STARTUP", test[2], null));
             assertThat(JSON.writeValueAsString(hint)).doesNotContain("PRIVATE_VALUE", sample.path(), evidence);
             assertThat(row.lineNumber()).isEqualTo(test[1]);
             assertThat(DiagnosticHint.from(row, sample.patch() + "\n@@ -0,0 +" + (test[1] - 1) + " @@\n+" + evidence).line()).isNull();
@@ -133,6 +133,26 @@ class LlmBehaviorPairReplayTest {
             String evidence = original == 288 ? quote + "\n" + lines.get(289).substring(1).strip() : quote;
             var row = replay(sample, original, "MEDIUM", evidence, "Unknown", "Unknown", "Inspect");
             assertThat(DiagnosticHint.from(row, sample.patch()).line()).isNull();
+        }
+    }
+
+    @Test
+    void separatesSourceEvidenceFromTheUniqueLaterComparison() throws IOException {
+        var sample = corpus().pairs().get(2).introduced();
+        var additions = LlmReviewQualityScorer.diagnosticAdditions(sample.patch());
+        for (int source : List.of(286, 370)) {
+            String quote = additions.get(source).substring(1).strip();
+            var row = replay(sample, source, "MEDIUM", quote, "Checksum mismatch", "Restore", "Review");
+            var hint = DiagnosticHint.from(row, sample.patch());
+            assertThat(hint.line()).isEqualTo(source);
+            assertThat(hint.decisionLine()).isEqualTo(371);
+            assertThat(row.lineNumber()).isEqualTo(source);
+            String suffix = "\n@@ -0,0 +500 @@\n";
+            assertThat(DiagnosticHint.from(row, sample.patch() + suffix + additions.get(371)).decisionLine()).isNull();
+            assertThat(DiagnosticHint.from(row, sample.patch() + suffix + "+" + quote).decisionLine()).isNull();
+            assertThat(DiagnosticHint.from(row, sample.patch().replace(additions.get(371), " unchanged")).decisionLine()).isNull();
+            assertThat(DiagnosticHint.from(replay(sample, source, "MEDIUM", quote, "Startup", "Start", "Review"),
+                sample.patch()).decisionLine()).isNull();
         }
     }
 

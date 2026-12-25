@@ -32,15 +32,8 @@ class LlmChunkReviewAggregator {
         int maxInFlightChunks
     ) {
         this(
-            promptBuilder,
-            reviewMerger,
-            qualityScorer,
-            costEstimator,
-            metrics,
-            chunkExecutor,
-            maxTotalChunks,
-            maxInFlightChunks,
-            LlmHighRiskVerificationService.defaults()
+            promptBuilder, reviewMerger, qualityScorer, costEstimator, metrics, chunkExecutor, maxTotalChunks,
+            maxInFlightChunks, LlmHighRiskVerificationService.defaults()
         );
     }
 
@@ -130,7 +123,7 @@ class LlmChunkReviewAggregator {
                     budget::remainingNanos
                 );
                 var verified = scoreAndVerify(context, chunk.diff(), fullDiff,
-                    reviewResultParser.parse(callResult.content()), budget);
+                    context.llmReviewCaller().parseReview(reviewResultParser, callResult.content()), budget);
                 return LlmChunkReviewOutcome.llm(
                     verified.review(),
                     LlmCallResult.combine(callResult, verified.verificationUsage()),

@@ -19,6 +19,21 @@ class LlmReviewResultParserTest {
     );
 
     @Test
+    void distinguishesEmptyFromMissingAndDiscardedWithoutRetainingText() {
+        var events = new java.util.ArrayList<String>();
+        LlmReviewResultParser.InputObserver observer = (shape, raw, dropped) ->
+            events.add(shape + "/" + raw + "/" + dropped);
+        for (String field : java.util.List.of("[]", "null", "true", "{}", "[{},null,42,\"PRIVATE\",[]]")) {
+            String response = "{\"findings\":" + field + "}";
+            assertThat(parser.parse(response, observer).findings()).isEqualTo(parser.parse(response).findings());
+        }
+        parser.parse("{}", observer);
+        assertThatThrownBy(() -> parser.parse("{\"findings\":[", observer)).isInstanceOf(IllegalStateException.class);
+        assertThat(events).containsExactly("EMPTY/0/0", "NULL/0/0", "INVALID/0/0", "SINGLE/1/0",
+            "ARRAY/5/4", "MISSING/0/0", "FAILED/0/0");
+    }
+
+    @Test
     void reportsIncompleteJsonWithoutGuessingTokenExhaustionOrLoggingContent() {
         assertThatThrownBy(() -> parser.parse("{\"findings\":[{\"message\":\"private fragment"))
             .isInstanceOf(IllegalStateException.class)

@@ -103,6 +103,21 @@ const topics = new Map(Object.entries({
   RESTORE: "数据还原", STARTUP: "初始化", STRICT_EXIT: "非零状态退出", DECRYPT: "解密"
 }));
 
+export function inputSummary(row: Pick<Sample, "inputCounts">) {
+  const c = row.inputCounts;
+  if (!c) return "";
+  const details = [
+    ["空数组", c.emptyArrays], ["缺少 findings", c.missing], ["findings 为空值", c.nullFields],
+    ["findings 类型错误", c.invalid], ["单对象转数组", c.singleObjects],
+    ["丢弃非对象项", c.discarded], ["解析失败", c.failures]
+  ] as const;
+  if (!Number.isSafeInteger(c.raw) || c.raw < 0 || c.discarded > c.raw ||
+      details.some(([, n]) => !Number.isSafeInteger(n) || n < 0)) return "";
+  const summary = details.filter(([, n]) => n > 0).map(([label, n]) => label + " " + n);
+  if (c.raw > 0 || c.emptyArrays > 0) summary.unshift("原始候选项 " + c.raw);
+  return summary.join(" · ");
+}
+
 export function candidateFlow(row: Pick<Sample, "status" | "candidateCounts" | "llmFindingCount" | "excludedModelCount">) {
   const counts = row.candidateCounts;
   if (row.status !== "SUCCEEDED" || !counts) return "";
@@ -127,6 +142,10 @@ function hintText(item: Signal) {
   if (line && Number.isSafeInteger(line) && line > 0 && item.lineNumber && item.lineNumber > 0 &&
       Math.abs(line - item.lineNumber) <= 2 && !["PRECHECK_REJECTED", "REJECTED"].includes(item.verification)) {
     parts.push(line === item.lineNumber ? "证据与原报行一致" : "证据指向第 " + line + " 行（保留原报行，待核对）");
+    const decision = item.decisionLine;
+    if (item.issueCategory === "COMPARISON" && decision && Number.isSafeInteger(decision) && decision > line) {
+      parts.push("比较判定候选：第 " + decision + " 行（待核对，不改评分）");
+    }
   }
   return parts.length ? " · " + parts.join(" · ") : "";
 }

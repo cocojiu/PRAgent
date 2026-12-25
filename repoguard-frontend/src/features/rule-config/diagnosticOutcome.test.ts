@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { budgetStopText, candidateFlow, diagnosticOutcome, findingText, locationText, sourceSummary, sampleStatus, truncationText } from "./diagnosticOutcome";
+import { budgetStopText, candidateFlow, diagnosticOutcome, findingText, inputSummary, locationText, sourceSummary, sampleStatus, truncationText } from "./diagnosticOutcome";
 
 it("leaves unlabelled blind runs out of quality denominators", () => {
   const row = { status: "SUCCEEDED", blindDiagnostic: true, predictedFinding: true, expectedFinding: null, retainedFinding: true,
@@ -134,4 +134,25 @@ it("keeps the original anchor and ignores arbitrary model text", () => {
   expect(findingText({ ...item, issueCategory: "PRIVATE", triggerCategory: "PRIVATE" })).not.toContain("PRIVATE");
   expect(findingText({ ...item, verification: "REJECTED" })).not.toContain("证据指向");
   expect(findingText({ ...item, evidenceLine: 430 })).not.toContain("证据指向");
+});
+
+it("distinguishes explicit empty arrays from malformed and missing responses", () => {
+  const counts = { raw: 0, emptyArrays: 0, missing: 0, nullFields: 0, invalid: 0,
+    singleObjects: 0, discarded: 0, failures: 0 };
+  expect(inputSummary({})).toBe("");
+  expect(inputSummary({ inputCounts: { ...counts, emptyArrays: 1 } })).toBe("原始候选项 0 · 空数组 1");
+  expect(inputSummary({ inputCounts: { ...counts, missing: 1 } })).toBe("缺少 findings 1");
+  expect(inputSummary({ inputCounts: { ...counts, failures: 1 } })).toBe("解析失败 1");
+  expect(inputSummary({ inputCounts: { ...counts, raw: 3, discarded: 2 } })).toBe("原始候选项 3 · 丢弃非对象项 2");
+  expect(inputSummary({ inputCounts: { ...counts, discarded: 1 } })).toBe("");
+});
+
+it("keeps comparison suggestions distinct from the reported evidence", () => {
+  const item = { source: "LLM", dimension: "DATA", severity: "MEDIUM", confidence: "HIGH",
+    verification: "VERIFIED", issueCategory: "COMPARISON", lineNumber: 286, evidenceLine: 286, decisionLine: 371 };
+  expect(findingText(item)).toContain("第 286 行");
+  expect(findingText(item)).toContain("比较判定候选：第 371 行");
+  expect(findingText({ ...item, evidenceLine: null })).not.toContain("比较判定候选");
+  expect(findingText({ ...item, decisionLine: 285 })).not.toContain("比较判定候选");
+  expect(findingText({ ...item, verification: "REJECTED" })).not.toContain("比较判定候选");
 });
