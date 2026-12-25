@@ -142,6 +142,13 @@
           <el-table-column label="计价来源" min-width="240"><template #default="{ row }"><span :title="row.costSnapshot?.pricingVersion">{{ llmCostSourceText(row.costSnapshot) }}</span></template></el-table-column>
         </el-table>
         <template v-for="sample in activeRun.diagnostics.samples" :key="sample.sampleId">
+          <details v-if="sample.removedCandidates?.length">
+            <summary>{{ sample.sampleId }} · 复核移除明细（展示 {{ sample.removedCandidates.length }} 条，最多 10 条）</summary>
+            <p>以下是复核器给出的移除依据，不计入保留发现。文件序号从 1 开始。</p>
+            <ol>
+              <li v-for="(item, index) in sample.removedCandidates" :key="index">{{ removalText(item) }}</li>
+            </ol>
+          </details>
           <details v-if="sample.findingSignals?.length">
             <summary>{{ sample.sampleId }} · 发现详情（{{ sample.findingSignals.length }} 条，最多展示前 10 条）</summary>
             <p>文件序号从 1 开始，按受控样本中的文件顺序排列。数量与详情保留原始发现。计入标注对比仅表示该候选参与样本判定，不能证明缺陷成立。单条发现需对照原始改动复核。问题与触发条件线索按关键词归类，证据行表示模型引用位置，比较判定候选表示补丁中使用该变量的比较位置，均不改变评分。</p>
@@ -232,7 +239,7 @@
 </template>
 
 <script setup lang="ts">
-import { budgetStopText, candidateFlow, diagnosticOutcome, findingText, inputSummary, locationText, sourceSummary, sampleStatus, truncationText } from "../diagnosticOutcome";
+import { budgetStopText, candidateFlow, diagnosticOutcome, findingText, inputSummary, locationText, removalText, sourceSummary, sampleStatus, truncationText } from "../diagnosticOutcome";
 import { blockerSummary, budgetHint, checkExport } from "../evaluationHistory";
 import LlmEvaluationHistory from "./LlmEvaluationHistory.vue";
 import { reportRate } from "../evaluationRate";

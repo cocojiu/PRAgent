@@ -119,7 +119,8 @@ public record ReviewFindingResult(
     }
 
     /** Diagnostic metadata only. Never return free text or change the anchor used for scoring. */
-    public record DiagnosticHint(String issue, String trigger, Integer line, Integer decisionLine) {
+    public record DiagnosticHint(String issue, String trigger, Integer line, Integer decisionLine, String matchReason) {
+        private record Match(Integer line, String reason) { }
         private enum Topic {
             READINESS("readiness|not ready|就绪|探活|健康检查"),
             AUTH("authentication|认证|鉴权|登录失败"),
@@ -147,19 +148,19 @@ public record ReviewFindingResult(
         }
 
         public static DiagnosticHint from(ReviewFindingResult row, String patch) {
-            if (!"LLM".equalsIgnoreCase(row.source())) return new DiagnosticHint(null, null, null, null);
+            if (!"LLM".equalsIgnoreCase(row.source())) return new DiagnosticHint(null, null, null, null, null);
             String issue = Topic.classify(row.issueType() + " " + row.message());
             String trigger = Topic.classify(row.preconditions());
             Integer anchor = row.lineNumber();
             if (anchor == null || anchor < 1 || patch == null || row.evidence() == null
                 || "PRECHECK_REJECTED".equals(row.verificationStatus()) || "REJECTED".equals(row.verificationStatus())) {
-                return new DiagnosticHint(issue, trigger, null, null);
+                return new DiagnosticHint(issue, trigger, null, null, patch == null ? "NO_PATCH" : row.evidence() == null ? "NO_EVIDENCE" : null);
             }
             var lines = LlmReviewQualityScorer.diagnosticAdditions(patch);
-            Integer line = evidenceLine(anchor, row.evidence(), lines);
-            Integer comparison = line != null && row.filePath() != null && row.filePath().endsWith(".sh")
-                && "COMPARISON".equals(issue) ? decision(lines, line) : null;
-            return new DiagnosticHint(issue, trigger, line, comparison);
+            Match evidence = evidenceLine(anchor, row.evidence(), lines);
+            Match comparison = evidence.line() != null && row.filePath() != null && row.filePath().endsWith(".sh")
+                && "COMPARISON".equals(issue) ? decision(lines, evidence.line()) : new Match(null, evidence.reason());
+            return new DiagnosticHint(issue, trigger, evidence.line(), comparison.line(), comparison.reason());
         }
 
         private static final Pattern ASSIGN = Pattern.compile("^([a-zA-Z_][a-zA-Z_0-9]*)=");
@@ -168,28 +169,28 @@ public record ReviewFindingResult(
             + "\\s+(?:==|!=)\\s+" + OPERAND + "\\s+\\]\\](?:\\s+\\\\)?$");
 
         // Only suggest a comparison. A partial patch cannot establish runtime control flow.
-        private static Integer decision(Map<Integer, String> lines, int evidence) {
+        private static Match decision(Map<Integer, String> lines, int evidence) {
             var assignment = ASSIGN.matcher(lines.get(evidence).substring(1).strip());
-            if (!assignment.find()) return null;
+            if (!assignment.find()) return new Match(null, "NOT_ASSIGNMENT");
             String variable = assignment.group(1);
             Integer result = null;
             for (var entry : lines.entrySet()) {
                 String code = entry.getValue().substring(1).strip();
-                if (entry.getKey() != evidence && code.startsWith(variable + "=")) return null;
+                if (entry.getKey() != evidence && code.startsWith(variable + "=")) return new Match(null, "REASSIGNED");
                 if (entry.getKey() <= evidence) continue;
                 var comparison = COMPARE.matcher(code);
                 if (!comparison.matches() || comparison.group(1).equals(comparison.group(2))) continue;
                 if (!variable.equals(comparison.group(1)) && !variable.equals(comparison.group(2))) continue;
-                if (result != null) return null;
+                if (result != null) return new Match(null, "MULTIPLE_COMPARISONS");
                 result = entry.getKey();
             }
-            return result;
+            return new Match(result, result == null ? "NO_COMPARISON" : null);
         }
 
-        private static Integer evidenceLine(int anchor, String text, Map<Integer, String> lines) {
+        private static Match evidenceLine(int anchor, String text, Map<Integer, String> lines) {
             String evidence = text.split(" \\| LLM quality score=", 2)[0];
-            if (evidence.startsWith("LLM quality score=")) return null;
-            if (!lines.containsKey(anchor)) return null;
+            if (evidence.isBlank() || evidence.startsWith("LLM quality score=")) return new Match(null, "NO_EVIDENCE");
+            if (!lines.containsKey(anchor)) return new Match(null, "NO_ADDITION");
             Integer match = null;
             for (var entry : lines.entrySet()) {
                 int candidate = entry.getKey();
@@ -204,10 +205,10 @@ public record ReviewFindingResult(
                 if (code.endsWith("\\")) code = code.substring(0, code.length() - 1).stripTrailing();
                 if (code.length() < 8 || code.startsWith("#") || code.startsWith("//") || code.startsWith("/*")
                     || code.chars().noneMatch(Character::isLetterOrDigit) || !evidence.contains(code)) continue;
-                if (match != null) return null;
+                if (match != null) return new Match(null, "MULTIPLE_QUOTES");
                 match = entry.getKey();
             }
-            return match;
+            return new Match(match, match == null ? "NO_QUOTE" : null);
         }
     }
 }

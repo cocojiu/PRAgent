@@ -56,6 +56,11 @@ final class LlmEvaluationReviewCaller implements LlmReviewCaller {
         return limits == null ? parser.parse(content) : parser.parse(content, limits::input);
     }
 
+    @Override public void removed(ReviewFindingResult row, LlmHighRiskVerificationDecision decision) {
+        if (limits != null) limits.removed(row, decision.verdict() == LlmHighRiskVerificationDecision.Verdict.REJECTED,
+            decision.evidenceSupported(), decision.preconditionsSatisfied(), decision.addedLineValid(), decision.protectionPresent());
+    }
+
     @Override public void recordCandidates(int parsed, int scored, int verified) {
         if (limits != null) limits.candidates(parsed, scored, verified);
     }

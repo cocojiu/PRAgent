@@ -7,6 +7,8 @@ interface LlmReviewCaller {
 
     default ReviewResult parseReview(LlmReviewResultParser parser, String content) { return parser.parse(content); }
 
+    default void removed(ReviewFindingResult row, LlmHighRiskVerificationDecision decision) { }
+
     default void recordCandidates(int parsed, int scored, int verified) { }
 
     LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff);

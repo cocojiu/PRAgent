@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { budgetStopText, candidateFlow, diagnosticOutcome, findingText, inputSummary, locationText, sourceSummary, sampleStatus, truncationText } from "./diagnosticOutcome";
+import { budgetStopText, candidateFlow, diagnosticOutcome, findingText, inputSummary, locationText, removalText, sourceSummary, sampleStatus, truncationText } from "./diagnosticOutcome";
 
 it("leaves unlabelled blind runs out of quality denominators", () => {
   const row = { status: "SUCCEEDED", blindDiagnostic: true, predictedFinding: true, expectedFinding: null, retainedFinding: true,
@@ -155,4 +155,19 @@ it("keeps comparison suggestions distinct from the reported evidence", () => {
   expect(findingText({ ...item, evidenceLine: null })).not.toContain("比较判定候选");
   expect(findingText({ ...item, decisionLine: 285 })).not.toContain("比较判定候选");
   expect(findingText({ ...item, verification: "REJECTED" })).not.toContain("比较判定候选");
+});
+
+it("explains removals without rendering arbitrary categories", () => {
+  const item = { fileOrdinal: 1, lineNumber: 340, issueCategory: "PRIVATE", rejected: true,
+    evidenceSupported: false, preconditionsSatisfied: false, addedLineValid: true, protectionPresent: false };
+  expect(removalText(item)).toBe("文件 #1 · 第 340 行 · 复核明确拒绝 · 证据不足 · 前提不成立");
+  expect(removalText({ ...item, rejected: false, evidenceSupported: true, preconditionsSatisfied: true,
+    protectionPresent: true })).toBe("文件 #1 · 第 340 行 · 已有保护措施");
+});
+
+it("shows only known evidence mismatch reasons and preserves old reports", () => {
+  const item = { source: "LLM", dimension: "DATA", severity: "MEDIUM", confidence: "HIGH", verification: "VERIFIED" };
+  expect(findingText({ ...item, matchReason: "NO_QUOTE" })).toContain("完整代码引用");
+  expect(findingText({ ...item, matchReason: "MULTIPLE_QUOTES" })).toContain("多条新增代码");
+  expect(findingText({ ...item, matchReason: "PRIVATE" })).toBe(findingText(item));
 });

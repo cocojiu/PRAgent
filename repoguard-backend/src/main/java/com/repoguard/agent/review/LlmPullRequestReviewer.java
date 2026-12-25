@@ -125,6 +125,8 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
     @FunctionalInterface
     public interface TruncationListener {
         default void input(String shape, int raw, int discarded) { }
+        default void removed(ReviewFindingResult row, boolean rejected, boolean evidence,
+            boolean preconditions, boolean validLine, boolean protectedByCode) { }
         default void candidates(int parsed, int scored, int verified) { }
         void record(String stage, String reason, int outputLimit, Integer thinkingBudget, Integer completionTokens,
             Integer promptTokens, Integer chunkIndex, Integer chunkTotal, Integer changedLines, PullRequestDiff chunk);

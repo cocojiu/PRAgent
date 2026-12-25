@@ -75,51 +75,21 @@ class LlmHighRiskVerificationService {
                 continue;
             }
             eligibleIndex++;
-            if (!properties.isEnabled()) {
-                resolved.add(policyResolver.downgradeLlmCandidate(
-                    finding,
-                    LlmVerificationStatus.UNAVAILABLE,
-                    "verification_disabled"
-                ));
-                unavailable++;
-                continue;
-            }
-            if (eligibleIndex > properties.getMaxCandidates()) {
-                resolved.add(policyResolver.downgradeLlmCandidate(
-                    finding,
-                    LlmVerificationStatus.LIMIT_EXCEEDED,
-                    "max_candidates"
-                ));
-                unavailable++;
-                continue;
-            }
-            if (budget.exhausted()) {
-                resolved.add(policyResolver.downgradeLlmCandidate(
-                    finding,
-                    LlmVerificationStatus.UNAVAILABLE,
-                    "pipeline_budget_exhausted"
-                ));
-                unavailable++;
-                continue;
-            }
-            if (!context.llmReviewCaller().supportsHighRiskVerification()) {
-                resolved.add(policyResolver.downgradeLlmCandidate(
-                    finding,
-                    LlmVerificationStatus.UNAVAILABLE,
-                    "caller_does_not_support_verification"
-                ));
+            String unavailableReason = !properties.isEnabled() ? "verification_disabled"
+                : eligibleIndex > properties.getMaxCandidates() ? "max_candidates"
+                : budget.exhausted() ? "pipeline_budget_exhausted"
+                : !context.llmReviewCaller().supportsHighRiskVerification() ? "caller_does_not_support_verification" : null;
+            if (unavailableReason != null) {
+                var status = "max_candidates".equals(unavailableReason)
+                    ? LlmVerificationStatus.LIMIT_EXCEEDED : LlmVerificationStatus.UNAVAILABLE;
+                resolved.add(policyResolver.downgradeLlmCandidate(finding, status, unavailableReason));
                 unavailable++;
                 continue;
             }
             attempted++;
             try {
                 LlmCallResult callResult = context.llmReviewCaller().verifyHighRisk(
-                    context.settings(),
-                    context.task(),
-                    diff,
-                    finding,
-                    context.promptContext(),
-                    budget::remainingNanos
+                    context.settings(), context.task(), diff, finding, context.promptContext(), budget::remainingNanos
                 );
                 if (callResult == null) {
                     throw new IllegalStateException("High-risk verification returned no response");
@@ -130,6 +100,12 @@ class LlmHighRiskVerificationService {
                     resolved.add(policyResolver.resolveVerifiedLlmCandidate(
                         finding, decision, effectiveEnforcementMode(context.settings())
                     ));
+                } else {
+                    try {
+                        context.llmReviewCaller().removed(finding, decision);
+                    } catch (RuntimeException ignored) {
+                        LOGGER.warn("Verification removal metadata unavailable");
+                    }
                 }
                 if (decision.verified()) {
                     verified++;
