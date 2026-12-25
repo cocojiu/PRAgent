@@ -104,8 +104,21 @@ class LlmHighRiskVerificationServiceTest {
 
         assertThat(outcome.review().findings()).isEmpty();
         assertThat(outcome.review().riskLevel()).isEqualTo("INFO");
+        assertThat(caller.removals).hasSize(2);
+        assertThat(caller.removals.getFirst().verdict()).isEqualTo(LlmHighRiskVerificationDecision.Verdict.REJECTED);
+        assertThat(caller.removals.getLast().protectionPresent()).isTrue();
         assertThat(outcome.summary()).isEqualTo(new LlmVerificationSummary(2, 0, 2, 0));
         assertThat(outcome.verificationUsage().totalTokens()).isEqualTo(6);
+    }
+
+    @Test
+    void recordingFailureDoesNotRestoreRejectedFindings() {
+        var caller = new StubCaller(true, result(rejectedJson(), 2, 1, 3));
+        caller.failRecording = true;
+        var outcome = service(new LlmVerificationProperties()).verify(context(caller), diff(),
+            ReviewResult.completed("HIGH", List.of(candidate("HIGH"))), activeBudget());
+        assertThat(outcome.review().findings()).isEmpty();
+        assertThat(outcome.summary()).isEqualTo(new LlmVerificationSummary(1, 0, 1, 0));
     }
 
     @Test
@@ -120,6 +133,7 @@ class LlmHighRiskVerificationServiceTest {
         );
 
         assertThat(outcome.review().findings()).singleElement().satisfies(finding -> {
+            assertThat(caller.removals).isEmpty();
             assertThat(finding.verificationStatus()).isEqualTo("UNCERTAIN");
             assertThat(finding.enforcementMode()).isEqualTo("OBSERVE");
         });
@@ -366,6 +380,12 @@ class LlmHighRiskVerificationServiceTest {
         private final boolean supported;
         private final Queue<LlmCallResult> results;
         private int verificationCalls;
+        private boolean failRecording;
+        private final List<LlmHighRiskVerificationDecision> removals = new java.util.ArrayList<>();
+        @Override public void removed(ReviewFindingResult row, LlmHighRiskVerificationDecision decision) {
+            if (failRecording) throw new IllegalStateException("test recorder failure");
+            removals.add(decision);
+        }
 
         private StubCaller(boolean supported, LlmCallResult... results) {
             this.supported = supported;

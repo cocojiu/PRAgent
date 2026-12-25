@@ -120,7 +120,7 @@ class LlmBehaviorPairReplayTest {
             var row = replay(sample, test[1], "MEDIUM", evidence, "Unsupported option PRIVATE_VALUE",
                 "During initialization PRIVATE_VALUE", "Check the input");
             var hint = DiagnosticHint.from(row, sample.patch());
-            assertThat(hint).isEqualTo(new DiagnosticHint("COMPATIBILITY", "STARTUP", test[2], null));
+            assertThat(hint).isEqualTo(new DiagnosticHint("COMPATIBILITY", "STARTUP", test[2], null, null));
             assertThat(JSON.writeValueAsString(hint)).doesNotContain("PRIVATE_VALUE", sample.path(), evidence);
             assertThat(row.lineNumber()).isEqualTo(test[1]);
             assertThat(DiagnosticHint.from(row, sample.patch() + "\n@@ -0,0 +" + (test[1] - 1) + " @@\n+" + evidence).line()).isNull();
@@ -146,10 +146,15 @@ class LlmBehaviorPairReplayTest {
             var hint = DiagnosticHint.from(row, sample.patch());
             assertThat(hint.line()).isEqualTo(source);
             assertThat(hint.decisionLine()).isEqualTo(371);
+            assertThat(hint.matchReason()).isNull();
+            assertThat(DiagnosticHint.from(row, sample.patch().replace(additions.get(371), " unchanged")).matchReason())
+                .isEqualTo("NO_COMPARISON");
+            var unsupported = replay(sample, source, "MEDIUM", "unrelated", "Checksum mismatch", "Restore", "Review");
+            assertThat(DiagnosticHint.from(unsupported, sample.patch()).matchReason()).isEqualTo("NO_QUOTE");
             assertThat(row.lineNumber()).isEqualTo(source);
             String suffix = "\n@@ -0,0 +500 @@\n";
-            assertThat(DiagnosticHint.from(row, sample.patch() + suffix + additions.get(371)).decisionLine()).isNull();
-            assertThat(DiagnosticHint.from(row, sample.patch() + suffix + "+" + quote).decisionLine()).isNull();
+            assertThat(DiagnosticHint.from(row, sample.patch() + suffix + additions.get(371)).matchReason()).isEqualTo("MULTIPLE_COMPARISONS");
+            assertThat(DiagnosticHint.from(row, sample.patch() + suffix + "+" + quote).matchReason()).isEqualTo("REASSIGNED");
             assertThat(DiagnosticHint.from(row, sample.patch().replace(additions.get(371), " unchanged")).decisionLine()).isNull();
             assertThat(DiagnosticHint.from(replay(sample, source, "MEDIUM", quote, "Startup", "Start", "Review"),
                 sample.patch()).decisionLine()).isNull();

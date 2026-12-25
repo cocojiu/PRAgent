@@ -12201,6 +12201,9 @@
           "triggerCategory" : {
             "type" : "string"
           },
+          "matchReason" : {
+            "type" : "string"
+          },
           "decisionLine" : {
             "type" : "integer",
             "format" : "int32"
@@ -15358,6 +15361,39 @@
           }
         }
       },
+      "RemovedCandidate" : {
+        "type" : "object",
+        "x-java-type" : "RemovedCandidate",
+        "properties" : {
+          "fileOrdinal" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "lineNumber" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "issueCategory" : {
+            "type" : "string"
+          },
+          "rejected" : {
+            "type" : "boolean"
+          },
+          "evidenceSupported" : {
+            "type" : "boolean"
+          },
+          "preconditionsSatisfied" : {
+            "type" : "boolean"
+          },
+          "addedLineValid" : {
+            "type" : "boolean"
+          },
+          "protectionPresent" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "rejected", "evidenceSupported", "preconditionsSatisfied", "addedLineValid", "protectionPresent" ]
+      },
       "RepositoryPolicyPreviewResponse" : {
         "type" : "object",
         "x-java-type" : "RepositoryPolicyPreviewResponse",
@@ -17581,6 +17617,12 @@
           },
           "ruleLocationHit" : {
             "type" : "boolean"
+          },
+          "removedCandidates" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/RemovedCandidate"
+            }
           },
           "inputCounts" : {
             "$ref" : "#/components/schemas/InputCounts"

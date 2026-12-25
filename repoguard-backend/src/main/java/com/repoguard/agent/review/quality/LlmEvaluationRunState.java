@@ -91,7 +91,7 @@ final class LlmEvaluationRunState {
         if (snapshot == null) recordSample(id, "FAILED", "BUDGET_EXHAUSTED", result, trace);
         else diagnostics = LlmEvaluationDiagnostics.replace(diagnostics, new LlmEvaluationRunDto.SampleDiagnostic(
             id, "FAILED", "BUDGET_EXHAUSTED", ex.tokens(), snapshot.estimatedAmount(),
-            snapshot.usageSource(), snapshot.costSource(), snapshot, null, null, null, null, trace.limits, null, null, null, null, null, trace.blind, null, trace.inputs));
+            snapshot.usageSource(), snapshot.costSource(), snapshot, null, null, null, null, trace.limits, null, null, null, null, null, trace.blind, null, trace.inputs, null));
     }
 
     boolean markRunning() {

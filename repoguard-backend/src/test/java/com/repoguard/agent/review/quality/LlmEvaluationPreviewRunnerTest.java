@@ -53,11 +53,18 @@ class LlmEvaluationPreviewRunnerTest {
             trace.input("ARRAY", 14, 2);
             trace.input("SINGLE", 1, 0);
             trace.input("EMPTY", 0, 0);
+            for (int i = 0; i < 12; i++) trace.removed(sample(false, null), rows.get(2), true, false, true, true, false);
             trace.count(8, 7, 7);
             trace.count(5, 4, 4);
             var observation = runner.run(sample(false, null), "openai", "gpt-test", ReviewDeadline.unlimited(), null, trace);
             var row = LlmEvaluationDiagnostics.update(initial, "case-1", "SUCCEEDED", null, observation, trace)
                 .samples().getFirst();
+            assertThat(row.removedCandidates()).hasSize(10);
+            var removal = row.removedCandidates().getFirst();
+            assertThat(removal.fileOrdinal()).isOne();
+            assertThat(removal.lineNumber()).isEqualTo(2);
+            assertThat(removal.evidenceSupported()).isFalse();
+            assertThat(removal.toString()).doesNotContain("src/App.java", "message", "fix");
             assertThat(row.inputCounts().raw()).isEqualTo(15);
             assertThat(row.inputCounts().emptyArrays()).isOne();
             assertThat(row.inputCounts().discarded()).isEqualTo(2);

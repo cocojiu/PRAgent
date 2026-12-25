@@ -131,6 +131,26 @@ export function candidateFlow(row: Pick<Sample, "status" | "candidateCounts" | "
     " → 复核后 " + afterVerification + " → 汇总后 " + total + " → 诊断保留 " + (total - excluded);
 }
 
+const matchReasons = new Map(Object.entries({
+  NO_PATCH: "缺少对应补丁", NO_EVIDENCE: "未提供可用证据", NO_ADDITION: "原报行不在新增代码中",
+  NO_QUOTE: "附近没有符合条件的完整代码引用", MULTIPLE_QUOTES: "证据匹配多条新增代码",
+  NOT_ASSIGNMENT: "证据行不是可识别的变量赋值", REASSIGNED: "变量在补丁中多次赋值",
+  MULTIPLE_COMPARISONS: "存在多个相关比较", NO_COMPARISON: "未找到支持的后续比较"
+}));
+
+export function removalText(item: NonNullable<Sample["removedCandidates"]>[number]) {
+  const parts = [item.fileOrdinal ? "文件 #" + item.fileOrdinal : "文件未匹配",
+    item.lineNumber ? "第 " + item.lineNumber + " 行" : "行号未知"];
+  const topic = topics.get(item.issueCategory ?? "");
+  if (topic) parts.push(topic);
+  if (item.rejected) parts.push("复核明确拒绝");
+  if (item.evidenceSupported === false) parts.push("证据不足");
+  if (item.preconditionsSatisfied === false) parts.push("前提不成立");
+  if (item.addedLineValid === false) parts.push("新增行无效");
+  if (item.protectionPresent) parts.push("已有保护措施");
+  return parts.join(" · ");
+}
+
 function hintText(item: Signal) {
   if (item.source !== "LLM") return "";
   const issue = topics.get(item.issueCategory ?? "");
@@ -147,6 +167,8 @@ function hintText(item: Signal) {
       parts.push("比较判定候选：第 " + decision + " 行（待核对，不改评分）");
     }
   }
+  const reason = matchReasons.get(item.matchReason ?? "");
+  if (reason) parts.push("定位提示：" + reason);
   return parts.length ? " · " + parts.join(" · ") : "";
 }
 
