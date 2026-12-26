@@ -42,11 +42,13 @@ public class ReviewTaskExecutorImpl implements ReviewTaskExecutor {
     public void execute(ReviewTaskMessage message) {
         Long tenantId = message.tenantId();
         if (tenantId == null && jdbcTemplate != null) {
-            tenantId = jdbcTemplate.queryForObject(
-                "select tenant_id from review_task where id = ?",
-                Long.class,
-                message.taskId()
-            );
+            try {
+                tenantId = jdbcTemplate.queryForObject("select tenant_id from review_task where id = ?",
+                    Long.class, message.taskId());
+            } catch (org.springframework.dao.EmptyResultDataAccessException removed) {
+                workflow.execute(message, null);
+                return;
+            }
         }
         if (tenantId == null) {
             ReviewTask task = reviewTaskMapper.selectById(message.taskId());

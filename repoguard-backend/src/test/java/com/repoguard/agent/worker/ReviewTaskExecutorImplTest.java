@@ -73,6 +73,22 @@ class ReviewTaskExecutorImplTest {
     }
 
     @Test
+    void removedLegacyTaskIsSkippedButLookupFailuresPropagate() {
+        var jdbc = org.mockito.Mockito.mock(JdbcTemplate.class);
+        var workflow = org.mockito.Mockito.mock(ReviewExecutionWorkflow.class);
+        var guard = org.mockito.Mockito.mock(TenantRuntimeGuard.class);
+        var legacy = message();
+        var consumer = new ReviewTaskExecutorImpl(reviewTaskMapper, workflow, jdbc, guard);
+        when(jdbc.queryForObject("select tenant_id from review_task where id = ?", Long.class, 42L))
+            .thenThrow(new org.springframework.dao.EmptyResultDataAccessException(1))
+            .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("offline"));
+        consumer.execute(legacy);
+        verify(workflow).execute(legacy, null);
+        assertThatThrownBy(() -> consumer.execute(legacy)).hasMessage("offline");
+        org.mockito.Mockito.verifyNoInteractions(guard, reviewTaskMapper);
+    }
+
+    @Test
     void suspendedTenantIsRejectedBeforeTaskIsLoaded() {
         TenantCatalogMapper tenantCatalogMapper = org.mockito.Mockito.mock(TenantCatalogMapper.class);
         ReviewExecutionWorkflow workflow = org.mockito.Mockito.mock(ReviewExecutionWorkflow.class);
