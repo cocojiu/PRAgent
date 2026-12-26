@@ -2,7 +2,8 @@ import type { LlmEvaluationReport } from "@/types";
 import type { LlmEvaluationExport } from "@/types/llmModelRelease";
 import { observedCount } from "./evaluationRate";
 
-function comparable(report: LlmEvaluationReport) {
+export function comparable(report: Pick<LlmEvaluationReport,
+  "lifecycleStatus" | "authorized" | "status" | "sampleFingerprint" | "sampleCount" | "blockers">) {
   return report.lifecycleStatus === "ACTIVE" && report.authorized
     && ["COMPLETED", "PROVISIONAL"].includes(report.status)
     && /^[a-f0-9]{64}$/i.test(report.sampleFingerprint ?? "")
