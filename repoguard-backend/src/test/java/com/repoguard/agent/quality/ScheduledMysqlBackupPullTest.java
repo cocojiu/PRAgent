@@ -312,6 +312,25 @@ class ScheduledMysqlBackupPullTest {
             result = inspect()
             assert 'backup_archive=VERIFIED' in result and 'backup_retained=1' in result
             assert 'backup_rehearsal=unconfirmed' in result
+            assert 'backup_timerRun=UNCONFIRMED' in result
+            def evidence(delay=1, exit_code=0, active='inactive', **changes):
+                trigger = (now-610) * 1000000
+                timer = types.SimpleNamespace(stdout=f't {trigger}'.encode())
+                service = types.SimpleNamespace(stdout=(
+                    f't {trigger + delay*1000000}\\nt {(now-58)*1000000}\\ni 1\\ni {exit_code}\\ns "success"').encode())
+                unit = types.SimpleNamespace(stdout=f's "{active}"'.encode())
+                with patch.object(m.subprocess, 'run', side_effect=[timer, unit, service]):
+                    return m.timer_evidence({**state, 'status':'SUCCESS_RECORDED', **changes})
+            assert evidence() == dict(timerRun='MATCHED', timerTriggeredAtUnix=now-610, serviceExitStatus=0)
+            assert evidence(exit_code=1)['timerRun'] == 'FAILED'
+            assert evidence(active='failed')['timerRun'] == 'FAILED'
+            assert evidence(active='deactivating')['timerRun'] == 'UNCONFIRMED'
+            with patch.object(m.subprocess, 'run', side_effect=FileNotFoundError()):
+                assert m.timer_evidence(state) == {'timerRun':'UNCONFIRMED'}
+            assert evidence(delay=120)['timerRun'] == 'UNCONFIRMED'
+            assert evidence(startedAtUnix=now-900)['timerRun'] == 'UNCONFIRMED'
+            assert evidence(finishedAtUnix=now-1)['timerRun'] == 'UNCONFIRMED'
+            assert evidence(status='FAILED')['timerRun'] == 'UNCONFIRMED'
             assert 'backup_record=FAILED' in inspect('failed')
             assert check(restoreVerified=False) == 'RESTORE_NOT_VERIFIED'
             assert check(restoreVerified='true') == 'RESTORE_NOT_VERIFIED'

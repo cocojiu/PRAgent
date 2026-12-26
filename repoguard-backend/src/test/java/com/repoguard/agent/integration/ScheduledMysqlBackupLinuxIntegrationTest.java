@@ -134,6 +134,15 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         try {
             await(() -> { try { JsonNode s = status(); return s.path("state").asText().equals("success") && !s.path("archive").path("name").asText().equals(firstName); } catch (Exception e) { return false; } }, 45);
             assertThat(checked(List.of("systemctl", "show", "--value", "--property=LastTriggerUSecMonotonic", UNIT + ".timer"))).isNotBlank().isNotIn("0", "n/a");
+            String probe = Files.readString(repository.resolve("scripts/scheduled-mysql-backup.py"))
+                .replace("repoguard_2dmysql_2dbackup_2e", UNIT.replace("-", "_2d") + "_2e");
+            await(() -> {
+                try {
+                    Result result = command(List.of("sudo", "-n", "python3", "-I", "-B", "-", "inspect-host", "--schema", "110"),
+                        probe.getBytes(StandardCharsets.UTF_8), Map.of(), Duration.ofSeconds(10));
+                    return new String(result.output(), StandardCharsets.UTF_8).contains("backup_timerRun=MATCHED");
+                } catch (Exception e) { return false; }
+            }, 20);
         } finally { systemctl("stop", UNIT + ".timer"); }
         for (int count = 2; count < 8; count++) runBackup();
         assertThat(catalog().size()).isEqualTo(7);

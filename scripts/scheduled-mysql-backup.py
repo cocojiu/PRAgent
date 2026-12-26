@@ -595,6 +595,55 @@ def inspect_record():
         return record, code, 'BUSY_OR_UNREADABLE'
 
 
+def timer_evidence(record):
+    """Correlate a timer trigger with the last completed service and snapshot, without claiming causation."""
+    manager = 'org.freedesktop.systemd1'
+    unit = '/org/freedesktop/systemd1/unit/repoguard_2dmysql_2dbackup_2e'
+
+    def properties(kind, names, interface=None):
+        output = subprocess.run(
+            ['busctl', '--system', '--no-pager', 'get-property', manager, unit + kind.lower(),
+             manager + '.' + (interface or kind), *names], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, check=True, timeout=5).stdout.decode('ascii').splitlines()
+        if len(output) != len(names):
+            raise ValueError('invalid_property_count')
+        return output
+
+    def number(line, signature):
+        if not re.fullmatch(signature + ' [0-9]{1,18}', line):
+            raise ValueError('invalid_property')
+        return int(line.split()[1])
+
+    evidence = {'timerRun': 'UNCONFIRMED'}
+    try:
+        trigger = number(properties('Timer', ['LastTriggerUSec'])[0], 't')
+        if not trigger or trigger > time.time_ns() // 1000:
+            return evidence
+        evidence['timerTriggeredAtUnix'] = trigger // 1000000
+        # ExecMainExitTimestamp can be available while ExecStopPost is still running.
+        active = properties('Service', ['ActiveState'], 'Unit')[0]
+        if active not in ('s "inactive"', 's "failed"'):
+            return evidence
+        start, end, code, status, result = properties('Service', [
+            'ExecMainStartTimestamp', 'ExecMainExitTimestamp', 'ExecMainCode', 'ExecMainStatus', 'Result'])
+        start, end = number(start, 't'), number(end, 't')
+        if not (trigger <= start <= end <= time.time_ns() // 1000 and start - trigger <= 60_000_000):
+            return evidence
+        exit_status = number(status, 'i')
+        if number(code, 'i') != 1 or exit_status > 255:
+            return evidence
+        evidence['serviceExitStatus'] = exit_status
+        if active == 's "failed"' or result != 's "success"' or exit_status:
+            evidence['timerRun'] = 'FAILED'
+        elif (record.get('status') == 'SUCCESS_RECORDED'
+              and start // 1000000 <= record.get('startedAtUnix', 0)
+              <= record.get('finishedAtUnix', 0) <= end // 1000000):
+            evidence['timerRun'] = 'MATCHED'
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return evidence
+
+
 def inspect_host(schema):
     """Report the latest private record even on pre-managed installations. Never run host scripts."""
     service = unit_state('repoguard-mysql-backup.service')
@@ -605,6 +654,8 @@ def inspect_host(schema):
         print(timer + '=' + state)
         healthy = healthy and state == 'enabled_active'
     record, code, verdict = inspect_record()
+    for key, value in timer_evidence(record).items():
+        print('backup_%s=%s' % (key, value))
     print('backup_record=' + record['status'])
     print('backup_inventory=' + record.get('inventory', 'UNAVAILABLE'))
     for key in ('unverifiedPairs', 'unverifiedLogicalBytes', 'unverifiedAllocatedBytes',
