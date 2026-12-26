@@ -384,6 +384,18 @@ class ProductionDeploymentContractTest {
     }
 
     @Test
+    void checksBackupBeforeRemoteWritesAndAgainBeforeRestart() throws IOException {
+        String release = read(repositoryRoot().resolve(".github/workflows/release-images.yml"));
+        assertThat(release).containsSubsequence("jq -er .schema.requiredVersion",
+            "python3 - check-release --schema $RELEASE_BACKUP_SCHEMA", "asset_backup_dir=",
+            "run_transfer scripts/scheduled-mysql-backup.py");
+        String deploy = read(repositoryRoot().resolve("scripts/deploy-prod.sh"));
+        assertThat(deploy).containsSubsequence("\nvalidate_release_manifest\n", "\ncompose pull $deploy_services",
+            "python3 scripts/scheduled-mysql-backup.py check-release --schema \"$EXPECTED_SCHEMA_VERSION\"",
+            "\nrollback_needed=true\n", "\ncompose up -d --no-deps mysql");
+    }
+
+    @Test
     void legacySecretMigrationIsExplicitExactAndFinalizedOnlyAfterHealth() throws IOException {
         Path root = repositoryRoot();
         String workflow = read(root.resolve(".github/workflows/release-images.yml"));

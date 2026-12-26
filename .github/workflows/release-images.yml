@@ -638,6 +638,7 @@ jobs:
           fi
           echo "RELEASE_MANIFEST_KIND=$kind" >> "$GITHUB_ENV"
           echo "RELEASE_VERSION=$(jq -r .version "$manifest")" >> "$GITHUB_ENV"
+          echo "RELEASE_BACKUP_SCHEMA=$(jq -er .schema.requiredVersion "$manifest")" >> "$GITHUB_ENV"
           for role in backend frontend; do
             prefix="${role^^}"
             echo "SOURCE_${prefix}_DIGEST=$(jq -r ".images.$role.source.digest" "$manifest")" >> "$GITHUB_ENV"
@@ -689,6 +690,9 @@ jobs:
             timeout --signal=TERM --kill-after=10s 120s scp "${scp_args[@]}" "$@"
           }
           echo "每个生产资产 SSH/SCP 操作最长 120 秒，失败将终止本次部署并保留远程回滚资产。"
+          [[ "$RELEASE_BACKUP_SCHEMA" =~ ^[1-9][0-9]*$ ]] || exit 1
+          run_remote "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "python3 - check-release --schema $RELEASE_BACKUP_SCHEMA" < scripts/scheduled-mysql-backup.py
           asset_backup_dir="${DEPLOY_PATH}/.deploy-backup/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           run_remote "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "set -eu
@@ -718,6 +722,7 @@ jobs:
           run_transfer docker-compose.smoke.yml "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/docker-compose.smoke.yml"
           run_transfer Caddyfile "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/Caddyfile"
           run_transfer scripts/deploy-prod.sh "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/scripts/deploy-prod.sh"
+          run_transfer scripts/scheduled-mysql-backup.py "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/scripts/scheduled-mysql-backup.py"
           run_transfer scripts/release-manifest.py "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/scripts/release-manifest.py"
           run_transfer scripts/prune-prod-images.py "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/scripts/prune-prod-images.py"
           run_transfer scripts/disk-maintenance.py "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/scripts/disk-maintenance.py"

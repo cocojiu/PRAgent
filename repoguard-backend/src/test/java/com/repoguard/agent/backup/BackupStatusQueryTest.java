@@ -57,6 +57,16 @@ class BackupStatusQueryTest {
         assertThat(json.writeValueAsString(value)).doesNotContain("private-fixture", directory.toString());
     }
 
+    @Test void onlySuccessfulRecordsCanReportAnExplicitRestore() throws Exception {
+        var input = success();
+        input.put("restoreVerified", "true");
+        assertThat(query(input).read().restoreVerified()).isFalse();
+        input.put("restoreVerified", true);
+        assertThat(query(input).read().restoreVerified()).isTrue();
+        input.put("state", "failed");
+        assertThat(query(input).read().restoreVerified()).isFalse();
+    }
+
     @Test void staleAndStorageBudgetRemainWarnings() throws Exception {
         var input = success(); input.put("startedAtUnix", Instant.now().minusSeconds(120000).getEpochSecond());
         input.put("finishedAtUnix", Instant.now().minusSeconds(110000).getEpochSecond());

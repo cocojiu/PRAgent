@@ -67,7 +67,7 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         checked(List.of("sudo", "-n", "install", "-m", "0600", "--", marker.toString(), ROOT.resolve(".ci-owner").toString()));
         checked(List.of("sudo", "-n", "install", "-d", "-m", "0700", ROOT.resolve("backups").toString()));
         checked(List.of("sudo", "-n", "install", "-d", "-m", "0755", ROOT.resolve("scripts").toString(), ROOT.resolve("backup-status").toString()));
-        for (String name : List.of("scheduled-mysql-backup.py", "backup-prod-mysql.sh")) {
+        for (String name : List.of("scheduled-mysql-backup.py", "backup-prod-mysql.sh", "backup-data-digest.py")) {
             checked(List.of("sudo", "-n", "install", "-m", "0755", "--", repository.resolve("scripts/" + name).toString(), ROOT.resolve("scripts/" + name).toString()));
         }
         new SecureRandom().nextBytes(KEY);
@@ -173,6 +173,37 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         assertThat(catalog().size()).isEqualTo(7);
         runBackup(); assertThat(status().path("state").asText()).isEqualTo("success");
         assertThat(catalog().size()).isEqualTo(7);
+        verifyDeploymentRehearsal();
+    }
+
+    private static void verifyDeploymentRehearsal() throws Exception {
+        String script = ROOT.resolve("scripts/scheduled-mysql-backup.py").toString();
+        List<String> gate = List.of("sudo", "-n", "python3", script, "check-release", "--schema", "110");
+        assertThat(command(gate, null, Map.of(), Duration.ofSeconds(10)).exit()).isEqualTo(2);
+        sql(source, "CREATE TABLE flyway_schema_history(version VARCHAR(20), success INT); "
+            + "INSERT INTO flyway_schema_history VALUES ('109',1);");
+        Path migration = temporary.resolve("V110__fixture.sql");
+        Files.writeString(migration, "CREATE TABLE rehearsal_only(id INT PRIMARY KEY);");
+        Path directory = ROOT.resolve("migration-rehearsal");
+        checked(List.of("sudo", "-n", "install", "-d", "-m", "0700", directory.toString()));
+        checked(List.of("sudo", "-n", "install", "-m", "0600", migration.toString(), directory.toString()));
+        Path override = temporary.resolve("rehearsal.conf");
+        Files.writeString(override, "[Service]\nEnvironment=REPOGUARD_BACKUP_REHEARSAL=true\nEnvironment=MIGRATION_DIR=" + directory + "\n");
+        String target = "/run/systemd/system/" + UNIT + ".service.d/rehearsal.conf";
+        checked(List.of("sudo", "-n", "install", "-D", "-m", "0644", override.toString(), target));
+        try {
+            checked(List.of("sudo", "-n", "systemctl", "daemon-reload"));
+            runBackup();
+            assertThat(checked(gate)).isEqualTo("backup_release_check=READY");
+            assertThat(status().path("rehearsedSchema").asInt()).isEqualTo(110);
+            assertThat(sql(source, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+                + "AND table_name='rehearsal_only';")).isEqualTo("0");
+            assertThat(new BackupStatusQuery(JSON, ROOT.resolve("backup-status/status.json").toString(), 30)
+                .read().restoreVerified()).isTrue();
+        } finally {
+            checked(List.of("sudo", "-n", "rm", "--", target));
+            checked(List.of("sudo", "-n", "systemctl", "daemon-reload"));
+        }
     }
 
     private static void verifyRestartLimit() throws Exception {

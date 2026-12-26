@@ -32,6 +32,18 @@ beforeEach(() => { vi.resetAllMocks(); host = document.createElement("div"); doc
 afterEach(() => { app?.unmount(); app = undefined; host.remove(); });
 
 describe("backup record refresh", () => {
+  it("distinguishes a legacy snapshot from a recorded rehearsal and an expired one", async () => {
+    await mount();
+    expect(host.textContent).toContain("缺少隔离恢复演练成功记录");
+    api.fetch.mockResolvedValueOnce({ ...result(), restoreVerified: true });
+    host.querySelector("button")!.click(); await flush();
+    expect(host.textContent).toContain("该次备份已通过隔离恢复演练");
+    expect(host.textContent).not.toContain("缺少隔离恢复演练成功记录");
+    api.fetch.mockResolvedValueOnce({ ...result("STALE"), restoreVerified: true });
+    host.querySelector("button")!.click(); await flush();
+    expect(host.textContent).toContain("备份已过期");
+  });
+
   it("retains the last query while refreshing and after failure with an explicit stale label", async () => {
     await mount(); const previousText = host.querySelector("dl")!.textContent;
     const pending = deferred<BackupStatus>(); api.fetch.mockReturnValueOnce(pending.promise);
