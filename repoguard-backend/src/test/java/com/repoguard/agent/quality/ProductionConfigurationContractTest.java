@@ -796,6 +796,7 @@ class ProductionConfigurationContractTest {
         List<String> productionSshWorkflows = List.of(
             "production-mysql-binlog-archive.yml",
             "production-mysql-backup.yml",
+            "production-backup-operations.yml",
             "production-mysql-legacy-backups.yml",
             "production-observability-inventory.yml",
             "production-observability-log-stack-upgrade.yml",
@@ -815,6 +816,28 @@ class ProductionConfigurationContractTest {
                 )
                 .doesNotContain("ssh-keyscan", "StrictHostKeyChecking no");
         }
+    }
+
+    @Test
+    void scheduledBackupOperationsAreManualAndSeparateFromRelease() throws IOException {
+        Path root = findRepositoryRoot();
+        Path file = root.resolve(".github/workflows/production-backup-operations.yml");
+        var workflow = yaml(file);
+        var triggers = map(workflow.getOrDefault("on", workflow.get(Boolean.TRUE)));
+        assertThat(triggers).containsOnlyKeys("workflow_dispatch");
+        var inputs = map(map(triggers.get("workflow_dispatch")).get("inputs"));
+        assertThat(map(inputs.get("operation"))).containsEntry("default", "status");
+        assertThat(map(workflow.get("permissions"))).containsOnlyKeys("contents").containsEntry("contents", "read");
+        var job = map(map(workflow.get("jobs")).get("backup-operations"));
+        assertThat(job).containsEntry("environment", "production");
+        assertThat(job.get("if").toString()).contains("github.ref == 'refs/heads/main'");
+        assertThat(read(file)).containsSubsequence("INSTALL-BACKUP", "bootstrap-production-ssh",
+            "bash -s -- status", "sha256sum --check --status", "backup-operations.sh install-and-verify")
+            .doesNotContain("deploy-prod.sh", "BACKUP_ENCRYPTION_PASSWORD", "docker compose");
+        String script = read(root.resolve("scripts/backup-operations.sh"));
+        assertThat(script).containsSubsequence("status) inspect; exit", "root_required", "credential_permissions",
+            "existing_unmanaged_unit", "systemd-analyze verify", "REPOGUARD_BACKUP_REHEARSAL=true",
+            "check-release --schema", "mv -Tf", "systemctl enable --now");
     }
 
     private Path findRepositoryRoot() {
