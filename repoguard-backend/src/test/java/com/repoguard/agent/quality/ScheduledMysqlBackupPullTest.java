@@ -124,6 +124,33 @@ class ScheduledMysqlBackupPullTest {
             assert 'migration' not in inspect(stage='migration', migration='110 private_value')
             assert 'detail' not in inspect(stage='restore_ready', detail='private_value')
             assert 'stage' not in inspect()
+            stage = 'restore_import'
+            record = inspect(stage=stage, codes='141,141,1', container='oom', detail='restore_import_failed')
+            assert record['codes'] == '141,141,1' and record['container'] == 'oom'
+            assert record['detail'] == 'restore_import_failed'
+            for invalid in ['private_value', '1,256,1', '1,2', [1,2,3]]:
+                result = inspect(stage=stage, codes=invalid, container='private_value')
+                assert 'codes' not in result and 'container' not in result
+            assert 'codes' not in inspect(stage='migration', codes='0,0,1')
+            import os, subprocess
+            script = Path(sys.argv[1]).with_name('backup-prod-mysql.sh').read_text(encoding='utf-8')
+            ready = script.split('failure_stage=restore_ready', 1)[1].split('failure_stage=restore_import', 1)[0]
+            assert '--protocol=TCP --host=127.0.0.1' in ready
+            if os.name == 'posix':
+                pipeline = script.split('failure_stage=restore_import', 1)[1].split('failure_stage=restore_manifest', 1)[0]
+                mocks = '''
+                set -euo pipefail
+                backup_path=dummy verify_container=fixture
+                fail() { echo "FAILED_DETAIL=$1"; exit 1; }
+                openssl() { return "$DECRYPT"; }
+                gzip() { return "$INFLATE"; }
+                docker() { if [[ "$1" == inspect ]]; then echo "private_value"; else return "$IMPORT"; fi; }
+                '''
+                for codes, reason in [('1,1,0', 'decryption'), ('141,1,0', 'decompression'), ('141,141,1', 'import')]:
+                    env = dict(os.environ, **dict(zip(['DECRYPT','INFLATE','IMPORT'], codes.split(','))))
+                    run = subprocess.run(['bash', '-c', mocks + pipeline], env=env, capture_output=True, text=True, timeout=5)
+                    assert run.returncode == 1 and run.stdout.splitlines() == [
+                        'FAILED_CODES=' + codes, 'FAILED_CONTAINER=unknown', 'FAILED_DETAIL=restore_' + reason + '_failed']
             mismatch = dict(stage='restore_digest', detail='restored_snapshot_data_mismatch')
             assert inspect(**mismatch, tables='2,3')['tables'] == '2,3'
             for invalid in ['private_value', '0', '1,', '1,' * 10 + '2', ['1']]:

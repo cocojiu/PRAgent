@@ -112,6 +112,7 @@ FAILURE_DETAILS = frozenset("""
     encrypted_backup_checksum_failed encrypted_backup_stream_validation_failed
     backup_snapshot_data_digest_failed invalid_backup_snapshot_data_digest backup_snapshot_identity_mismatch
     invalid_available_memory insufficient_memory_for_isolated_restore isolated_mysql_exited_before_ready
+    restore_decryption_failed restore_decompression_failed restore_import_failed
     isolated_mysql_readiness_timeout invalid_restored_table_count restored_table_count_mismatch
     restored_table_names_mismatch unsupported_restored_table_name isolated_table_check_command_failed
     isolated_table_check_count_mismatch isolated_table_check_failed restored_data_digest_failed
@@ -130,6 +131,14 @@ def failure_diagnostics(fields):
     detail = fields.get('detail')
     if isinstance(detail, str) and detail in FAILURE_DETAILS:
         result['detail'] = detail
+    if stage == 'restore_import':
+        codes = fields.get('codes')
+        if (isinstance(codes, str) and re.fullmatch(r'[0-9]{1,3}(?:,[0-9]{1,3}){2}', codes)
+                and all(int(value) <= 255 for value in codes.split(','))):
+            result['codes'] = codes
+        container = fields.get('container')
+        if container in ('oom', 'exited', 'dead', 'running', 'restarting', 'paused', 'unknown'):
+            result['container'] = container
     tables = fields.get('tables')
     if (stage == 'restore_digest' and result.get('detail') in
             ('restored_snapshot_data_mismatch', 'restored_snapshot_row_count_mismatch')
@@ -194,7 +203,8 @@ def run_backup():
                 fields = dict(line.split('=', 1) for line in output[-1024:].decode('ascii', 'replace').splitlines()
                               if line.startswith('FAILED_') and '=' in line)
                 diagnostics = failure_diagnostics({key: fields.get('FAILED_' + key.upper())
-                                                   for key in ('stage', 'detail', 'migration', 'tables')})
+                                                   for key in ('stage', 'detail', 'migration', 'tables',
+                                                               'codes', 'container')})
                 state.update(diagnostics)
                 for key, value in diagnostics.items():
                     print('backup_%s=%s' % (key, value), file=sys.stderr)
@@ -515,7 +525,7 @@ def inspect_host(schema):
     record, code, verdict = inspect_record()
     print('backup_record=' + record['status'])
     for key in ('startedAtUnix', 'finishedAtUnix', 'ageSeconds', 'retained', 'rehearsedSchema', 'reason',
-                'stage', 'detail', 'migration', 'tables'):
+                'stage', 'detail', 'migration', 'tables', 'codes', 'container'):
         if key in record:
             print('backup_%s=%s' % (key, record[key]))
     print('backup_rehearsal=' + ('verified' if record['restoreVerified'] else 'unconfirmed'))

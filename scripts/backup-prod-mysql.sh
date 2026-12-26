@@ -428,6 +428,8 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
   unset verify_password
 
   failure_stage=restore_ready
+  # Wait for the TCP listener, not just a socket available during initialization.
+  # Loopback stays inside the isolated --network none container.
   restore_ready="false"
   for _ in $(seq 1 90); do
     verify_state="$(docker inspect --format '{{.State.Status}}' "${verify_container}")"
@@ -443,6 +445,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
          exit 64
        fi
        MYSQL_PWD="$mysql_root_password" mysql \
+        --protocol=TCP --host=127.0.0.1 \
         --batch \
         --skip-column-names \
         --connect-timeout=2 \
@@ -469,7 +472,25 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
          else
            exit 64
          fi
-         MYSQL_PWD="$mysql_root_password" exec mysql --user=root --binary-mode=1'
+         MYSQL_PWD="$mysql_root_password" exec mysql --user=root --binary-mode=1' || {
+      # Capture all three statuses before any other command overwrites PIPESTATUS.
+      import_codes=("${PIPESTATUS[@]}")
+      printf 'FAILED_CODES=%s,%s,%s\n' "${import_codes[@]}"
+      state=$(docker inspect --format '{{if .State.OOMKilled}}oom{{else}}{{.State.Status}}{{end}}' \
+        "${verify_container}" 2>/dev/null) || state=unknown
+      case "$state" in
+        oom|exited|dead|running|restarting|paused) ;;
+        *) state=unknown ;;
+      esac
+      printf 'FAILED_CONTAINER=%s\n' "$state"
+      if (( import_codes[0] != 0 && import_codes[0] != 141 )); then
+        fail restore_decryption_failed
+      elif (( import_codes[1] != 0 && import_codes[1] != 141 )); then
+        fail restore_decompression_failed
+      else
+        fail restore_import_failed
+      fi
+    }
 
   failure_stage=restore_manifest
   mysql_query "${verify_container}" "${database_name}" "${MANIFEST_SQL}" >"${restored_manifest_file}"
