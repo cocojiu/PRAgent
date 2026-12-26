@@ -292,7 +292,7 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
             ROOT.resolve("scripts/scheduled-mysql-backup.py").toString(), "run"), null, Map.of(), Duration.ofMinutes(4));
     }
 
-    private static void inspectBackupHost(boolean managed) throws Exception {
+    private static String inspectBackupHost(boolean managed) throws Exception {
         byte[] program = Files.readAllBytes(repository.resolve("scripts/scheduled-mysql-backup.py"));
         JsonNode before = status();
         Result check = command(List.of("sudo", "-n", "python3", "-I", "-B", "-", "inspect-host", "--schema", "110"),
@@ -300,11 +300,13 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         String output = new String(check.output(), StandardCharsets.UTF_8);
         assertThat(check.exit()).isEqualTo(managed ? 0 : 2);
         assertThat(output).contains("backup_record=SUCCESS_RECORDED", "backup_archive=VERIFIED",
+            "backup_inventory=OK", "backup_unverifiedAllocatedBytes=", "backup_budgetRemainingBytes=",
             "backup_retained=7", managed ? "backup_service=managed" : "backup_service=missing",
             managed ? "backup_snapshot=READY" : "backup_snapshot=NOT_READY");
         assertThat(output).doesNotContain(before.path("archive").path("name").asText(),
             before.path("archive").path("sha256").asText(), ROOT.toString());
         assertThat(status()).isEqualTo(before);
+        return output;
     }
 
     private static void verifyManualOperations() throws Exception {
@@ -415,7 +417,8 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         assertThat(saved.lines().toList()).containsExactlyInAnyOrderElementsOf(originals);
         checked(List.of("sudo", "-n", "cmp", temporary.resolve("credential").toString(),
             ROOT.resolve("fixture-credentials/backup-password").toString()));
-        inspectBackupHost(true);
+        assertThat(inspectBackupHost(true).lines().toList())
+            .contains("backup_unverifiedPairs=1", "backup_unverifiedSharedFiles=2");
     }
 
     private static void verifyDeploymentRehearsal() throws Exception {

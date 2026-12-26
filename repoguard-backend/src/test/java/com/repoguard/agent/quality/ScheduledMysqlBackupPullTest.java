@@ -15,7 +15,7 @@ class ScheduledMysqlBackupPullTest {
     @TempDir Path temporaryDirectory;
 
     @ParameterizedTest
-    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr"})
+    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr", "inventory"})
     void checksArchiveIntegrityForDownloadAndDeployment(String scenario) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isRegularFile(root.resolve("scripts/scheduled-mysql-backup.py"))) {
@@ -79,7 +79,47 @@ class ScheduledMysqlBackupPullTest {
             m.ROOT = PureWindowsPath('/opt/repoguard/backups/scheduled-mysql')
         elif scenario == 'posix-path':
             m.ROOT = PurePosixPath('/opt/repoguard/backups/scheduled-mysql')
-        if scenario == 'pitr':
+        if scenario == 'inventory':
+            import os
+            root = destination.resolve()
+            root.mkdir()
+            operations = root.parent / 'backup-operations'
+            def inventory():
+                return m.inventory_unverified(root, operations)
+            assert inventory()['unverifiedPairs'] == 0
+            archive = root/name
+            checksum = root/(name+'.sha256')
+            marker = root/(name+'.verified.json')
+            archive.write_bytes(body)
+            checksum.write_bytes(b'placeholder')
+            marker.touch()
+            assert inventory()['unverifiedPairs'] == 0
+            marker.unlink()
+            for release in ['release.01234567','release.abcdefgh']:
+                folder = operations/release/'previous'/'unverified'
+                folder.mkdir(parents=True)
+                for member in [archive,checksum]:
+                    os.link(member, folder/member.name)
+            info = inventory()
+            expected = len(body)+len(b'placeholder')
+            assert info['unverifiedPairs'] == 1 and info['unverifiedLogicalBytes'] == expected
+            assert info['unverifiedSharedFiles'] == 2 and info['budgetRemainingBytes'] == m.MAX_BYTES - expected
+            assert info['filesystemFreeBytes'] > 0 and name not in json.dumps(info)
+            if hasattr(archive.stat(), 'st_blocks'):
+                assert info['unverifiedAllocatedBytes'] == (archive.stat().st_blocks+checksum.stat().st_blocks)*512
+            archive.unlink()
+            checksum.unlink()
+            assert inventory()['activeBytes'] == 0 and inventory()['unverifiedLogicalBytes'] == expected
+            archive.touch()
+            try: inventory()
+            except FileNotFoundError: pass
+            else: raise AssertionError('incomplete pair counted')
+            if os.name == 'posix':
+                checksum.symlink_to(archive)
+                try: inventory()
+                except ValueError: pass
+                else: raise AssertionError('symlink counted')
+        elif scenario == 'pitr':
             import runpy, struct, tarfile
             helper = runpy.run_path(str(Path(sys.argv[1]).with_name('mysql-pitr-preflight.py')))
             destination.mkdir()
