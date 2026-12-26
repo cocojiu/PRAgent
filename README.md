@@ -181,7 +181,7 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 
 #### 独立的手动运维入口
 
-在 GitHub Actions 选择 **Production Backup Operations**，仅允许在 `main` 手动运行，使用受保护的 `production` 环境及既有 SSH 主机校验。该工作流没有定时触发器，不发布应用镜像、不重启应用，也不启用云端备份或 binlog 归档工作流。
+在 GitHub Actions 选择 **Production Backup Operations**，仅允许在 `main` 手动运行，使用受保护的 `production` 环境及既有 SSH 主机校验。工作流沿用 `production-mysql-legacy-backups.yml` 路径，原有 `inventory` 和 `encrypt` 操作保留在互斥的独立任务中。默认操作从清点旧备份改为只读检查定时备份。该工作流没有定时触发器，不发布应用镜像、不重启应用，也不启用云端备份或 binlog 归档工作流。
 
 - 默认操作 `status` 只检查两个 timer、执行记录和当前版本的归档摘要。未安装托管脚本时会报告 `managed_installation_missing` 并失败。检查失败时请核实是否已有手动配置的备份服务。
 - 首次安装前由运维在主机单独准备 `/etc/repoguard/backup-password`，由 root 持有，权限 0400 或 0600，单行 32～4096 字节，另行离线保管。不要将密码填入工作流。此入口要求现有 SSH 账户已具备 root 身份、应用目录为 `/opt/repoguard`、MySQL 容器为 `repoguard-mysql` 且健康。请勿为运行工作流放宽 SSH 或目录权限。

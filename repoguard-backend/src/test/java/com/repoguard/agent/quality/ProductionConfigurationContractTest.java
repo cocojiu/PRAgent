@@ -796,7 +796,6 @@ class ProductionConfigurationContractTest {
         List<String> productionSshWorkflows = List.of(
             "production-mysql-binlog-archive.yml",
             "production-mysql-backup.yml",
-            "production-backup-operations.yml",
             "production-mysql-legacy-backups.yml",
             "production-observability-inventory.yml",
             "production-observability-log-stack-upgrade.yml",
@@ -821,7 +820,7 @@ class ProductionConfigurationContractTest {
     @Test
     void scheduledBackupOperationsAreManualAndSeparateFromRelease() throws IOException {
         Path root = findRepositoryRoot();
-        Path file = root.resolve(".github/workflows/production-backup-operations.yml");
+        Path file = root.resolve(".github/workflows/production-mysql-legacy-backups.yml");
         var workflow = yaml(file);
         var triggers = map(workflow.getOrDefault("on", workflow.get(Boolean.TRUE)));
         assertThat(triggers).containsOnlyKeys("workflow_dispatch");
@@ -830,8 +829,12 @@ class ProductionConfigurationContractTest {
         assertThat(map(workflow.get("permissions"))).containsOnlyKeys("contents").containsEntry("contents", "read");
         var job = map(map(workflow.get("jobs")).get("backup-operations"));
         assertThat(job).containsEntry("environment", "production");
-        assertThat(job.get("if").toString()).contains("github.ref == 'refs/heads/main'");
-        assertThat(read(file)).containsSubsequence("INSTALL-BACKUP", "bootstrap-production-ssh",
+        assertThat(job.get("if").toString()).contains("github.ref == 'refs/heads/main'",
+            "inputs.operation == 'status'", "inputs.operation == 'install-and-verify'");
+        var legacy = map(map(workflow.get("jobs")).get("legacy-backups"));
+        assertThat(legacy.get("if").toString()).contains("inputs.operation == 'inventory'", "inputs.operation == 'encrypt'")
+            .doesNotContain("install-and-verify", "status");
+        assertThat(job.toString()).containsSubsequence("INSTALL-BACKUP", "bootstrap-production-ssh",
             "bash -s -- status", "sha256sum --check --status", "backup-operations.sh install-and-verify")
             .doesNotContain("deploy-prod.sh", "BACKUP_ENCRYPTION_PASSWORD", "docker compose");
         String script = read(root.resolve("scripts/backup-operations.sh"));
