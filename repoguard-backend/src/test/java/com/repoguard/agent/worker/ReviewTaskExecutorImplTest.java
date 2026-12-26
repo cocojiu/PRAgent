@@ -557,7 +557,8 @@ class ReviewTaskExecutorImplTest {
             findingReplacementService,
             timelineRecorder,
             metricsRecorder,
-            cacheInvalidator
+            cacheInvalidator,
+            org.mockito.Mockito.mock(com.repoguard.agent.review.RepositorySuppressionService.class)
         );
         return new ReviewExecutionWorkflow(
             pullRequestReviewer,

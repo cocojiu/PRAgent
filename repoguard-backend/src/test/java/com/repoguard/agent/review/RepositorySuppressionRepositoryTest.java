@@ -51,7 +51,7 @@ class RepositorySuppressionRepositoryTest {
 
         assertThat(inserted).isNotNull();
         assertThat(inserted.id()).isEqualTo(9L);
-        repository.incrementHit(7L, 9L);
+        repository.incrementHits(7L, "octocat", "repo", java.util.Set.of(9L));
         assertThat(repository.find(7L, 9L).status()).isEqualTo("PROPOSED");
         assertThat(repository.list(7L, "octocat", "repo", 50)).hasSize(1);
         assertThat(repository.activeFor(7L, "octocat", "repo")).hasSize(1);

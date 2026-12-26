@@ -70,7 +70,7 @@ public class GithubRepositoryPolicyRuntime implements RepositoryPolicyRuntime {
 
     @Override
     public ReviewPolicySettings applyLlmSettings(ReviewTask task, ReviewPolicySettings serverSettings) {
-        RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation evaluation = prepare(task, serverSettings);
+        RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation evaluation = prepare(task, serverSettings, true);
         return evaluationService.applyLlmSettings(serverSettings, evaluation);
     }
 
@@ -82,7 +82,7 @@ public class GithubRepositoryPolicyRuntime implements RepositoryPolicyRuntime {
         String key = key(task);
         RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation evaluation = prepared.remove(key);
         if (evaluation == null) {
-            evaluation = prepare(task, reviewPolicyProvider.getSettings());
+            evaluation = prepare(task, reviewPolicyProvider.getSettings(), false);
         }
         return evaluationService.applyFindings(result, evaluation);
     }
@@ -110,7 +110,8 @@ public class GithubRepositoryPolicyRuntime implements RepositoryPolicyRuntime {
 
     private RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation prepare(
         ReviewTask task,
-        ReviewPolicySettings serverSettings
+        ReviewPolicySettings serverSettings,
+        boolean cacheForFindings
     ) {
         if (task == null) {
             return evaluationService.evaluate(serverSettings, Map.of(), null, null, List.of(), List.of("missing_task"));
@@ -138,10 +139,12 @@ public class GithubRepositoryPolicyRuntime implements RepositoryPolicyRuntime {
             serverSettings == null ? reviewPolicyProvider.getSettings() : serverSettings,
             task
         );
-        if (prepared.size() >= MAX_CACHED_POLICIES) {
-            prepared.clear();
+        if (cacheForFindings) {
+            if (prepared.size() >= MAX_CACHED_POLICIES) {
+                prepared.clear();
+            }
+            prepared.put(key, evaluation);
         }
-        prepared.put(key, evaluation);
         return evaluation;
     }
 
@@ -187,7 +190,7 @@ public class GithubRepositoryPolicyRuntime implements RepositoryPolicyRuntime {
             return "<none>";
         }
         if (task.getId() != null) {
-            return "task:" + task.getId();
+            return "task:" + task.getId() + ":attempt:" + task.getCurrentAttemptId();
         }
         return "repo:" + safe(task.getOrganization()) + "/" + safe(task.getRepository()) + "@" + safe(task.getCommitSha());
     }

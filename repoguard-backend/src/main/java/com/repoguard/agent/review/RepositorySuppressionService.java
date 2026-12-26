@@ -102,6 +102,11 @@ public class RepositorySuppressionService {
         ).stream().map(RepositorySuppressionRepository.StoredSuppression::toReference).toList();
     }
 
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recordHits(ReviewTask task, java.util.Set<Long> ids) {
+        repository.incrementHits(tenancy.currentTenantId(), task.getOrganization(), task.getRepository(), ids);
+    }
+
     @Transactional
     public RepositorySuppressionResponse activate(long id, String operator, String reason) {
         return transition(id, "PROPOSED", "ACTIVE", operator, reason);

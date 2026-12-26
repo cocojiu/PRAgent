@@ -80,28 +80,17 @@ public class RepositoryPolicyEvaluationService {
         }
         ReviewResult adjustedResult = result;
         if (result.findings() != null && !result.findings().isEmpty()) {
+            Set<Long> hits = new java.util.HashSet<>(result.suppressionHits());
+            var now = java.time.OffsetDateTime.now();
             List<ReviewFindingResult> adjusted = result.findings().stream()
                 .filter(finding -> inRepositoryScope(finding, evaluation.basePolicy()))
                 .filter(finding -> !disabledByPolicy(finding, evaluation))
-                .filter(finding -> !suppressed(finding, evaluation.suppressions()))
+                .filter(finding -> !suppressed(finding, evaluation.suppressions(), now, hits))
                 .map(finding -> adjustFinding(finding, evaluation))
                 .toList();
-            adjustedResult = adjusted.equals(result.findings()) ? result : new ReviewResult(
-                riskAggregator.aggregate(adjusted),
-                result.llmStatus(),
-                result.statusDetail(),
-                adjusted,
-                result.llmProvider(),
-                result.llmModel(),
-                result.llmDurationMs(),
-                result.llmParseStatus(),
-                result.llmPromptSummary(),
-                result.llmPromptTokens(),
-                result.llmCompletionTokens(),
-                result.llmTotalTokens(),
-                result.llmEstimatedCost(),
-                result.executionProvenance(), result.costSnapshot()
-            );
+            if (!adjusted.equals(result.findings())) {
+                adjustedResult = result.withPolicyFindings(riskAggregator.aggregate(adjusted), adjusted, hits);
+            }
         }
         if (evaluation.costBudget() != null
             && adjustedResult.llmEstimatedCost() != null
@@ -225,15 +214,17 @@ public class RepositoryPolicyEvaluationService {
 
     private boolean suppressed(
         ReviewFindingResult finding,
-        List<RepositoryPolicyDocument.SuppressionReference> suppressions
+        List<RepositoryPolicyDocument.SuppressionReference> suppressions,
+        java.time.OffsetDateTime now,
+        Set<Long> hits
     ) {
         if (suppressions == null || suppressions.isEmpty()) {
             return false;
         }
-        OffsetDateTimeHolder now = OffsetDateTimeHolder.now();
+        boolean matched = false;
         for (RepositoryPolicyDocument.SuppressionReference suppression : suppressions) {
             if (!suppression.ruleId().equalsIgnoreCase(value(finding.ruleId()))
-                || suppression.expiresAt().isBefore(now.value())) {
+                || !suppression.expiresAt().isAfter(now)) {
                 continue;
             }
             boolean fileMatches = !StringUtils.hasText(suppression.fileGlob())
@@ -242,10 +233,13 @@ public class RepositoryPolicyEvaluationService {
                 || contains(finding.message(), suppression.symbol())
                 || contains(finding.recommendation(), suppression.symbol());
             if (fileMatches && symbolMatches) {
-                return true;
+                matched = true;
+                if (suppression.storedId() != null) {
+                    hits.add(suppression.storedId());
+                }
             }
         }
-        return false;
+        return matched;
     }
 
     private ReviewFindingResult adjustFinding(ReviewFindingResult finding, RepositoryPolicyEvaluation evaluation) {
@@ -393,9 +387,4 @@ public class RepositoryPolicyEvaluationService {
         }
     }
 
-    private record OffsetDateTimeHolder(java.time.OffsetDateTime value) {
-        static OffsetDateTimeHolder now() {
-            return new OffsetDateTimeHolder(java.time.OffsetDateTime.now());
-        }
-    }
 }

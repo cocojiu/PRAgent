@@ -9,6 +9,9 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.Map;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -138,12 +141,21 @@ public class RepositorySuppressionRepository {
         return expired;
     }
 
-    public void incrementHit(long tenantId, long id) {
-        jdbcTemplate.update("""
-            update review_repository_suppression
-               set hit_count = hit_count + 1, last_hit_at = current_timestamp(6), updated_at = current_timestamp(6)
-             where tenant_id = ? and id = ? and status = 'ACTIVE'
-            """, tenantId, id);
+    public void incrementHits(long tenantId, String organization, String repository, Set<Long> ids) {
+        if (ids.isEmpty()) {
+            return;
+        }
+        var named = new NamedParameterJdbcTemplate(jdbcTemplate);
+        List<Long> ordered = ids.stream().sorted().toList();
+        for (int start = 0; start < ordered.size(); start += 100) {
+            named.update("""
+                update review_repository_suppression
+                   set hit_count = hit_count + 1, last_hit_at = current_timestamp(6), updated_at = current_timestamp(6)
+                 where tenant_id = :tenant and id in (:ids) and status = 'ACTIVE'
+                   and lower(organization) = lower(:organization) and lower(repository) = lower(:repository)
+                """, Map.of("tenant", tenantId, "organization", organization, "repository", repository,
+                    "ids", ordered.subList(start, Math.min(ordered.size(), start + 100))));
+        }
     }
 
     private void audit(long tenantId, long suppressionId, String action, String operator, String reason) {
@@ -205,7 +217,7 @@ public class RepositorySuppressionRepository {
                 fileGlob,
                 symbol,
                 reason,
-                expiresAt.atOffset(ZoneOffset.UTC)
+                expiresAt.atOffset(ZoneOffset.UTC), id
             );
         }
 
