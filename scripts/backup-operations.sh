@@ -36,7 +36,7 @@ inspect() {
 
 case "$operation" in
     status) inspect; exit ;;
-    install-and-verify) ;;
+    install-and-verify|upgrade-legacy) ;;
     *) exit 2 ;;
 esac
 
@@ -55,14 +55,27 @@ done
 install -d -m 0700 "$base"
 exec 9>"$root/.deploy.lock"
 flock -n 9 || fail deployment_in_progress
+legacy=(repoguard-mysql-backup.{service,timer})
+if [[ "$operation" == upgrade-legacy ]]; then
+    [[ ! -e "$current" && ! -L "$current" ]] || fail already_managed
+    [[ "$(systemctl is-enabled repoguard-mysql-backup.timer)" == enabled ]] || fail legacy_timer_disabled
+    systemctl is-active --quiet repoguard-mysql-backup.timer || fail legacy_timer_inactive
+fi
 for unit in "${units[@]}"; do
     target="/etc/systemd/system/$unit"
-    if [[ -e "$target" || -L "$target" ]]; then
+    if [[ "$operation" == upgrade-legacy && "$unit" == repoguard-mysql-backup.* ]]; then
+        [[ -f "$target" && ! -L "$target" && "$(stat -c '%u:%a' "$target")" =~ ^0:(600|644)$ ]] ||
+            fail unsafe_legacy_unit
+        cmp -s "$target" "deploy/systemd/$unit" || fail unknown_legacy_unit
+        [[ "$(systemctl show -p FragmentPath --value "$unit")" == "$target" &&
+            "$(systemctl show -p NeedDaemonReload --value "$unit")" == no ]] || fail unexpected_legacy_unit
+    elif [[ -e "$target" || -L "$target" ]]; then
         [[ -f "$target" && ! -L "$target" ]] && cmp -s "$target" "$current/$unit" || fail existing_unmanaged_unit
     elif [[ "$(systemctl show -p LoadState --value "$unit")" != not-found ]]; then
         fail existing_unmanaged_unit
     fi
-    [[ -z "$(systemctl show -p DropInPaths --value "$unit")" ]] || fail unexpected_unit_override
+    overrides=$(systemctl show -p DropInPaths --value "$unit")
+    [[ -z "$overrides" ]] || fail unexpected_unit_override
 done
 [[ -d "$root/backups" ]] || install -d -m 0700 "$root/backups"
 [[ -d "$root/backup-status" ]] || install -d -m 0755 "$root/backup-status"
@@ -78,7 +91,56 @@ for unit in "${units[@]}"; do
 done
 systemd-analyze verify "$candidate"/*.service "$candidate"/*.timer
 
-# Test the exact candidate before switching any unit or timer. Never copy the password.
+rollback_legacy() {
+    local result=$? failed=0 unit
+    trap - EXIT ERR HUP INT TERM
+    set +e
+    if [[ "$(readlink "$current")" == "$candidate" ]]; then
+        systemctl stop repoguard-mysql-backup.timer || failed=1
+        if [[ -f /etc/systemd/system/repoguard-backup-monitor.timer ]]; then
+            systemctl disable --now repoguard-backup-monitor.timer || failed=1
+        fi
+        rm -f -- /etc/systemd/system/repoguard-backup-monitor.{service,timer} || failed=1
+        for unit in "${legacy[@]}"; do
+            cp -p -- "$previous/$unit" "/etc/systemd/system/$unit" || failed=1
+        done
+        unlink "$current" || failed=1
+        systemctl daemon-reload || failed=1
+    fi
+    systemctl start repoguard-mysql-backup.timer || failed=1
+    systemctl is-active --quiet repoguard-mysql-backup.timer || failed=1
+    if (( failed )); then fail rollback_incomplete; fi
+    echo backup_operations=legacy_timer_restored >&2
+    exit "$result"
+}
+
+if [[ "$operation" == upgrade-legacy ]]; then
+    previous="$candidate/previous"
+    snapshots="$root/backups/scheduled-mysql"
+    [[ -d "$snapshots" && ! -L "$snapshots" && "$(stat -c '%u:%a' "$snapshots")" == 0:700 &&
+        -f "$snapshots/.schedule.lock" && ! -L "$snapshots/.schedule.lock" ]] || fail unsafe_legacy_snapshots
+    install -d -m 0700 "$previous/archives"
+    for unit in "${legacy[@]}"; do
+        cp -p -- "/etc/systemd/system/$unit" "$previous/"
+    done
+    trap rollback_legacy EXIT
+    trap 'exit 1' HUP INT TERM
+    systemctl stop repoguard-mysql-backup.timer
+    [[ "$(systemctl show -p ActiveState --value repoguard-mysql-backup.service)" == inactive ]] ||
+        fail legacy_backup_busy
+    # Rotation unlinks files. Pin each original triplet before the first managed backup.
+    (
+        flock -n 8 || fail legacy_backup_busy
+        for archive in "$snapshots"/*.sql.gz.enc; do
+            for file in "$archive"{,.sha256,.verified.json}; do
+                [[ -f "$file" && ! -L "$file" ]] || fail incomplete_legacy_archive
+                ln -- "$file" "$previous/archives/"
+            done
+        done
+    ) 8<"$snapshots/.schedule.lock"
+fi
+
+# Test the exact candidate before switching units. Never copy the password.
 CREDENTIALS_DIRECTORY=/etc/repoguard MIGRATION_DIR="$candidate/migrations" \
     REPOGUARD_BACKUP_REHEARSAL=true REPOGUARD_BACKUP_STATUS_PUBLISH=true \
     python3 -B "$candidate/scripts/scheduled-mysql-backup.py" run
@@ -92,3 +154,4 @@ done
 systemctl daemon-reload
 systemctl enable --now "${timers[@]}"
 inspect
+trap - EXIT HUP INT TERM

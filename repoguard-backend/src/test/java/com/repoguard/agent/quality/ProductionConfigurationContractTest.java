@@ -830,17 +830,20 @@ class ProductionConfigurationContractTest {
         var job = map(map(workflow.get("jobs")).get("backup-operations"));
         assertThat(job).containsEntry("environment", "production");
         assertThat(job.get("if").toString()).contains("github.ref == 'refs/heads/main'",
-            "inputs.operation == 'status'", "inputs.operation == 'install-and-verify'");
+            "inputs.operation == 'status'", "inputs.operation == 'install-and-verify'", "inputs.operation == 'upgrade-legacy'");
         var legacy = map(map(workflow.get("jobs")).get("legacy-backups"));
         assertThat(legacy.get("if").toString()).contains("inputs.operation == 'inventory'", "inputs.operation == 'encrypt'")
-            .doesNotContain("install-and-verify", "status");
-        assertThat(job.toString()).containsSubsequence("INSTALL-BACKUP", "bootstrap-production-ssh",
+            .doesNotContain("install-and-verify", "upgrade-legacy", "status");
+        assertThat(job.toString()).containsSubsequence("INSTALL-BACKUP", "upgrade-legacy)", "UPGRADE-LEGACY",
+            "bootstrap-production-ssh",
             "python3 -I -B - inspect-host --schema $schema", "< scripts/scheduled-mysql-backup.py",
-            "exit 0", "sha256sum --check --status", "backup-operations.sh install-and-verify")
+            "exit 0", "== install-and-verify || \"$OPERATION\" == upgrade-legacy", "sha256sum --check --status",
+            "backup-operations.sh $OPERATION $schema")
             .doesNotContain("deploy-prod.sh", "BACKUP_ENCRYPTION_PASSWORD", "docker compose");
         String script = read(root.resolve("scripts/backup-operations.sh"));
         assertThat(script).containsSubsequence("status) inspect; exit", "root_required", "credential_permissions",
-            "existing_unmanaged_unit", "systemd-analyze verify", "REPOGUARD_BACKUP_REHEARSAL=true",
+            "unknown_legacy_unit", "existing_unmanaged_unit", "systemd-analyze verify", "trap rollback_legacy EXIT",
+            "systemctl stop repoguard-mysql-backup.timer", "incomplete_legacy_archive", "REPOGUARD_BACKUP_REHEARSAL=true",
             "check-release --schema", "mv -Tf", "systemctl enable --now");
     }
 
