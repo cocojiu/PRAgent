@@ -468,6 +468,42 @@ const logout = async (page: Page) => {
   await expect(page).toHaveURL(/\/login$/);
 };
 
+test("repository policy hides prior proposals on switch and disables expired activation", async ({ page }) => {
+  await installWorkflowSeedApi(page);
+  const writes: string[] = [];
+  await page.route("**/api/v1/config/repository-policy/suppressions**", async route => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== "GET") {
+      writes.push(url.pathname);
+      return fulfillJson(route, null);
+    }
+    const proposal = {
+      id: 42, organization: "octo-org", repository: "repo-a", status: "PROPOSED",
+      ruleId: "RG-JAVA-001", fileGlob: "src/**", reason: "fixture A", operator: "alpha-admin",
+      expiresAt: "2099-01-01T00:00:00Z", hitCount: 0, previewHitCount: 1,
+      createdAt: "2026-01-01T00:00:00", updatedAt: "2026-01-01T00:00:00"
+    };
+    return fulfillJson(route, url.searchParams.get("repository") === "repo-a"
+      ? [proposal, { ...proposal, id: 43, reason: "expired A", expiresAt: "2000-01-01T00:00:00Z" }]
+      : []);
+  });
+  await login(page);
+  await page.goto("/repoguard/rules");
+  const panel = page.locator(".repository-policy-card");
+  await panel.getByPlaceholder("例如 octo-org").fill("octo-org");
+  const repository = panel.getByPlaceholder("例如 repo-guard");
+  await repository.fill("repo-a");
+  await panel.getByRole("button", { name: /刷\s*新/ }).click();
+  const actions = panel.getByRole("button", { name: /激\s*活/ });
+  await expect(actions).toHaveCount(2);
+  await expect(actions.first()).toBeEnabled();
+  await expect(actions.last()).toBeDisabled();
+  await repository.fill("repo-b");
+  await expect(actions).toHaveCount(0);
+  await expect(panel.getByText("fixture A")).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
 test("personal pending queue uses server filters and refreshes after returning from detail without writes", async ({ page }) => {
   const seed = await installWorkflowSeedApi(page);
   seed.setAlphaDetail({ status: "pending_human_review", humanReviewRequired: true, humanReviewStatus: "pending" });

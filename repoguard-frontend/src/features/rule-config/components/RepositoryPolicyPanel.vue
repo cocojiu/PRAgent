@@ -64,7 +64,7 @@
       <el-form-item label="规则 ID"><el-input v-model="suppression.ruleId" placeholder="RG-JAVA-001" /></el-form-item>
       <el-form-item label="文件 Glob"><el-input v-model="suppression.fileGlob" placeholder="src/**/*.java" /></el-form-item>
       <el-form-item label="原因"><el-input v-model="suppression.reason" placeholder="说明误报边界" /></el-form-item>
-      <el-form-item label="到期时间"><el-date-picker v-model="suppression.expiresAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" /></el-form-item>
+      <el-form-item label="到期时间"><el-date-picker v-model="suppression.expiresAt" type="datetime" /></el-form-item>
       <el-form-item><el-button type="primary" plain :disabled="!canManage" :loading="saving" @click="createSuppression">提交提案</el-button></el-form-item>
     </el-form>
     <el-table :data="suppressions" class="rg-table" size="small" aria-label="仓库误报抑制列表">
@@ -72,11 +72,12 @@
       <el-table-column prop="fileGlob" label="文件 Glob" min-width="180" show-overflow-tooltip />
       <el-table-column prop="reason" label="原因" min-width="220" show-overflow-tooltip />
       <el-table-column prop="status" label="状态" min-width="100" />
+      <el-table-column prop="hitCount" label="命中批次" min-width="100" />
       <el-table-column prop="expiresAt" label="到期" min-width="170" />
       <el-table-column label="操作" width="160" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="row.status === 'PROPOSED'" size="small" type="primary" plain :disabled="!canManage" @click="activate(row.id)">激活</el-button>
-          <el-button v-if="row.status === 'ACTIVE'" size="small" type="danger" plain :disabled="!canManage" @click="revoke(row.id)">撤销</el-button>
+          <el-button v-if="row.status === 'PROPOSED'" size="small" type="primary" plain :disabled="!canManage || saving || expired(row)" @click="activate(row)">激活</el-button>
+          <el-button v-if="row.status === 'ACTIVE'" size="small" type="danger" plain :disabled="!canManage || saving" @click="revoke(row)">撤销</el-button>
         </template>
       </el-table-column>
       <template #empty><el-empty description="暂无抑制提案" /></template>
@@ -85,105 +86,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
-import { ElMessage } from "element-plus";
-import {
-  activateRepositorySuppression,
-  createRepositorySuppression,
-  fetchRepositoryPolicyPreview,
-  fetchRepositorySuppressions,
-  revokeRepositorySuppression
-} from "@/api/config";
-import { canManage } from "@/stores/authState";
-import type {
-  RepositoryPolicyPreviewResponse,
-  RepositorySuppressionResponse
-} from "@/types";
+import { useRepositoryPolicy } from "../composables/useRepositoryPolicy";
 
-const organization = ref("");
-const repository = ref("");
-const headSha = ref("");
-const preview = ref<RepositoryPolicyPreviewResponse>();
-const suppressions = ref<RepositorySuppressionResponse[]>([]);
-const loading = ref(false);
-const saving = ref(false);
-const errorMessage = ref("");
-const suppression = reactive({
-  ruleId: "",
-  fileGlob: "",
-  symbol: "",
-  reason: "",
-  expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 19)
-});
-
-const ruleRows = computed(() => preview.value ? Object.values(preview.value.rules) : []);
-
-const loadSuppressions = async () => {
-  if (!organization.value || !repository.value) return;
-  suppressions.value = await fetchRepositorySuppressions(organization.value, repository.value);
-};
-
-const loadPolicy = async () => {
-  if (!organization.value || !repository.value) {
-    errorMessage.value = "请先填写组织和仓库";
-    return;
-  }
-  loading.value = true;
-  errorMessage.value = "";
-  try {
-    const [policy] = await Promise.all([
-      fetchRepositoryPolicyPreview(organization.value, repository.value, headSha.value || undefined),
-      loadSuppressions()
-    ]);
-    preview.value = policy;
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : "策略预览失败";
-  } finally {
-    loading.value = false;
-  }
-};
-
-const createSuppression = async () => {
-  if (!canManage.value || !organization.value || !repository.value) return;
-  if (!suppression.ruleId || !suppression.reason || !suppression.expiresAt) {
-    ElMessage.warning("请填写规则、原因和到期时间");
-    return;
-  }
-  saving.value = true;
-  try {
-    await createRepositorySuppression({
-      organization: organization.value,
-      repository: repository.value,
-      ruleId: suppression.ruleId,
-      fileGlob: suppression.fileGlob || undefined,
-      symbol: suppression.symbol || undefined,
-      reason: suppression.reason,
-      expiresAt: suppression.expiresAt
-    });
-    ElMessage.success("抑制提案已提交");
-    await loadSuppressions();
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "提交提案失败");
-  } finally {
-    saving.value = false;
-  }
-};
-
-const activate = async (id: number) => {
-  try {
-    await activateRepositorySuppression(id, "仓库策略审查后激活");
-    await loadSuppressions();
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "激活失败");
-  }
-};
-
-const revoke = async (id: number) => {
-  try {
-    await revokeRepositorySuppression(id, "仓库策略审查后撤销");
-    await loadSuppressions();
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "撤销失败");
-  }
-};
+const {
+  organization, repository, headSha, preview, suppressions, loading, saving, errorMessage, suppression,
+  ruleRows, loadPolicy, loadSuppressions, createSuppression, activate, revoke, expired, canManage
+} = useRepositoryPolicy();
 </script>
