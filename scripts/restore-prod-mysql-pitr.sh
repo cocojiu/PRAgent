@@ -18,7 +18,7 @@ export BACKUP_ENCRYPTION_PASSWORD
 [[ -d "${BINLOG_ARCHIVE_DIRECTORY}" ]] || fail "binlog_archive_directory_not_found"
 [[ "${STOP_DATETIME_UTC}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]] \
   || fail "stop_datetime_must_be_utc_mysql_format"
-for command_name in docker find grep gzip mktemp mysqlbinlog openssl sed python3; do
+for command_name in docker find grep gzip mktemp mysqlbinlog openssl python3; do
   command -v "${command_name}" >/dev/null 2>&1 || fail "missing_required_command_${command_name}"
 done
 
@@ -36,12 +36,15 @@ dump_path="${temporary_dir}/base.sql"
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
   -pass env:BACKUP_ENCRYPTION_PASSWORD -in "${FULL_BACKUP_PATH}" | gzip -dc >"${dump_path}"
 
-source_line="$(grep -m1 -E '^-- CHANGE REPLICATION SOURCE TO SOURCE_LOG_FILE=' "${dump_path}" || true)"
-[[ -n "${source_line}" ]] || fail "base_backup_has_no_binlog_coordinates"
-start_file="$(sed -E "s/.*SOURCE_LOG_FILE='([^']+)'.*/\1/" <<<"${source_line}")"
-start_position="$(sed -E 's/.*SOURCE_LOG_POS=([0-9]+).*/\1/' <<<"${source_line}")"
-[[ "${start_file}" =~ ^mysql-bin\.[0-9]{6}$ && "${start_position}" =~ ^[0-9]+$ ]] \
+source_line="$(LC_ALL=C grep -a -m2 -E '^-- CHANGE (REPLICATION SOURCE|MASTER) TO ' "${dump_path}")" \
+  || fail "base_backup_has_no_binlog_coordinates"
+# MySQL 8.0.46 still emits MASTER coordinates with --source-data=2.
+source_pattern="^-- CHANGE REPLICATION SOURCE TO SOURCE_LOG_FILE='(mysql-bin\\.[0-9]{6})', SOURCE_LOG_POS=([0-9]+);$"
+master_pattern="^-- CHANGE MASTER TO MASTER_LOG_FILE='(mysql-bin\\.[0-9]{6})', MASTER_LOG_POS=([0-9]+);$"
+[[ "${source_line}" =~ ${source_pattern} || "${source_line}" =~ ${master_pattern} ]] \
   || fail "invalid_base_backup_binlog_coordinates"
+start_file="${BASH_REMATCH[1]}"
+start_position="${BASH_REMATCH[2]}"
 
 preflight="$(dirname -- "${BASH_SOURCE[0]}")/mysql-pitr-preflight.py"
 find "${BINLOG_ARCHIVE_DIRECTORY}" -maxdepth 1 -type f -name 'repoguard-binlog-*.tar.gz.enc' -print0 >"${temporary_dir}/archives"
