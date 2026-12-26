@@ -105,6 +105,7 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         sql(source, "INSERT INTO review_fixture VALUES (3,'source after snapshot');");
         assertThat(sql(restore, "SELECT COUNT(*) FROM review_fixture;")).isEqualTo("2");
         assertThat(sql(source, "SELECT COUNT(*) FROM review_fixture;")).isEqualTo("3");
+        verifyPointInTimeRestore(restore, firstName);
         JsonNode publicStatus = json(List.of("sudo", "-n", "cat", "--", ROOT.resolve("backup-status/status.json").toString()));
         assertThat(publicStatus.path("state").asText()).isEqualTo("success");
         assertThat(publicStatus.path("archive").has("sha256")).isFalse();
@@ -170,6 +171,49 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         verifyDeploymentRehearsal();
         verifyManualOperations();
         verifyLegacyUsageRestore(restore);
+    }
+
+    private static void verifyPointInTimeRestore(String restore, String archiveName) throws Exception {
+        sql(source, "FLUSH BINARY LOGS; INSERT INTO review_fixture VALUES (4,'before cutoff');");
+        nextSecond(Instant.now().getEpochSecond());
+        String cutoff = sql(source, "SELECT UTC_TIMESTAMP()");
+        sql(source, "INSERT INTO review_fixture VALUES (5,'excluded');");
+        byte[] password = (HexFormat.of().formatHex(KEY) + "\n").getBytes(StandardCharsets.US_ASCII);
+        Path scripts = repository.resolve("scripts");
+        command(List.of("sudo", "-n", "env", "MYSQL_CONTAINER=" + source, "bash",
+            scripts.resolve("archive-prod-mysql-binlogs.sh").toString(), "--password-stdin"),
+            password, Map.of(), Duration.ofMinutes(2)).successful();
+
+        // Use the pinned mysqlbinlog client inside an isolated container.
+        String run = """
+            set -euo pipefail
+            export TARGET_CONTAINER="$1" FULL_BACKUP_PATH="$2" STOP_DATETIME_UTC="$3" IMAGE="$4"
+            export BINLOG_ARCHIVE_DIRECTORY=/opt/repoguard/backups/mysql-binlog
+            mysqlbinlog() {
+                local folder
+                folder=$(dirname -- "${!#}")
+                docker run --rm --network none --user 0:0 --entrypoint mysqlbinlog \\
+                    --volume "$folder:$folder:ro" "$IMAGE" "$@"
+            }
+            export -f mysqlbinlog
+            bash "$5" --password-stdin
+            """;
+        List<String> args = new ArrayList<>(List.of("sudo", "-n", "bash", "-c", run, "bash", restore,
+            BACKUPS.resolve(archiveName).toString(), "2099-01-01 00:00:00", IMAGE,
+            scripts.resolve("restore-prod-mysql-pitr.sh").toString()));
+        sql(restore, "DELETE FROM review_fixture");
+        Result future = command(args, password, Map.of(), Duration.ofMinutes(2));
+        assertThat(future.exit()).isNotZero();
+        assertThat(new String(future.output(), StandardCharsets.UTF_8))
+            .contains("ERROR=binlog_cutoff_not_covered").doesNotContain("PITR_RESTORED=true");
+        assertThat(sql(restore, "SELECT COUNT(*) FROM review_fixture")).isEqualTo("0");
+        args.set(args.indexOf("2099-01-01 00:00:00"), cutoff);
+        Result replay = command(args, password, Map.of(), Duration.ofMinutes(2));
+        String output = new String(replay.output(), StandardCharsets.UTF_8);
+        assertThat(replay.exit()).as("PITR %s", output.lines().filter(s -> s.matches("ERROR=[a-z_]+")).toList()).isZero();
+        assertThat(output).contains("PITR_RESTORED=true");
+        assertThat(sql(restore, "SELECT GROUP_CONCAT(id ORDER BY id) FROM review_fixture")).isEqualTo("1,2,3,4");
+        System.out.println("PITR rejected uncovered cutoff before writes and replayed two logs to the exact boundary.");
     }
 
     private static void restoreArchive(String restore, String archiveName) throws Exception {
@@ -513,13 +557,13 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         await(() -> System.currentTimeMillis() / 1000 > timestamp, 3);
     }
     private static String container(String role) throws Exception {
-        String name = "repoguard-ci-" + OWNER + "-" + role;
+        String name = (role.equals("restore") ? "repoguard-mysql-pitr-" : "repoguard-ci-") + OWNER + "-" + role;
         String password = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
         List<String> args = List.of("docker", "run", "--detach", "--name", name, "--label", "com.repoguard.ci.owner=" + OWNER,
             "--network", "none", "--memory", "512m", "--memory-swap", "512m", "--cpus", "0.50", "--restart", "no",
             "--env", "MYSQL_ROOT_PASSWORD", "--env", "MYSQL_DATABASE=repoguard_ci_backup",
             "--health-cmd", "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysql --protocol=TCP --host=127.0.0.1 --user=root --database=repoguard_ci_backup --execute='SELECT 1' >/dev/null", "--health-interval", "1s", "--health-timeout", "3s", "--health-retries", "90",
-            IMAGE, "--innodb-buffer-pool-size=64M", "--max-connections=16", "--performance-schema=OFF");
+            IMAGE, "--log-bin=mysql-bin", "--innodb-buffer-pool-size=64M", "--max-connections=16", "--performance-schema=OFF");
         checked(args, Map.of("MYSQL_ROOT_PASSWORD", password)); CONTAINERS.add(name);
         await(() -> { try { return checked(List.of("docker", "inspect", "--format", "{{.State.Health.Status}}", name)).equals("healthy"); } catch (Exception e) { return false; } }, 120);
         assertThat(sql(name, "SELECT 1;")).isEqualTo("1");

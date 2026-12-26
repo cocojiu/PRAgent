@@ -15,7 +15,7 @@ class ScheduledMysqlBackupPullTest {
     @TempDir Path temporaryDirectory;
 
     @ParameterizedTest
-    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables"})
+    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr"})
     void checksArchiveIntegrityForDownloadAndDeployment(String scenario) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isRegularFile(root.resolve("scripts/scheduled-mysql-backup.py"))) {
@@ -79,7 +79,39 @@ class ScheduledMysqlBackupPullTest {
             m.ROOT = PureWindowsPath('/opt/repoguard/backups/scheduled-mysql')
         elif scenario == 'posix-path':
             m.ROOT = PurePosixPath('/opt/repoguard/backups/scheduled-mysql')
-        if scenario == 'tables':
+        if scenario == 'pitr':
+            import runpy, struct, tarfile
+            helper = runpy.run_path(str(Path(sys.argv[1]).with_name('mysql-pitr-preflight.py')))
+            destination.mkdir()
+            first, second, third = ['mysql-bin.%06d' % i for i in range(1,4)]
+            def log(stamp):
+                return (bytes([254]) + b'bin' + struct.pack('<IBIIIH', 1, 15, 1, 19, 23, 0)
+                        + struct.pack('<IBIIIH', stamp, 4, 1, 19, 42, 0))
+            def plan(pos=23):
+                return helper['plan'](destination, first, pos, '1970-01-01 00:00:10')
+            def rejects(reason, action):
+                try: action()
+                except ValueError as error: assert str(error) == reason, error
+                else: raise AssertionError(reason)
+            rejects('starting_binlog_not_found', plan)
+            (destination/first).write_bytes(log(5))
+            rejects('binlog_cutoff_not_covered', plan)
+            rejects('invalid_binlog_start_position', lambda: plan(22))
+            (destination/third).write_bytes(log(11))
+            rejects('binlog_sequence_gap', plan)
+            (destination/second).write_bytes(log(10)[:-1])
+            rejects('truncated_binlog_header', plan)
+            (destination/second).write_bytes(log(10))
+            assert plan() == [first, second]
+            def unpack(member):
+                data = io.BytesIO()
+                with tarfile.open(fileobj=data, mode='w:gz') as archive:
+                    archive.addfile(tarfile.TarInfo(member))
+                data.seek(0)
+                helper['unpack'](destination, data)
+            rejects('unexpected_binlog_member', lambda: unpack('../base.sql'))
+            rejects('duplicate_binlog', lambda: unpack(first))
+        elif scenario == 'tables':
             import os, subprocess
             script = Path(sys.argv[1]).with_name('backup-data-digest.py')
             manifest = destination.with_suffix('.manifest')

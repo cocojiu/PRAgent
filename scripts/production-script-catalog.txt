@@ -29,5 +29,6 @@ prune-prod-mysql-backups.sh|Production MySQL backup pruning|production-mysql-bac
 prune-prod-images.py|Production RepoGuard image retention|Operator reviewed plan hash within 30 minutes under deployment lock|Retire after bounded image retention with container and release-manifest protections is owned by an independently verified replacement.
 report-prod-mysql-index-usage.sh|Production MySQL index usage report|Operator manual read-only run|Retire after index retirement evidence is emitted by a maintained observability query.
 restore-prod-mysql-pitr.sh|Production MySQL point-in-time restore|Operator manual recovery run|Retire after a replacement recovery procedure is rehearsed against binlog and encrypted backup artifacts.
+mysql-pitr-preflight.py|MySQL archive extraction and cutoff coverage|restore-prod-mysql-pitr.sh|Retire with the PITR restore entry point or equivalent preflight.
 upload-immutable-backup-object.sh|Immutable backup object upload|production-mysql-backup.yml and production-mysql-binlog-archive.yml|Retire after the replacement object-lock upload path is verified for backup and binlog artifacts.
 observability-alert-inventory.py|Production observability inventory|production-observability-inventory.yml manual dispatch|Retire when an equivalent read-only inventory verifies per-organization Grafana rule counts and live Loki rule health.

@@ -18,7 +18,7 @@ export BACKUP_ENCRYPTION_PASSWORD
 [[ -d "${BINLOG_ARCHIVE_DIRECTORY}" ]] || fail "binlog_archive_directory_not_found"
 [[ "${STOP_DATETIME_UTC}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]] \
   || fail "stop_datetime_must_be_utc_mysql_format"
-for command_name in docker find grep gzip mktemp mysqlbinlog openssl sed sort tar; do
+for command_name in docker find grep gzip mktemp mysqlbinlog openssl sed python3; do
   command -v "${command_name}" >/dev/null 2>&1 || fail "missing_required_command_${command_name}"
 done
 
@@ -43,35 +43,33 @@ start_position="$(sed -E 's/.*SOURCE_LOG_POS=([0-9]+).*/\1/' <<<"${source_line}"
 [[ "${start_file}" =~ ^mysql-bin\.[0-9]{6}$ && "${start_position}" =~ ^[0-9]+$ ]] \
   || fail "invalid_base_backup_binlog_coordinates"
 
+preflight="$(dirname -- "${BASH_SOURCE[0]}")/mysql-pitr-preflight.py"
+find "${BINLOG_ARCHIVE_DIRECTORY}" -maxdepth 1 -type f -name 'repoguard-binlog-*.tar.gz.enc' -print0 >"${temporary_dir}/archives"
 while IFS= read -r -d '' archive; do
   openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
-    -pass env:BACKUP_ENCRYPTION_PASSWORD -in "${archive}" | tar -xzf - -C "${temporary_dir}"
-done < <(find "${BINLOG_ARCHIVE_DIRECTORY}" -maxdepth 1 -type f -name 'repoguard-binlog-*.tar.gz.enc' -print0 | sort -z)
+    -pass env:BACKUP_ENCRYPTION_PASSWORD -in "${archive}" \
+    | python3 -I -B "${preflight}" unpack "${temporary_dir}"
+done <"${temporary_dir}/archives"
+unset BACKUP_ENCRYPTION_PASSWORD
 
-mapfile -t binlogs < <(find "${temporary_dir}" -maxdepth 1 -type f -name 'mysql-bin.[0-9][0-9][0-9][0-9][0-9][0-9]' -print | sort -u)
+python3 -I -B "${preflight}" plan "${temporary_dir}" "${start_file}" "${start_position}" "${STOP_DATETIME_UTC}" \
+  >"${temporary_dir}/plan"
+binlogs=()
+while IFS= read -r name; do
+  binlogs+=("${temporary_dir}/${name}")
+done <"${temporary_dir}/plan"
 (( ${#binlogs[@]} > 0 )) || fail "no_binlogs_extracted"
 
-docker exec -i "${TARGET_CONTAINER}" sh -lc '
-  MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --user=root --binary-mode=1
-' <"${dump_path}"
+# Decode the whole selected chain before changing the isolated target. Keep a single replay session.
+TZ=UTC mysqlbinlog --verify-binlog-checksum --start-position="${start_position}" \
+  --stop-datetime="${STOP_DATETIME_UTC}" "${binlogs[@]}" >"${temporary_dir}/replay.sql" \
+  || fail "binlog_decode_failed"
+[[ -s "${temporary_dir}/replay.sql" ]] || fail "empty_binlog_replay"
 
-started=false
-for binlog in "${binlogs[@]}"; do
-  name="${binlog##*/}"
-  if [[ "${started}" == "false" && "${name}" < "${start_file}" ]]; then
-    continue
-  fi
-  if [[ "${started}" == "false" ]]; then
-    [[ "${name}" == "${start_file}" ]] || fail "starting_binlog_not_found"
-    TZ=UTC mysqlbinlog --start-position="${start_position}" --stop-datetime="${STOP_DATETIME_UTC}" "${binlog}" \
-      | docker exec -i "${TARGET_CONTAINER}" sh -lc 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --user=root --binary-mode=1'
-    started=true
-  else
-    TZ=UTC mysqlbinlog --stop-datetime="${STOP_DATETIME_UTC}" "${binlog}" \
-      | docker exec -i "${TARGET_CONTAINER}" sh -lc 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --user=root --binary-mode=1'
-  fi
+for input in "${dump_path}" "${temporary_dir}/replay.sql"; do
+  docker exec -i "${TARGET_CONTAINER}" sh -lc \
+    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --user=root --binary-mode=1' <"${input}"
 done
-[[ "${started}" == "true" ]] || fail "starting_binlog_not_found"
 
 echo "PITR_RESTORED=true"
 echo "PITR_START_FILE=${start_file}"
