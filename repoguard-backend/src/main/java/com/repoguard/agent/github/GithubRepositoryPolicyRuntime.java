@@ -12,15 +12,16 @@ import com.repoguard.agent.review.ReviewResult;
 import com.repoguard.agent.review.ReviewRuleProvider;
 import com.repoguard.agent.review.ReviewRuleRegistry;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.util.function.SingletonSupplier;
 
 /** GitHub-backed adapter for the repository policy runtime port. */
 @Service
@@ -36,8 +37,8 @@ public class GithubRepositoryPolicyRuntime implements RepositoryPolicyRuntime {
     private final RepositoryPolicyParser parser;
     private final RepositoryPolicyEvaluationService evaluationService;
     private final RepositorySuppressionService suppressionService;
-    private final ConcurrentHashMap<String, RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation> prepared =
-        new ConcurrentHashMap<>();
+    private final LinkedHashMap<String, SingletonSupplier<RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation>>
+        prepared = new LinkedHashMap<>(16, 0.75f, true);
 
     @Autowired
     public GithubRepositoryPolicyRuntime(
@@ -79,11 +80,11 @@ public class GithubRepositoryPolicyRuntime implements RepositoryPolicyRuntime {
         if (result == null) {
             return null;
         }
-        String key = key(task);
-        RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation evaluation = prepared.remove(key);
-        if (evaluation == null) {
-            evaluation = prepare(task, reviewPolicyProvider.getSettings(), false);
+        SingletonSupplier<RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation> snapshot;
+        synchronized (prepared) {
+            snapshot = prepared.remove(key(task));
         }
+        var evaluation = snapshot == null ? prepare(task, reviewPolicyProvider.getSettings(), false) : snapshot.obtain();
         return evaluationService.applyFindings(result, evaluation);
     }
 
@@ -116,11 +117,17 @@ public class GithubRepositoryPolicyRuntime implements RepositoryPolicyRuntime {
         if (task == null) {
             return evaluationService.evaluate(serverSettings, Map.of(), null, null, List.of(), List.of("missing_task"));
         }
-        String key = key(task);
-        RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation existing = prepared.get(key);
-        if (existing != null) {
-            return existing;
+        if (!cacheForFindings) return load(task, serverSettings);
+        SingletonSupplier<RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation> snapshot;
+        synchronized (prepared) {
+            snapshot = prepared.computeIfAbsent(key(task), ignored -> SingletonSupplier.of(() -> load(task, serverSettings)));
+            if (prepared.size() > MAX_CACHED_POLICIES) prepared.pollFirstEntry();
         }
+        // Resolve outside the map lock so unrelated reviews never wait for this GitHub request.
+        return snapshot.obtain();
+    }
+
+    private RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation load(ReviewTask task, ReviewPolicySettings serverSettings) {
         GithubRepositoryPolicyReader.PolicySource source;
         try {
             source = policyReader.readForTask(task);
@@ -134,18 +141,11 @@ public class GithubRepositoryPolicyRuntime implements RepositoryPolicyRuntime {
             );
             source = GithubRepositoryPolicyReader.PolicySource.empty("policy_source_unavailable");
         }
-        RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation evaluation = evaluateSource(
+        return evaluateSource(
             source,
             serverSettings == null ? reviewPolicyProvider.getSettings() : serverSettings,
             task
         );
-        if (cacheForFindings) {
-            if (prepared.size() >= MAX_CACHED_POLICIES) {
-                prepared.clear();
-            }
-            prepared.put(key, evaluation);
-        }
-        return evaluation;
     }
 
     private RepositoryPolicyEvaluationService.RepositoryPolicyEvaluation evaluateSource(

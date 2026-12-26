@@ -171,6 +171,32 @@ class GithubRepositoryPolicyAdapterTest {
     }
 
     @Test
+    void concurrentSettingsShareOneReadAndCapacityPreservesRecentSnapshots() throws Exception {
+        var reader = mock(GithubRepositoryPolicyReader.class);
+        var runtime = new GithubRepositoryPolicyRuntime(mock(ReviewPolicyProvider.class), mock(ReviewRuleProvider.class),
+            registry("RG-AUTH-001"), reader, new RepositoryPolicyEvaluationService(new com.repoguard.agent.review.ServerRiskAggregator()));
+        var task = new ReviewTask();
+        task.setId(1L);
+        var settings = ReviewPolicySettings.empty();
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+            var start = new java.util.concurrent.CyclicBarrier(4);
+            var futures = java.util.stream.IntStream.range(0, 4).mapToObj(i -> pool.submit(() -> {
+                start.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                return runtime.applyLlmSettings(task, settings);
+            })).toList();
+            for (var future : futures) future.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        for (long id = 2; id <= 513; id++) {
+            if (id == 513) runtime.applyLlmSettings(task, settings);
+            var other = new ReviewTask();
+            other.setId(id);
+            runtime.applyLlmSettings(other, settings);
+        }
+        runtime.applyFindings(task, ReviewResult.completed("INFO", List.of()));
+        verify(reader).readForTask(task);
+    }
+
+    @Test
     void runtimeUsesFallbackWhenPolicyReaderThrows() {
         ReviewPolicyProvider policyProvider = mock(ReviewPolicyProvider.class);
         ReviewRuleProvider ruleProvider = mock(ReviewRuleProvider.class);
