@@ -61,7 +61,7 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         repository = Path.of(System.getenv("GITHUB_WORKSPACE")).toRealPath();
         assertThat(repository.resolve("scripts/scheduled-mysql-backup.py")).isRegularFile();
         assertThat(ROOT).doesNotExist();
-        checked(List.of("sudo", "-n", "mkdir", "--", ROOT.toString()));
+        checked(List.of("sudo", "-n", "mkdir", "-m", "0755", "--", ROOT.toString()));
         rootClaimed = true;
         Path marker = temporary.resolve("owner"); Files.writeString(marker, OWNER);
         checked(List.of("sudo", "-n", "install", "-m", "0600", "--", marker.toString(), ROOT.resolve(".ci-owner").toString()));
@@ -199,10 +199,17 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         }
         String run = "cd \"$1\" && export MYSQL_CONTAINER=\"$2\" && bash operations.sh install-and-verify 110 "
             + "&& bash operations.sh status 110";
+        List<String> install = List.of("sudo", "-n", "bash", "-ec", run, "bash", bundle.toString(), source);
+        String managed = ROOT.resolve("backup-operations").toString();
+        checked(List.of("sudo", "-n", "mkdir", "-m", "0770", "--", managed));
+        Result unsafe = command(install, null, Map.of(), Duration.ofSeconds(15));
+        assertThat(unsafe.exit()).isNotZero();
+        assertThat(new String(unsafe.output(), StandardCharsets.UTF_8).strip().equals("backup_operations=unsafe_directory"))
+            .as("Group-writable installation directories must be rejected").isTrue();
+        checked(List.of("sudo", "-n", "chmod", "0700", "--", managed));
         try {
             nextSecond(status().path("finishedAtUnix").asLong());
-            Result execution = command(List.of("sudo", "-n", "bash", "-ec", run, "bash", bundle.toString(), source),
-                null, Map.of(), Duration.ofMinutes(4));
+            Result execution = command(install, null, Map.of(), Duration.ofMinutes(4));
             String output = new String(execution.output(), StandardCharsets.UTF_8);
             String diagnostic = output.lines()
                 .filter(line -> line.matches("backup_[a-z_]+=[A-Za-z0-9_]+|repoguard-[a-z-]+[.]timer=[a-z_]+"))
