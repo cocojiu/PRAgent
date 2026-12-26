@@ -186,6 +186,22 @@ class RepositoryPolicyEvaluationServiceTest {
     }
 
     @Test
+    void tracksEachMatchingStoredPolicyOnceIncludingThoseBeyond128AcrossBudgetChanges() {
+        var active = java.util.stream.LongStream.rangeClosed(1, 150)
+            .mapToObj(id -> new RepositoryPolicyDocument.SuppressionReference(
+                "RG-AUTH-001", null, id >= 129 ? "legacy" : "other", "reason", OffsetDateTime.now().plusDays(1), id))
+            .toList();
+        var policy = service.evaluate(ReviewPolicySettings.empty(), Map.of(),
+            RepositoryPolicyDocument.empty(), null, active, List.of());
+        var finding = new ReviewFindingResult("HIGH", "RULE", "RG-AUTH-001", "A.java", 1, "legacy path", "fix");
+        var result = service.applyFindings(ReviewResult.completed("HIGH", List.of(finding, finding)), policy);
+        assertThat(result.findings()).isEmpty();
+        assertThat(result.withIncompleteInput("timeout", "budget").withStatusDetail("partial")
+            .withCostSnapshot(null).suppressionHits())
+            .containsExactlyInAnyOrderElementsOf(java.util.stream.LongStream.rangeClosed(129, 150).boxed().toList());
+    }
+
+    @Test
     void supportsSymbolSuppressionAndExpiresOldReferences() {
         ReviewRuleSettings rule = new ReviewRuleSettings(
             "RG-AUTH-001", "ENABLED", "", "HIGH", 90, EnforcementMode.BLOCK, "", "", ""

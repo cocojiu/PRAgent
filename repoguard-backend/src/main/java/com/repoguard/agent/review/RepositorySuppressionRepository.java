@@ -96,7 +96,6 @@ public class RepositorySuppressionRepository {
              where tenant_id = ? and lower(organization) = lower(?) and lower(repository) = lower(?)
                and status = 'ACTIVE' and expires_at > utc_timestamp(6)
              order by id asc
-             limit 128
             """, this::map, tenantId, organization, repository);
     }
 
