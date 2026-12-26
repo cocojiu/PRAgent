@@ -9,26 +9,42 @@ import org.springframework.stereotype.Component;
 @Component
 class ReviewFindingDeduplicationKeyResolver {
 
-    String key(ReviewFindingResult finding) {
-        String file = normalizeFilePath(finding.filePath());
-        String issueType = issueType(finding);
-        String scope = lineScope(finding);
-        if (!issueType.startsWith("general:")) {
-            return file + "|" + issueType + "|" + scope;
+    record Anchor(String file, String issue, long line) {
+        Anchor at(long otherLine) {
+            return new Anchor(file, issue, otherLine);
         }
-        return file + "|" + issueType + "|" + scope + "|" + String.join(",", semanticTerms(finding));
+    }
+
+    Anchor key(ReviewFindingResult finding) {
+        String issue = issueType(finding);
+        long line = finding.lineNumber() == null ? 0 : Math.max(0, finding.lineNumber());
+        return new Anchor(normalizeFilePath(finding.filePath()), issue, line);
     }
 
     private String normalizeFilePath(String filePath) {
-        String normalized = normalizeKeyPart(filePath).replace('\\', '/');
+        String normalized = nullToEmpty(filePath).replace('\\', '/');
         return normalized.isBlank() ? "unknown" : normalized;
     }
 
-    private String lineScope(ReviewFindingResult finding) {
-        if (finding.lineNumber() == null || finding.lineNumber() < 1) {
-            return "line:any";
+    boolean sameIssue(ReviewFindingResult left, ReviewFindingResult right) {
+        if (!("LLM".equals(left.source()) && "RULE".equals(right.source())
+            || "RULE".equals(left.source()) && "LLM".equals(right.source()))) {
+            return false;
         }
-        return "line:" + (finding.lineNumber() / 10);
+        String evidence = nullToEmpty(left.evidence()).strip();
+        if (!evidence.isEmpty() || trimToNull(right.evidence()) != null) {
+            return evidence.equals(nullToEmpty(right.evidence()).strip());
+        }
+        if (left.lineNumber().equals(right.lineNumber())) {
+            return normalizeKeyPart(left.message()).equals(normalizeKeyPart(right.message()));
+        }
+        // A nearby permission check and its endpoint can describe the same missing guard.
+        if (!"security:access_control".equals(issueType(left))) {
+            return false;
+        }
+        Set<String> shared = semanticTerms(left);
+        shared.retainAll(semanticTerms(right));
+        return shared.contains("auth") && shared.size() >= 2;
     }
 
     private String issueType(ReviewFindingResult finding) {
@@ -58,7 +74,7 @@ class ReviewFindingDeduplicationKeyResolver {
         if (containsAny(text, "status", "state machine", "state transition")) {
             return "workflow:state";
         }
-        return "general:" + firstStableTerm(semanticTerms(finding));
+        return "general:" + String.join(",", semanticTerms(finding));
     }
 
     private String normalizeKeyPart(String value) {
@@ -131,10 +147,6 @@ class ReviewFindingDeduplicationKeyResolver {
             "use", "add", "replace", "avoid", "missing", "issue", "review", "rule", "llm",
             "src", "main", "java"
         ).contains(value);
-    }
-
-    private String firstStableTerm(Set<String> terms) {
-        return terms.stream().findFirst().orElse("general");
     }
 
     private String trimToNull(String value) {

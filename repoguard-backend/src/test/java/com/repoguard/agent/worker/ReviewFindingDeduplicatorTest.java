@@ -96,6 +96,34 @@ class ReviewFindingDeduplicatorTest {
         assertThat(findings).hasSize(2);
     }
 
+    @Test
+    void preservesIndependentLocationsRulesAndCaseSensitivePaths() {
+        var first = finding("LOW", "RULE", "RG-JAVA-003", "A.java", 21, "Thread.sleep", "wait");
+        var nearby = finding("LOW", "RULE", "RG-JAVA-003", "A.java", 22, "Thread.sleep", "wait");
+        var otherFile = finding("LOW", "RULE", "RG-JAVA-003", "a.java", 21, "Thread.sleep", "wait");
+        var otherRule = finding("LOW", "RULE", "CUSTOM", "A.java", 21, "Thread.sleep", "wait");
+        var model = finding("LOW", "LLM", "LLM", "A.java", 23, "Thread.sleep", "wait");
+        assertThat(deduplicator.deduplicate(List.of(first, nearby, otherFile, otherRule, model, first)))
+            .extracting(ReviewFindingResult::lineNumber).containsExactly(21, 22, 21, 21, 23);
+    }
+
+    @Test
+    void requiresUnambiguousMatchingEvidenceAcrossSourcesEvenAcrossTenLineBoundaries() {
+        var model = sleepFinding("LLM", "LLM", 20, "Thread.sleep(delay)");
+        var rule = sleepFinding("RULE", "RG-JAVA-003", 19, "Thread.sleep(delay)");
+        var another = sleepFinding("RULE", "RG-JAVA-003", 21, "Thread.sleep(delay)");
+        var unrelated = sleepFinding("RULE", "RG-JAVA-003", 20, "Thread.sleep(timeout)");
+        assertThat(deduplicator.deduplicate(List.of(model, rule))).singleElement()
+            .satisfies(hit -> assertThat(hit.source()).isEqualTo("LLM+RULE"));
+        assertThat(deduplicator.deduplicate(List.of(rule, model, another))).containsExactly(rule, model, another);
+        assertThat(deduplicator.deduplicate(List.of(model, unrelated))).containsExactly(model, unrelated);
+    }
+
+    private ReviewFindingResult sleepFinding(String source, String rule, int line, String evidence) {
+        return new ReviewFindingResult("LOW", source, rule, "Order.java", line, "Thread.sleep",
+            "wait", "HIGH", evidence, "blocks", "", false, "CODE");
+    }
+
     private ReviewFindingResult finding(
         String severity,
         String source,
