@@ -371,6 +371,13 @@ class ProductionDeploymentContractTest {
         int rollbackStart = script.indexOf("rollback_deployment() {");
         int rollbackEnd = script.indexOf("\nrollback_needed=false", rollbackStart);
         String rollback = script.substring(rollbackStart, rollbackEnd);
+        assertThat(rollback).contains("restore_deployment_assets false || assets_restored=false",
+            "compose up -d --no-deps backend || rollback_healthy=false",
+            "compose up -d --no-deps backend-worker || rollback_healthy=false",
+            "compose up -d --no-deps --force-recreate rabbitmq || broker_recreated=false",
+            "|| [ \"$broker_recreated\" != \"true\" ] ||", "! wait_service_health rabbitmq",
+            "! record_rabbitmq_config_digest; then", "invalidate_rabbitmq_config_digest",
+            "rollback_result=incomplete", "rollback_result=healthy");
         assertThat(rollback.indexOf("restore_deployment_assets"))
             .isNotNegative()
             .isLessThan(rollback.indexOf("compose up -d --no-deps --force-recreate rabbitmq"));

@@ -2,9 +2,10 @@ import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MessageQueueHealth } from "@/types";
 
-const { fetchMessageQueueHealth, requeueMessageQueueTask, showError } = vi.hoisted(() => ({
+const { fetchMessageQueueHealth, requeueMessageQueueTask, showError, confirm } = vi.hoisted(() => ({
   fetchMessageQueueHealth: vi.fn(),
   requeueMessageQueueTask: vi.fn(),
+  confirm: vi.fn(),
   showError: vi.fn()
 }));
 
@@ -13,7 +14,7 @@ vi.mock("element-plus/es/components/message/index.mjs", () => ({
   ElMessage: { error: showError, success: vi.fn(), warning: vi.fn() }
 }));
 vi.mock("element-plus/es/components/message-box/index.mjs", () => ({
-  ElMessageBox: { confirm: vi.fn() }
+  ElMessageBox: { confirm }
 }));
 
 import { useMessageQueueHealth } from "./useMessageQueueHealth";
@@ -76,6 +77,42 @@ describe("useMessageQueueHealth", () => {
     expect(fetchMessageQueueHealth).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1);
     expect(fetchMessageQueueHealth).toHaveBeenCalledTimes(3);
+  });
+
+  it("allows only one confirmation and one requeue until refresh finishes", async () => {
+    const snapshot = healthSnapshot();
+    const task = { taskId: 42, status: "PUBLISH_FAILED" } as MessageQueueHealth["exceptionTasks"][number];
+    snapshot.exceptionTasks = [task];
+    fetchMessageQueueHealth.mockResolvedValueOnce(snapshot).mockResolvedValueOnce(healthSnapshot());
+    requeueMessageQueueTask.mockResolvedValue({ status: "queued" });
+    const dialog = deferred<void>();
+    confirm.mockReturnValue(dialog.promise);
+    const state = mountComposable();
+    await flushPromises();
+    const first = state.requeueTask(task);
+    const second = state.requeueTask(task);
+    dialog.resolve();
+    await Promise.all([first, second]);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(requeueMessageQueueTask).toHaveBeenCalledTimes(1);
+    expect(state.requeueingTaskId.value).toBeUndefined();
+  });
+
+  it.each(["refresh", "unmount"])("ignores a confirmation that outlives its row after %s", async reason => {
+    const snapshot = healthSnapshot();
+    const task = { taskId: 42, status: "EXECUTION_TIMEOUT" } as MessageQueueHealth["exceptionTasks"][number];
+    snapshot.exceptionTasks = [task];
+    fetchMessageQueueHealth.mockResolvedValueOnce(snapshot).mockResolvedValueOnce(healthSnapshot());
+    const dialog = deferred<void>();
+    confirm.mockReturnValue(dialog.promise);
+    const state = mountComposable();
+    await flushPromises();
+    const pending = state.requeueTask(task);
+    if (reason === "refresh") await state.loadHealth();
+    else { app?.unmount(); app = undefined; }
+    dialog.resolve();
+    await pending;
+    expect(requeueMessageQueueTask).not.toHaveBeenCalled();
   });
 
   const mountComposable = () => {

@@ -479,5 +479,81 @@
       "sources": [],
       "chunkReasons": ["multi_file"]
     }
+  },
+  {
+    "id": "removed-sleep",
+    "category": "CLEAN_PR",
+    "description": "已删除的休眠调用不应触发规则",
+    "files": [
+      {
+        "filename": "src/main/java/com/example/client/BillingClient.java",
+        "status": "modified",
+        "additions": 1,
+        "deletions": 1,
+        "patch": "@@ -20,1 +20,1 @@\n-Thread.sleep(1000);\n+awaitReady();"
+      }
+    ],
+    "expected": {
+      "riskLevel": "INFO",
+      "findingCount": 0,
+      "ruleIds": [],
+      "sources": [],
+      "chunkReasons": [
+        "standard"
+      ]
+    }
+  },
+  {
+    "id": "context-sleep",
+    "category": "CLEAN_PR",
+    "description": "上下文中已有的休眠不应归因于本次改动",
+    "files": [
+      {
+        "filename": "src/main/java/com/example/client/BillingClient.java",
+        "status": "modified",
+        "additions": 1,
+        "deletions": 0,
+        "patch": "@@ -20,1 +20,2 @@\n Thread.sleep(1000);\n+awaitReady();"
+      }
+    ],
+    "expected": {
+      "riskLevel": "INFO",
+      "findingCount": 0,
+      "ruleIds": [],
+      "sources": [],
+      "chunkReasons": [
+        "standard"
+      ]
+    }
+  },
+  {
+    "id": "added-sleep-after-context",
+    "category": "STABILITY",
+    "description": "上下文后的新增休眠应命中准确的行号",
+    "files": [
+      {
+        "filename": "src/main/java/com/example/client/BillingClient.java",
+        "status": "modified",
+        "additions": 1,
+        "deletions": 0,
+        "patch": "@@ -20,1 +20,2 @@\n awaitReady();\n+Thread.sleep(1000);"
+      }
+    ],
+    "expected": {
+      "riskLevel": "MEDIUM",
+      "findingCount": 1,
+      "ruleIds": [
+        "RG-JAVA-003"
+      ],
+      "sources": [
+        "RULE"
+      ],
+      "chunkReasons": [
+        "standard"
+      ],
+      "lines": [
+        21
+      ]
+    }
   }
 ]

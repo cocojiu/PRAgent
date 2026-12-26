@@ -114,7 +114,7 @@ class ReviewFindingSemanticDeduplicator {
     }
 
     private String semanticKey(ReviewFindingResult finding) {
-        String file = normalize(finding.filePath()).replace('\\', '/');
+        String file = nullToEmpty(finding.filePath()).replace('\\', '/');
         String location = finding.lineNumber() == null || finding.lineNumber() < 1
             ? "file"
             : "line:" + finding.lineNumber();

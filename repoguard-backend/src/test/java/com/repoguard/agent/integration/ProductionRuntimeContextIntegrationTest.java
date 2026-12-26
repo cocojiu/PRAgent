@@ -94,6 +94,82 @@ class ProductionRuntimeContextIntegrationTest {
     );
 
     @Test
+    void suppressionActivationHasOneWinnerAndHitUpdatesRollBackWithTheReview() throws Exception {
+        try (var context = start("api")) {
+            var store = context.getBean(com.repoguard.agent.review.RepositorySuppressionRepository.class);
+            var jdbc = context.getBean(JdbcTemplate.class);
+            var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            String repo = "race-" + java.util.UUID.randomUUID();
+            var proposal = store.insert(1, "fixture", repo, "RG-JAVA-003", "src/**", null, "race", "test",
+                LocalDateTime.now(java.time.ZoneOffset.UTC).plusDays(1), 0);
+            long id = proposal.id();
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                var barrier = new java.util.concurrent.CyclicBarrier(2);
+                java.util.concurrent.Callable<Boolean> activate = () -> {
+                    barrier.await(10, TimeUnit.SECONDS);
+                    return tx.execute(ignored ->
+                        store.transition(1, id, "PROPOSED", "ACTIVE", "test", "approved") != null);
+                };
+                var first = pool.submit(activate);
+                var second = pool.submit(activate);
+                assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+                assertThat(jdbc.queryForObject("""
+                    select count(*) from review_repository_suppression_audit
+                     where tenant_id = 1 and suppression_id = ? and action = 'ACTIVE'
+                    """, Integer.class, id)).isEqualTo(1);
+                String upperRepo = repo.toUpperCase(java.util.Locale.ROOT);
+                assertThat(store.activeFor(1, "FIXTURE", upperRepo)).hasSize(1);
+                assertThat(store.list(1, "FIXTURE", upperRepo, 10)).hasSize(1);
+                assertThat(store.activeFor(2, "FIXTURE", upperRepo)).isEmpty();
+                tx.executeWithoutResult(status -> {
+                    store.incrementHits(1, "FIXTURE", upperRepo, Set.of(id));
+                    assertThat(store.find(1, id).hitCount()).isEqualTo(1);
+                    status.setRollbackOnly();
+                });
+                store.incrementHits(2, "fixture", repo, Set.of(id));
+                store.incrementHits(1, "fixture", "other", Set.of(id));
+                assertThat(store.find(1, id).hitCount()).isZero();
+                store.incrementHits(1, "fixture", repo, Set.of(id));
+                assertThat(store.find(1, id).hitCount()).isEqualTo(1);
+            } finally {
+                jdbc.update("delete from review_repository_suppression_audit where tenant_id=1 and suppression_id=?", id);
+                jdbc.update("delete from review_repository_suppression where tenant_id=1 and id=?", id);
+            }
+        }
+    }
+
+    @Test
+    void redeliveredLegacyMessageForRemovedTaskIsAcknowledgedByWorker() throws Exception {
+        try (var context = start("worker", "--spring.rabbitmq.listener.simple.auto-startup=false")) {
+            var worker = context.getBean(com.repoguard.agent.worker.ReviewTaskWorker.class);
+            var factory = context.getBean(org.springframework.amqp.rabbit.connection.CachingConnectionFactory.class);
+            var message = new com.repoguard.agent.review.task.ReviewTaskMessage(
+                -1L, "fixture", "deleted", 1, "abc", LocalDateTime.now(), null, 4, null);
+            try (var connection = factory.getRabbitConnectionFactory().newConnection();
+                 var control = connection.createChannel()) {
+                String rejected = control.queueDeclare("", false, true, false, null).getQueue();
+                String queue = control.queueDeclare("", false, true, false, Map.of(
+                    "x-dead-letter-exchange", "", "x-dead-letter-routing-key", rejected)).getQueue();
+                var json = context.getBean(com.fasterxml.jackson.databind.ObjectMapper.class);
+                control.basicPublish("", queue, null, json.writeValueAsBytes(message));
+                try (var interrupted = connection.createChannel()) {
+                    assertThat(interrupted.basicGet(queue, false)).isNotNull();
+                }
+                try (var retry = connection.createChannel()) {
+                    var delivery = retry.basicGet(queue, false);
+                    assertThat(delivery).isNotNull();
+                    assertThat(delivery.getEnvelope().isRedeliver()).isTrue();
+                    worker.handle(json.readValue(delivery.getBody(), message.getClass()), retry,
+                        delivery.getEnvelope().getDeliveryTag());
+                }
+                assertThat(control.basicGet(queue, true)).isNull();
+                assertThat(control.basicGet(rejected, true)).isNull();
+            }
+        }
+    }
+
+    @Test
     void databaseRateLimitStoreSupportsSharedApiScaleOutAndTargetRps() {
         String[] scaleOutArguments = {
             "--app.runtime.api.instance-count=2",

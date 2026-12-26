@@ -30,6 +30,7 @@
       </div>
     </div>
 
+    <LlmModelComparison />
     <div class="evaluation-run-panel" aria-label="查看已有评估或诊断">
       <p>输入运行 ID，查看已保存的评估或诊断结果；不会启动新运行或调用模型。</p>
       <div class="evaluation-run-form">
@@ -242,6 +243,7 @@
 import { budgetStopText, candidateFlow, diagnosticOutcome, findingText, inputSummary, locationText, removalText, sourceSummary, sampleStatus, truncationText } from "../diagnosticOutcome";
 import { blockerSummary, budgetHint, checkExport } from "../evaluationHistory";
 import LlmEvaluationHistory from "./LlmEvaluationHistory.vue";
+import LlmModelComparison from "./LlmModelComparison.vue";
 import { reportRate } from "../evaluationRate";
 import { selectedEvaluationSampleIds } from "../composables/useLlmModelReleaseCenter";
 import LlmEvaluationReportMetrics from "./LlmEvaluationReportMetrics.vue";

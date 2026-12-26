@@ -72,7 +72,7 @@ it("renders saved finding details only for samples with signals", async () => {
     { sampleId: "pr-97", status: "SUCCEEDED", predictedFinding: true }
   ] } });
   await load();
-  const details = host.querySelectorAll("details");
+  const details = host.querySelectorAll<HTMLDetailsElement>(".evaluation-run-panel details");
   expect(details).toHaveLength(1);
   expect(details[0]?.querySelector("li")?.textContent).toContain("计入对比");
   expect([...host.querySelectorAll(".run-limit span")].map(el => el.textContent)).toEqual([

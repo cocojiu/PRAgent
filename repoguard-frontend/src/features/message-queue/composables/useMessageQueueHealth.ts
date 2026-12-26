@@ -26,6 +26,7 @@ export const useMessageQueueHealth = () => {
   let autoRefreshFailureCount = 0;
   let healthRequest: { controller: AbortController; sequence: number } | undefined;
   let requestSequence = 0;
+  let disposed = false;
 
   const repositories = computed(() =>
     Array.from(new Set((health.value?.exceptionTasks ?? []).map((task) => task.repository).filter(Boolean) as string[])).sort()
@@ -94,11 +95,15 @@ export const useMessageQueueHealth = () => {
   const canRequeue = (status: MessageQueueExceptionTask["status"]) => canRequeueMessageQueueStatus(status);
 
   const requeueTask = async (task: MessageQueueExceptionTask) => {
-    if (!canRequeue(task.status) || requeueingTaskId.value) {
+    if (disposed || !canRequeue(task.status) || requeueingTaskId.value !== undefined) {
       return;
     }
+    const snapshot = health.value;
+    const taskId = task.taskId;
+    const status = task.status;
+    requeueingTaskId.value = taskId;
     try {
-      await ElMessageBox.confirm(
+      const confirmed = await ElMessageBox.confirm(
         `确认将任务 #${task.taskId} 重新发布到 RabbitMQ 队列？`,
         "确认重新入队",
         {
@@ -106,14 +111,11 @@ export const useMessageQueueHealth = () => {
           cancelButtonText: "取消",
           type: "warning"
         }
-      );
-    } catch {
-      return;
-    }
-
-    requeueingTaskId.value = task.taskId;
-    try {
-      const response = await requeueMessageQueueTask(task.taskId);
+      ).then(() => true, () => false);
+      if (!confirmed || disposed || snapshot !== health.value ||
+          !snapshot?.exceptionTasks.some(row => row.taskId === taskId && row.status === status)) return;
+      const response = await requeueMessageQueueTask(taskId);
+      if (disposed) return;
       if (response.status === "queued") {
         ElMessage.success("任务已重新入队");
       } else {
@@ -121,7 +123,7 @@ export const useMessageQueueHealth = () => {
       }
       await loadHealth();
     } catch (error) {
-      ElMessage.error(getErrorMessage(error, "消息队列操作失败"));
+      if (!disposed) ElMessage.error(getErrorMessage(error, "消息队列操作失败"));
     } finally {
       requeueingTaskId.value = undefined;
     }
@@ -147,6 +149,7 @@ export const useMessageQueueHealth = () => {
 
   onMounted(loadHealth);
   onBeforeUnmount(() => {
+    disposed = true;
     autoRefreshPoller.dispose();
     healthRequest?.controller.abort();
     healthRequest = undefined;

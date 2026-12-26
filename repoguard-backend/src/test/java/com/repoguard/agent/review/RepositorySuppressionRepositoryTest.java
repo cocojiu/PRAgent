@@ -51,10 +51,26 @@ class RepositorySuppressionRepositoryTest {
 
         assertThat(inserted).isNotNull();
         assertThat(inserted.id()).isEqualTo(9L);
-        repository.incrementHit(7L, 9L);
+        repository.incrementHits(7L, "octocat", "repo", java.util.Set.of(9L));
         assertThat(repository.find(7L, 9L).status()).isEqualTo("PROPOSED");
         assertThat(repository.list(7L, "octocat", "repo", 50)).hasSize(1);
         assertThat(repository.activeFor(7L, "octocat", "repo")).hasSize(1);
+    }
+
+    @Test
+    void loadsAllActivePoliciesAndRejectsConcurrentOrExpiredActivation() {
+        var rows = java.util.Collections.nCopies(150, stored("ACTIVE"));
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(rows);
+        assertThat(repository.activeFor(7L, "octocat", "repo")).hasSize(150);
+        org.mockito.Mockito.verify(jdbcTemplate).query(
+            org.mockito.ArgumentMatchers.argThat((String sql) -> !sql.toLowerCase().contains("limit")
+                && sql.contains("tenant_id = ? and organization = ? and repository = ?")
+                && sql.contains("expires_at > utc_timestamp(6)")),
+            any(RowMapper.class), eq(7L), eq("octocat"), eq("repo"));
+        assertThat(repository.transition(7L, 9L, "PROPOSED", "ACTIVE", "alice", "approve")).isNull();
+        org.mockito.Mockito.verify(jdbcTemplate).update(
+            org.mockito.ArgumentMatchers.contains("expires_at > utc_timestamp(6)"),
+            eq("ACTIVE"), eq(7L), eq(9L), eq("PROPOSED"));
     }
 
     @Test

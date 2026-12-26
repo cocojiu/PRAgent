@@ -120,6 +120,14 @@ class ReviewFindingSemanticDeduplicatorTest {
         assertThat(merged.isBlocking()).isFalse();
     }
 
+    @Test
+    void preservesCaseAndWhitespaceInGitPaths() {
+        var findings = List.of("src/A B.java", "src/a B.java", "src/A  B.java").stream()
+            .map(path -> new ReviewFindingResult("HIGH", "RULE", "RG-SECRET-001", path, 10, "Token exposed", "Remove"))
+            .toList();
+        assertThat(deduplicator.deduplicate(findings)).hasSize(3);
+    }
+
     private ReviewFindingResult finding(
         String severity,
         String source,

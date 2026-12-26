@@ -11,6 +11,20 @@ class LlmReviewQualityScorerTest {
 
     private final LlmReviewQualityScorer scorer = new LlmReviewQualityScorer();
 
+    @Test
+    void filtersOnlyExplicitLowFormattingObservations() {
+        var diff = new PullRequestDiff("offline", "ui", 1, List.of(
+            new PullRequestChangedFile("ui.ts", "modified", 1, 0, "@@ -0,0 +1 @@\n+let a=1;")));
+        for (String level : List.of("LOW", "HIGH")) {
+            var candidate = new ReviewFindingResult(level, "LLM", null, "ui.ts", 1,
+                "Inconsistent spacing", "Use spaces around equals", "MEDIUM", "let a=1;",
+                "Readability", "", false, "STYLE", "OBSERVE", "", "FORMATTING", "Always", List.of(), false, "NOT_REQUIRED");
+            var result = scorer.score(ReviewResult.completed(level, List.of(candidate)), diff).findings().getFirst();
+            assertThat(result.policyReason()).isEqualTo(level.equals("LOW")
+                ? "llm_candidate_precheck_rejected:style_only" : "llm_candidate_requires_adversarial_verification");
+        }
+    }
+
     private ReviewFindingResult scoreAnchor(String severity, String line, String evidence) {
         var file = new PullRequestChangedFile("ui.ts", "modified", 3, 0,
             "@@ -146,0 +147,3 @@\n+  format: formatKiB\n+" + line + "\n+  {");

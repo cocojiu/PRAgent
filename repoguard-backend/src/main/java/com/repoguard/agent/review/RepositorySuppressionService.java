@@ -77,7 +77,7 @@ public class RepositorySuppressionService {
             return null;
         }
         String reason = StringUtils.hasText(note) ? note.trim() : "finding marked as false positive";
-        LocalDateTime expiresAt = LocalDateTime.now().plusDays(DEFAULT_FEEDBACK_EXPIRY_DAYS);
+        LocalDateTime expiresAt = LocalDateTime.now(ZoneOffset.UTC).plusDays(DEFAULT_FEEDBACK_EXPIRY_DAYS);
         int previewHits = replay(
             task.getOrganization(), task.getRepository(), normalizeRule(finding.getRuleId()), finding.getFilePath(), null
         );
@@ -100,6 +100,11 @@ public class RepositorySuppressionService {
         return repository.activeFor(
             tenancy.currentTenantId(), organization, repositoryName
         ).stream().map(RepositorySuppressionRepository.StoredSuppression::toReference).toList();
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recordHits(ReviewTask task, java.util.Set<Long> ids) {
+        repository.incrementHits(tenancy.currentTenantId(), task.getOrganization(), task.getRepository(), ids);
     }
 
     @Transactional
@@ -132,6 +137,9 @@ public class RepositorySuppressionService {
         if (!expected.equals(existing.status())) {
             throw new BusinessException(ErrorCode.CONFLICT, "Suppression proposal is no longer " + expected);
         }
+        if ("ACTIVE".equals(next) && !existing.expiresAt().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Suppression proposal has expired");
+        }
         RepositorySuppressionRepository.StoredSuppression updated = repository.transition(
             tenantId, id, expected, next, operatorName(operator), optional(reason)
         );
@@ -161,10 +169,18 @@ public class RepositorySuppressionService {
     private RepositorySuppressionResponse response(RepositorySuppressionRepository.StoredSuppression stored) {
         return new RepositorySuppressionResponse(
             stored.id(), stored.organization(), stored.repository(), stored.ruleId(), stored.fileGlob(),
-            stored.symbol(), stored.reason(), stored.status(), stored.operator(),
-            format(stored.expiresAt()), stored.previewHitCount(), stored.hitCount(),
+            stored.symbol(), stored.reason(), effectiveStatus(stored), stored.operator(),
+            stored.expiresAtOffset().toString(), stored.previewHitCount(), stored.hitCount(),
             format(stored.createdAt()), format(stored.updatedAt())
         );
+    }
+
+    private String effectiveStatus(RepositorySuppressionRepository.StoredSuppression stored) {
+        if (("PROPOSED".equals(stored.status()) || "ACTIVE".equals(stored.status()))
+            && !stored.expiresAt().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
+            return "EXPIRED";
+        }
+        return stored.status();
     }
 
     private String normalizeRule(String value) {
@@ -187,7 +203,7 @@ public class RepositorySuppressionService {
                 throw bad("expiresAt must be an ISO-8601 timestamp");
             }
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         if (!parsedValue.isAfter(now) || parsedValue.isAfter(now.plusDays(3_650))) {
             throw bad("expiresAt must be in the future and within 3650 days");
         }

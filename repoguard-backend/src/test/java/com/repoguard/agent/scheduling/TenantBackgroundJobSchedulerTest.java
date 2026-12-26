@@ -19,6 +19,7 @@ import com.repoguard.agent.retention.ReviewAttemptRetentionWorker;
 import com.repoguard.agent.review.quality.ReviewQualityBaselineRecoveryWorker;
 import com.repoguard.agent.security.SecretReEncryptionJobWorker;
 import com.repoguard.agent.tenancy.TenantScheduledTaskRunner;
+import com.repoguard.agent.review.RepositorySuppressionService;
 import com.repoguard.agent.worker.ReviewTaskRecoveryCompensator;
 import com.repoguard.agent.service.ReviewWorkflowService;
 import java.io.IOException;
@@ -49,6 +50,7 @@ class TenantBackgroundJobSchedulerTest {
         mock(ReviewQualityBaselineRecoveryWorker.class);
     private final GithubCheckRunRecoveryWorker githubCheckRuns = mock(GithubCheckRunRecoveryWorker.class);
     private final ReviewWorkflowService reviewWorkflow = mock(ReviewWorkflowService.class);
+    private final RepositorySuppressionService suppressions = mock(RepositorySuppressionService.class);
     private final TenantBackgroundJobScheduler scheduler = new TenantBackgroundJobScheduler(
         tenantRunner,
         dashboard,
@@ -62,11 +64,12 @@ class TenantBackgroundJobSchedulerTest {
         secretReEncryption,
         qualityBaseline,
         githubCheckRuns,
-        reviewWorkflow
+        java.util.Optional.of(reviewWorkflow),
+        suppressions
     );
 
     @Test
-    void delegatesAllThirteenEntrypointsThroughTenantRunner() {
+    void delegatesRecoveryAndSuppressionExpiryThroughTenantRunner() {
         when(tenantRunner.runForEachActiveTenant(anyString(), any(Runnable.class))).thenAnswer(invocation -> {
             invocation.getArgument(1, Runnable.class).run();
             return new TenantScheduledTaskRunner.TenantRunSummary(1, 1, 0, 0);
@@ -90,7 +93,8 @@ class TenantBackgroundJobSchedulerTest {
         scheduler.reconcileQualityBaseline();
         scheduler.recoverGithubCheckRuns();
 
-        verify(tenantRunner, times(13)).runForEachActiveTenant(anyString(), any(Runnable.class));
+        verify(suppressions).expireDue(100);
+        verify(tenantRunner, times(14)).runForEachActiveTenant(anyString(), any(Runnable.class));
         verify(tenantRunner).runGlobal(
             org.mockito.ArgumentMatchers.eq("global_operational_data_retention"),
             any(Runnable.class)
@@ -144,6 +148,17 @@ class TenantBackgroundJobSchedulerTest {
 
         assertThat(withoutCheckRun).isNotNull();
         assertThat(withoutWorkflow).isNotNull();
+        when(tenantRunner.runForEachActiveTenant(anyString(), any(Runnable.class))).thenAnswer(invocation -> {
+            invocation.getArgument(1, Runnable.class).run();
+            return new TenantScheduledTaskRunner.TenantRunSummary(1, 1, 0, 0);
+        });
+        withoutCheckRun.recoverGithubCheckRuns();
+        org.mockito.Mockito.verifyNoInteractions(tenantRunner);
+        withoutWorkflow.recoverGithubCheckRuns();
+        withoutWorkflow.recoverReviewTasks();
+        verify(githubCheckRuns).recover();
+        verify(reviewRecovery).recoverStuckTasks();
+        org.mockito.Mockito.verifyNoInteractions(reviewWorkflow, suppressions);
     }
 
     @Test

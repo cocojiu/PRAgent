@@ -10,8 +10,8 @@ class ReviewFindingDeduplicationKeyResolverTest {
     private final ReviewFindingDeduplicationKeyResolver resolver = new ReviewFindingDeduplicationKeyResolver();
 
     @Test
-    void resolvesSameKeyForAccessControlFindingsWithDifferentWordingInSameScope() {
-        String firstKey = resolver.key(finding(
+    void preservesExactAnchorWhileNormalizingPathSeparators() {
+        var firstKey = resolver.key(finding(
             "LOW",
             "LLM",
             "LLM",
@@ -20,7 +20,7 @@ class ReviewFindingDeduplicationKeyResolverTest {
             "Admin endpoint can be called without authorization",
             "Add role based access control"
         ));
-        String secondKey = resolver.key(finding(
+        var secondKey = resolver.key(finding(
             "HIGH",
             "RULE",
             "RG-AUTH-001",
@@ -30,13 +30,15 @@ class ReviewFindingDeduplicationKeyResolverTest {
             "Require ADMIN role before executing the handler"
         ));
 
-        assertThat(firstKey).isEqualTo(secondKey);
-        assertThat(firstKey).isEqualTo("src/main/java/com/example/admincontroller.java|security:access_control|line:2");
+        assertThat(firstKey.file()).isEqualTo("src/main/java/com/example/AdminController.java");
+        assertThat(firstKey.issue()).isEqualTo("security:access_control");
+        assertThat(firstKey.line()).isEqualTo(20);
+        assertThat(secondKey).isEqualTo(firstKey.at(22));
     }
 
     @Test
     void keepsDifferentIssueTypesSeparateInSameFileScope() {
-        String loggingKey = resolver.key(finding(
+        var loggingKey = resolver.key(finding(
             "LOW",
             "LLM",
             "LLM",
@@ -45,7 +47,7 @@ class ReviewFindingDeduplicationKeyResolverTest {
             "System.out.println is used in request handling",
             "Use structured logging"
         ));
-        String sleepKey = resolver.key(finding(
+        var sleepKey = resolver.key(finding(
             "MEDIUM",
             "RULE",
             "RG-JAVA-003",
@@ -56,13 +58,13 @@ class ReviewFindingDeduplicationKeyResolverTest {
         ));
 
         assertThat(loggingKey).isNotEqualTo(sleepKey);
-        assertThat(loggingKey).contains("logging:stdout");
-        assertThat(sleepKey).contains("concurrency:fixed_sleep");
+        assertThat(loggingKey.issue()).contains("logging:stdout");
+        assertThat(sleepKey.issue()).contains("concurrency:fixed_sleep");
     }
 
     @Test
     void includesStableTermsForGenericFindings() {
-        String key = resolver.key(finding(
+        var key = resolver.key(finding(
             "LOW",
             "LLM",
             "LLM",
@@ -72,7 +74,9 @@ class ReviewFindingDeduplicationKeyResolverTest {
             "Use a clear action label"
         ));
 
-        assertThat(key).isEqualTo("src/main/java/com/example/app.java|general:button|line:4|button,label,unclear,clear,action");
+        assertThat(key.file()).isEqualTo("src/main/java/com/example/App.java");
+        assertThat(key.line()).isEqualTo(40);
+        assertThat(key.issue()).isEqualTo("general:button,label,unclear,clear,action");
     }
 
     private ReviewFindingResult finding(

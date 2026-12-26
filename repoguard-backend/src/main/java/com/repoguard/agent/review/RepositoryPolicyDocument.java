@@ -44,7 +44,11 @@ public record RepositoryPolicyDocument(
         String fileGlob,
         String symbol,
         String reason,
-        OffsetDateTime expiresAt
+        OffsetDateTime expiresAt,
+        @com.fasterxml.jackson.annotation.JsonIgnore Long storedId
     ) {
+        public SuppressionReference(String ruleId, String fileGlob, String symbol, String reason, OffsetDateTime expiresAt) {
+            this(ruleId, fileGlob, symbol, reason, expiresAt, null);
+        }
     }
 }

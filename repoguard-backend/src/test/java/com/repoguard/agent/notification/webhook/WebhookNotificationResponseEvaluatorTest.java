@@ -13,7 +13,7 @@ import org.springframework.web.client.RestClientResponseException;
 class WebhookNotificationResponseEvaluatorTest {
 
     private final WebhookNotificationResponseEvaluator evaluator =
-        new WebhookNotificationResponseEvaluator(new NotificationTextLimiter());
+        new WebhookNotificationResponseEvaluator(new NotificationTextLimiter(), new com.repoguard.agent.config.JacksonConfig().objectMapper());
 
     @Test
     void errcodeZeroMapResponseIsSuccessful() {
@@ -44,6 +44,20 @@ class WebhookNotificationResponseEvaluatorTest {
 
         assertThat(result.success()).isFalse();
         assertThat(result.message()).contains("invalid webhook");
+    }
+
+    @Test
+    void parsesCompleteResponseAndHonorsExplicitErrors() {
+        assertThat(evaluator.evaluate("{ \"errcode\": 0, \"errmsg\": \"ok\" }").success()).isTrue();
+        assertThat(evaluator.evaluate("{\"errcode\":1,\"errmsg\":\"ok\"}").success()).isFalse();
+        assertThat(evaluator.evaluate("{\"errcode\":0} trailing").success()).isFalse();
+        assertThat(evaluator.evaluate("{\"errcode\":0,\"errcode\":9}").success()).isFalse();
+        assertThat(evaluator.evaluate("{\"nested\":{\"errcode\":0}}").success()).isFalse();
+        assertThat(evaluator.evaluate("{\"info\":\"" + "x".repeat(600) + "\",\"errcode\":0}").success()).isTrue();
+        assertThat(evaluator.evaluate("SLACK", "ok\n").success()).isTrue();
+        assertThat(evaluator.evaluate("WECOM", "ok").success()).isFalse();
+        assertThat(evaluator.evaluate("FEISHU", "{\"code\": 0}").success()).isTrue();
+        assertThat(evaluator.evaluate("FEISHU", "{\"StatusCode\":1,\"errmsg\":\"ok\"}").success()).isFalse();
     }
 
     @Test

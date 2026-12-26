@@ -9,6 +9,9 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.Map;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -79,7 +82,7 @@ public class RepositorySuppressionRepository {
             select id, tenant_id, organization, repository, rule_id, file_glob, symbol, reason, status,
                    operator, expires_at, preview_hit_count, hit_count, last_hit_at, created_at, updated_at
               from review_repository_suppression
-             where tenant_id = ? and lower(organization) = lower(?) and lower(repository) = lower(?)
+             where tenant_id = ? and organization = ? and repository = ?
              order by created_at desc, id desc
              limit ?
             """, this::map, tenantId, organization, repository, Math.max(1, Math.min(100, limit)));
@@ -90,10 +93,9 @@ public class RepositorySuppressionRepository {
             select id, tenant_id, organization, repository, rule_id, file_glob, symbol, reason, status,
                    operator, expires_at, preview_hit_count, hit_count, last_hit_at, created_at, updated_at
               from review_repository_suppression
-             where tenant_id = ? and lower(organization) = lower(?) and lower(repository) = lower(?)
-               and status = 'ACTIVE' and expires_at > current_timestamp(6)
+             where tenant_id = ? and organization = ? and repository = ?
+               and status = 'ACTIVE' and expires_at > utc_timestamp(6)
              order by id asc
-             limit 128
             """, this::map, tenantId, organization, repository);
     }
 
@@ -109,31 +111,50 @@ public class RepositorySuppressionRepository {
             update review_repository_suppression
                set status = ?, updated_at = current_timestamp(6)
              where tenant_id = ? and id = ? and status = ?
+               and (status <> 'PROPOSED' or expires_at > utc_timestamp(6))
             """, nextStatus, tenantId, id, expectedStatus);
-        if (updated == 1) {
-            audit(tenantId, id, nextStatus, operator, reason);
+        if (updated != 1) {
+            return null;
         }
+        audit(tenantId, id, nextStatus, operator, reason);
         return find(tenantId, id);
     }
 
     public int expireDue(long tenantId, int limit) {
         List<Long> ids = jdbcTemplate.query("""
             select id from review_repository_suppression
-             where tenant_id = ? and status = 'ACTIVE' and expires_at <= current_timestamp(6)
+             where tenant_id = ? and status in ('ACTIVE', 'PROPOSED') and expires_at <= utc_timestamp(6)
              order by expires_at asc, id asc limit ?
             """, (rs, rowNum) -> rs.getLong(1), tenantId, Math.max(1, Math.min(100, limit)));
+        int expired = 0;
         for (Long id : ids) {
-            transition(tenantId, id, "ACTIVE", "EXPIRED", "system", "suppression_expired");
+            int changed = jdbcTemplate.update("""
+                update review_repository_suppression set status = ?, updated_at = current_timestamp(6)
+                 where tenant_id = ? and id = ? and status in ('ACTIVE', 'PROPOSED') and expires_at <= ?
+                """, "EXPIRED", tenantId, id, LocalDateTime.now(ZoneOffset.UTC));
+            if (changed == 1) {
+                audit(tenantId, id, "EXPIRED", "system", "suppression_expired");
+                expired++;
+            }
         }
-        return ids.size();
+        return expired;
     }
 
-    public void incrementHit(long tenantId, long id) {
-        jdbcTemplate.update("""
-            update review_repository_suppression
-               set hit_count = hit_count + 1, last_hit_at = current_timestamp(6), updated_at = current_timestamp(6)
-             where tenant_id = ? and id = ? and status = 'ACTIVE'
-            """, tenantId, id);
+    public void incrementHits(long tenantId, String organization, String repository, Set<Long> ids) {
+        if (ids.isEmpty()) {
+            return;
+        }
+        var named = new NamedParameterJdbcTemplate(jdbcTemplate);
+        List<Long> ordered = ids.stream().sorted().toList();
+        for (int start = 0; start < ordered.size(); start += 100) {
+            named.update("""
+                update review_repository_suppression
+                   set hit_count = hit_count + 1, last_hit_at = current_timestamp(6), updated_at = current_timestamp(6)
+                 where tenant_id = :tenant and id in (:ids) and status = 'ACTIVE'
+                   and organization = :organization and repository = :repository
+                """, Map.of("tenant", tenantId, "organization", organization, "repository", repository,
+                    "ids", ordered.subList(start, Math.min(ordered.size(), start + 100))));
+        }
     }
 
     private void audit(long tenantId, long suppressionId, String action, String operator, String reason) {
@@ -195,7 +216,7 @@ public class RepositorySuppressionRepository {
                 fileGlob,
                 symbol,
                 reason,
-                expiresAt.atOffset(ZoneOffset.UTC)
+                expiresAt.atOffset(ZoneOffset.UTC), id
             );
         }
 
