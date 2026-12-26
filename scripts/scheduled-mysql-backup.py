@@ -130,6 +130,11 @@ def failure_diagnostics(fields):
     detail = fields.get('detail')
     if isinstance(detail, str) and detail in FAILURE_DETAILS:
         result['detail'] = detail
+    tables = fields.get('tables')
+    if (stage == 'restore_digest' and result.get('detail') in
+            ('restored_snapshot_data_mismatch', 'restored_snapshot_row_count_mismatch')
+            and isinstance(tables, str) and re.fullmatch(r'[1-9][0-9]{0,5}(?:,[1-9][0-9]{0,5}){0,9}', tables)):
+        result['tables'] = tables
     migration = fields.get('migration')
     if stage == 'migration' and isinstance(migration, str) and re.fullmatch('[1-9][0-9]{0,8}', migration):
         result['migration'] = migration
@@ -189,7 +194,7 @@ def run_backup():
                 fields = dict(line.split('=', 1) for line in output[-1024:].decode('ascii', 'replace').splitlines()
                               if line.startswith('FAILED_') and '=' in line)
                 diagnostics = failure_diagnostics({key: fields.get('FAILED_' + key.upper())
-                                                   for key in ('stage', 'detail', 'migration')})
+                                                   for key in ('stage', 'detail', 'migration', 'tables')})
                 state.update(diagnostics)
                 for key, value in diagnostics.items():
                     print('backup_%s=%s' % (key, value), file=sys.stderr)
@@ -510,7 +515,7 @@ def inspect_host(schema):
     record, code, verdict = inspect_record()
     print('backup_record=' + record['status'])
     for key in ('startedAtUnix', 'finishedAtUnix', 'ageSeconds', 'retained', 'rehearsedSchema', 'reason',
-                'stage', 'detail', 'migration'):
+                'stage', 'detail', 'migration', 'tables'):
         if key in record:
             print('backup_%s=%s' % (key, record[key]))
     print('backup_rehearsal=' + ('verified' if record['restoreVerified'] else 'unconfirmed'))

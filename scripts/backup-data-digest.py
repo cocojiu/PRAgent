@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import hashlib
 import heapq
 import hmac
+import json
 import os
 from pathlib import Path
 import re
@@ -146,6 +147,7 @@ class SortedDigests:
             with self.parts[0].open('rb') as stream:
                 for block in iter(lambda: stream.read(1024 * 1024), b''):
                     digest.update(block)
+            self.parts.pop().unlink()
         return digest.hexdigest()
 
 
@@ -164,7 +166,15 @@ def table_names(manifest):
     return names
 
 
-def fingerprint(stream, expected, key, directory):
+def changed_tables(reference, actual):
+    """Return at most ten 1-based positions in binary table-name order. Never log names or hashes."""
+    require(reference.keys() == actual.keys())
+    changed = [str(index) for index, name in enumerate(sorted(actual), 1)
+               if reference[name] != actual[name]]
+    return ','.join(changed[:10]) or 'none'
+
+
+def fingerprint(stream, expected, key, directory, tables=None):
     raw = hashlib.sha256()
     sorted_rows = SortedDigests(directory)
     boundary = SqlBoundary()
@@ -184,9 +194,14 @@ def fingerprint(stream, expected, key, directory):
             if insert:
                 require(insert[1] == active)
                 single_row(insert[2])
-                sorted_rows.add(hmac.digest(key, b'R\0' + text, 'sha256'))
+                row = hmac.digest(key, b'R\0' + text, 'sha256')
+                sorted_rows.add(row)
+                if tables is not None:
+                    table_rows.add(row)
                 rows += 1
             elif text == b'UNLOCK TABLES;':
+                if tables is not None:
+                    tables[active.decode('ascii')] = table_rows.finish()
                 active = None
             elif KEYS.fullmatch(text):
                 require(KEYS.fullmatch(text)[1] == active)
@@ -202,6 +217,10 @@ def fingerprint(stream, expected, key, directory):
             active = lock[1]
             require(active in expected and active not in seen)
             seen.add(active)
+            if tables is not None:
+                table_dir = directory / 'table'
+                table_dir.mkdir(exist_ok=True)
+                table_rows = SortedDigests(table_dir)
             sorted_rows.add(hmac.digest(key, b'T\0' + active, 'sha256'))
             continue
         if boundary.ready and delimiter == b';':
@@ -215,6 +234,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', type=Path, required=True)
     parser.add_argument('--temporary-directory', type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--save-tables', type=Path)
+    mode.add_argument('--compare-tables', type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -222,8 +244,17 @@ def main():
         require(len(key) >= 32)
         expected = table_names(args.manifest)
         with tempfile.TemporaryDirectory(prefix='data-digest-', dir=args.temporary_directory) as directory:
-            dump, data, rows, tables = fingerprint(sys.stdin.buffer, expected, key, Path(directory))
-        print(f'{ALGORITHM}\t{dump}\t{data}\t{rows}\t{tables}')
+            by_table = {} if args.save_tables or args.compare_tables else None
+            dump, data, rows, tables = fingerprint(sys.stdin.buffer, expected, key, Path(directory), by_table)
+        summary = f'{ALGORITHM}\t{dump}\t{data}\t{rows}\t{tables}'
+        if args.save_tables:
+            with args.save_tables.open('x', encoding='ascii') as output:
+                json.dump(by_table, output)
+        elif args.compare_tables:
+            reference = json.loads(args.compare_tables.read_text(encoding='ascii'))
+            require(isinstance(reference, dict))
+            summary += '\t' + changed_tables(reference, by_table)
+        print(summary)
     except (OSError, ValueError, KeyError):
         print('ERROR=backup_data_digest_failed', file=sys.stderr)
         return 1
