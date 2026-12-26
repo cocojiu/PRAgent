@@ -99,6 +99,30 @@ class ScheduledMysqlBackupPullTest {
                 m.atomic_json(m.ROOT / 'status.json', {**state, **changes})
                 return m.verify_snapshot(110)
             assert check() == 'READY'
+            import types
+            def inspect(phase='success'):
+                check(restoreVerified=False, state=phase, reason='private-message')
+                unit = types.SimpleNamespace(returncode=0, stdout=(
+                    'LoadState=loaded\\nActiveState=active\\nUnitFileState=enabled\\n'
+                    'ExecStart={ argv[]=/usr/bin/python3 /opt/repoguard/scripts/scheduled-mysql-backup.py run ; private }'
+                ).encode())
+                with patch.dict(sys.modules, {'fcntl': types.SimpleNamespace(LOCK_SH=1, LOCK_NB=2, flock=lambda *args: None)}), \
+                     patch.object(m.subprocess, 'run', return_value=unit), \
+                     patch.object(Path, 'stat', autospec=True, side_effect=private_root), redirect_stdout(io.StringIO()) as out:
+                    assert m.inspect_host(110) == 2
+                value = out.getvalue()
+                assert 'backup_service=legacy' in value and 'backup_snapshot=NOT_READY' in value
+                assert 'private' not in value and name not in value and entry['sha256'] not in value
+                return value
+            original_stat = Path.stat
+            def private_root(path, *args, **kwargs):
+                if path == m.ROOT: return types.SimpleNamespace(st_mode=0o40700)
+                return original_stat(path, *args, **kwargs)
+            (m.ROOT / '.schedule.lock').touch()
+            result = inspect()
+            assert 'backup_archive=VERIFIED' in result and 'backup_retained=1' in result
+            assert 'backup_rehearsal=unconfirmed' in result
+            assert 'backup_record=FAILED' in inspect('failed')
             assert check(restoreVerified=False) == 'RESTORE_NOT_VERIFIED'
             assert check(restoreVerified='true') == 'RESTORE_NOT_VERIFIED'
             assert check(rehearsedSchema=109) == 'SCHEMA_MISMATCH'

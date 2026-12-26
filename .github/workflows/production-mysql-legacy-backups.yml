@@ -70,7 +70,7 @@ jobs:
           schema=$(printf '%s\n' "$migrations"/V*__*.sql | sed -E 's|.*/V([0-9]+)__.*|\1|' | sort -n | tail -1)
           [[ "$schema" =~ ^[1-9][0-9]*$ ]]
           if [[ "$OPERATION" == status ]]; then
-            "${remote[@]}" "bash -s -- status $schema" < scripts/backup-operations.sh
+            "${remote[@]}" "python3 -I -B - inspect-host --schema $schema" < scripts/scheduled-mysql-backup.py
             exit 0
           fi
           [[ "$OPERATION" == install-and-verify ]]
