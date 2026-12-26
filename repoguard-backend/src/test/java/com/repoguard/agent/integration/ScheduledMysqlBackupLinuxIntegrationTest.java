@@ -234,10 +234,58 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
             assertThat(output).contains("repoguard-mysql-backup.timer=enabled_active",
                 "repoguard-backup-monitor.timer=enabled_active", "backup_release_check=READY");
             inspectBackupHost(true);
+            verifyLegacyUpgrade(bundle, operation);
         } finally {
             command(List.of("sudo", "-n", "systemctl", "disable", "--now", "repoguard-mysql-backup.timer",
                 "repoguard-backup-monitor.timer"), null, Map.of(), Duration.ofSeconds(30));
         }
+    }
+
+    private static void verifyLegacyUpgrade(Path bundle, String operation) throws Exception {
+        String prepare = """
+            cd "$1"
+            systemctl disable --now repoguard-backup-monitor.timer
+            systemctl stop repoguard-mysql-backup.timer
+            rm -- /etc/systemd/system/repoguard-backup-monitor.{timer,service}
+            unlink /opt/repoguard/backup-operations/current
+            install -m 0644 deploy/systemd/repoguard-mysql-backup.{service,timer} /etc/systemd/system/
+            systemctl daemon-reload
+            systemctl start repoguard-mysql-backup.timer
+            """;
+        checked(List.of("sudo", "-n", "bash", "-ec", prepare, "bash", bundle.toString()));
+        String run = "cd \"$1\" && export MYSQL_CONTAINER=\"$2\" && bash \"$3\" upgrade-legacy 110";
+        Files.writeString(bundle.resolve("failure.sh"), operation.replace("\ninspect\n", "\nexit 73\n"));
+        nextSecond(status().path("finishedAtUnix").asLong());
+        Result failure = command(List.of("sudo", "-n", "bash", "-ec", run, "bash", bundle.toString(), source,
+            "failure.sh"), null, Map.of(), Duration.ofMinutes(4));
+        String output = new String(failure.output(), StandardCharsets.UTF_8);
+        assertThat(failure.exit()).as("Legacy rollback %s", output.lines()
+            .filter(line -> line.matches("backup_[a-z_]+=[A-Za-z0-9_]+")).toList()).isEqualTo(73);
+        assertThat(output).contains("backup_operations=legacy_timer_restored");
+        checked(List.of("sudo", "-n", "bash", "-ec", """
+            cd "$1"
+            systemctl is-active --quiet repoguard-mysql-backup.timer
+            test ! -L /opt/repoguard/backup-operations/current
+            for suffix in timer service; do
+                test ! -e "/etc/systemd/system/repoguard-backup-monitor.$suffix"
+                cmp "deploy/systemd/repoguard-mysql-backup.$suffix" "/etc/systemd/system/repoguard-mysql-backup.$suffix"
+            done
+            """, "bash", bundle.toString()));
+        var originals = catalog().findValuesAsText("name");
+        assertThat(originals).hasSize(7);
+        nextSecond(status().path("finishedAtUnix").asLong());
+        assertThat(checked(List.of("sudo", "-n", "bash", "-ec", run, "bash", bundle.toString(), source,
+            "operations.sh"))).contains("backup_release_check=READY");
+        String saved = checked(List.of("sudo", "-n", "bash", "-ec", """
+            cd /opt/repoguard/backup-operations/current/previous/archives
+            sha256sum --check --status -- *.sha256
+            for archive in *.sql.gz.enc; do test -f "$archive.verified.json"; done
+            printf '%s\\n' *.sql.gz.enc
+            """));
+        assertThat(saved.lines().toList()).containsExactlyInAnyOrderElementsOf(originals);
+        checked(List.of("sudo", "-n", "cmp", temporary.resolve("credential").toString(),
+            ROOT.resolve("fixture-credentials/backup-password").toString()));
+        inspectBackupHost(true);
     }
 
     private static void verifyDeploymentRehearsal() throws Exception {

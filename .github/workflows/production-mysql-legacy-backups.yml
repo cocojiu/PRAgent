@@ -9,12 +9,13 @@ on:
         options:
           - status
           - install-and-verify
+          - upgrade-legacy
           - inventory
           - encrypt
         default: status
         required: true
       confirmation:
-        description: Type INSTALL-BACKUP for installation, restore rehearsal and timer activation
+        description: Type INSTALL-BACKUP for installation or UPGRADE-LEGACY for legacy timer migration
         type: string
         required: false
 
@@ -27,7 +28,7 @@ concurrency:
 
 jobs:
   backup-operations:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'status' || inputs.operation == 'install-and-verify') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'status' || inputs.operation == 'install-and-verify' || inputs.operation == 'upgrade-legacy') }}
     environment: production
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -42,6 +43,7 @@ jobs:
           case "$OPERATION" in
             status) ;;
             install-and-verify) [[ "$CONFIRMATION" == INSTALL-BACKUP ]] ;;
+            upgrade-legacy) [[ "$CONFIRMATION" == UPGRADE-LEGACY ]] ;;
             *) exit 2 ;;
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,14 +75,14 @@ jobs:
             "${remote[@]}" "python3 -I -B - inspect-host --schema $schema" < scripts/scheduled-mysql-backup.py
             exit 0
           fi
-          [[ "$OPERATION" == install-and-verify ]]
+          [[ "$OPERATION" == install-and-verify || "$OPERATION" == upgrade-legacy ]]
           bundle="$RUNNER_TEMP/backup-operations.tar.gz"
           tar -czf "$bundle" scripts/{backup-operations.sh,scheduled-mysql-backup.py,backup-prod-mysql.sh,backup-data-digest.py} \
             deploy/systemd/repoguard-{mysql-backup,backup-monitor}.{service,timer} "$migrations"/V*__*.sql
           digest=$(sha256sum "$bundle" | cut -d ' ' -f1)
           "${remote[@]}" "set -eu; umask 077; work=\$(mktemp -d); trap 'rm -rf -- \"\$work\"' EXIT;
             cd \"\$work\"; cat > bundle.tar.gz; echo '$digest  bundle.tar.gz' | sha256sum --check --status;
-            tar -xzf bundle.tar.gz; bash scripts/backup-operations.sh install-and-verify $schema" < "$bundle"
+            tar -xzf bundle.tar.gz; bash scripts/backup-operations.sh $OPERATION $schema" < "$bundle"
 
   legacy-backups:
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'inventory' || inputs.operation == 'encrypt') }}

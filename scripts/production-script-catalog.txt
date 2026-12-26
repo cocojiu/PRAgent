@@ -1,5 +1,5 @@
 # name|owner|trigger|lifecycle
-backup-operations.sh|Scheduled MySQL backup installation and readiness|production-mysql-legacy-backups.yml manual status or confirmed install-and-verify|Retire when the replacement verifies isolated recovery before enabling managed timers.
+backup-operations.sh|Scheduled MySQL backup installation and readiness|production-mysql-legacy-backups.yml manual status or confirmed install-and-verify or upgrade-legacy|Retire when the replacement verifies isolated recovery before enabling managed timers.
 repoguard-review.py|Offline developer preflight|Operator local invocation|Retire when an equivalent offline CLI preserves diff boundaries and side-effect isolation.
 local_preflight_transport.py|Scoped developer preview transport|repoguard-review.py online child process|Retire with the online preview after equivalent TLS, credential and budget checks.
 local_preflight_output.py|Developer preflight output and report safety|repoguard-review.py import|Retire with the CLI after equivalent terminal-safe formatting, exclusive atomic publication and controlled diagnostics.
