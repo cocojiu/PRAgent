@@ -59,6 +59,34 @@ class GithubCommentDraftPublisherTest {
     }
 
     @Test
+    void indexesEachResponseOncePreservingDraftOrderSummaryAndFirstMatch() {
+        var items = List.of(
+            new GithubReviewCommentResult(null, "PR summary", null, "pull_request", true, "published",
+                "summary", "https://github.com/summary", 90L),
+            new GithubReviewCommentResult(11L, "A.java", 42, "line", true, "published", "first", "url1", 91L),
+            new GithubReviewCommentResult(11L, "A.java", 42, "line", true, "published", "duplicate", "url2", 92L)
+        );
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var responses = new java.util.AbstractList<GithubReviewCommentResult>() {
+            @Override public int size() { return items.size(); }
+            @Override public GithubReviewCommentResult get(int index) {
+                reads.incrementAndGet();
+                return items.get(index);
+            }
+        };
+        when(githubPullRequestClient.publishPullRequestComments(any(), any())).thenReturn(responses);
+        when(publicationRecorder.recordPublication(any(), any())).thenAnswer(call -> publication());
+        var published = publisher.publish(task(), List.of(
+            new GithubReviewCommentDraft(11L, "A.java", 42, "first", "line"),
+            new GithubReviewCommentDraft(12L, "B.java", 9, "missing", "line"),
+            new GithubReviewCommentDraft(null, "PR summary", null, "summary", "pull_request")
+        ));
+        assertThat(published).extracting("githubCommentId").containsExactly(91L, null, 90L);
+        assertThat(published.get(1).status()).isEqualTo("outcome_unknown");
+        assertThat(reads.get()).isEqualTo(items.size());
+    }
+
+    @Test
     void publishConvertsClientExceptionToFailedItemsForEveryDraft() {
         when(githubPullRequestClient.publishPullRequestComments(any(), any()))
             .thenThrow(new RuntimeException("403 Resource not accessible by integration"));

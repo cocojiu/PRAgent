@@ -1,7 +1,6 @@
 package com.repoguard.agent.github.comment;
 
 import com.repoguard.agent.dto.GithubCommentPublishItem;
-import com.repoguard.agent.entity.GithubCommentPublication;
 import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.github.GithubPullRequestClient;
 import com.repoguard.agent.github.GithubPublicationIntent;
@@ -10,7 +9,9 @@ import com.repoguard.agent.github.GithubReviewCommentResult;
 import com.repoguard.agent.github.GithubWritebackFailureClassifier;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -26,23 +27,17 @@ public class GithubCommentDraftPublisher {
     public List<GithubCommentPublishItem> publish(ReviewTask task, List<GithubReviewCommentDraft> drafts) {
         if (drafts.isEmpty()) return List.of();
         var claims = protocol.claim(task, drafts);
-        var accepted = claims.stream().filter(GithubPublicationProtocol.Claim::granted).toList();
-        List<GithubReviewCommentResult> results;
-        try {
-            results = accepted.isEmpty() ? List.of() : client.publishPullRequestComments(task,
-                accepted.stream().map(GithubPublicationProtocol.Claim::markedDraft).toList());
-        } catch (RuntimeException failure) {
-            // A top-level failure can occur after some POSTs; never downgrade missing outcomes to retryable failure.
-            results = List.of();
-        }
-        List<GithubCommentPublishItem> items = new ArrayList<>();
+        var results = publishGranted(task, claims);
+        List<GithubCommentPublishItem> items = new ArrayList<>(claims.size());
         for (var claim : claims) {
             var draft = claim.draft();
             var publication = claim.publication();
             if (claim.granted()) {
-                var result = results.stream().filter(value -> java.util.Objects.equals(value.findingId(), draft.findingId()))
-                    .findFirst().orElse(new GithubReviewCommentResult(draft.findingId(), draft.path(), draft.line(),
-                        draft.targetType(), false, "outcome_unknown", "GitHub 回写结果待核验，已阻止再次发布。", null, null));
+                var result = results.get(draft.findingId());
+                if (result == null) {
+                    result = new GithubReviewCommentResult(draft.findingId(), draft.path(), draft.line(),
+                        draft.targetType(), false, "outcome_unknown", "GitHub 回写结果待核验，已阻止再次发布。", null, null);
+                }
                 publication = protocol.finish(claim, result);
             }
             String status = GithubPublicationIntent.status(publication.getStatus(), publication.getMessage());
@@ -54,5 +49,26 @@ public class GithubCommentDraftPublisher {
                     ? null : publication.getPublishedAt().format(DATE_TIME_FORMATTER)));
         }
         return List.copyOf(items);
+    }
+
+    private Map<Long, GithubReviewCommentResult> publishGranted(
+        ReviewTask task, List<GithubPublicationProtocol.Claim> claims
+    ) {
+        var drafts = claims.stream().filter(GithubPublicationProtocol.Claim::granted)
+            .map(GithubPublicationProtocol.Claim::markedDraft).toList();
+        // The PR summary has a null finding ID. Preserve the first response for duplicate IDs.
+        Map<Long, GithubReviewCommentResult> indexed = new HashMap<>();
+        if (drafts.isEmpty()) return indexed;
+        List<GithubReviewCommentResult> results;
+        try {
+            results = client.publishPullRequestComments(task, drafts);
+        } catch (RuntimeException failure) {
+            // A POST may already have succeeded. Missing outcomes must be verified before a retry.
+            return indexed;
+        }
+        for (var result : results) {
+            indexed.putIfAbsent(result.findingId(), result);
+        }
+        return indexed;
     }
 }
