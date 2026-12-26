@@ -195,6 +195,7 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 - 隔离库就绪检查使用容器内的 TCP 回环连接。若 `backup_stage=restore_import`，`backup_codes` 依次给出解密、解压和容器导入的退出码，`backup_container` 表示失败时观测到的容器状态。上游的 141 可能由下游提前关闭管道引起，请结合其余退出码判断。原始数据库错误和 SQL 不写入备份状态。
 - 恢复后数据摘要或总行数不一致时，`backup_tables` 最多列出前 10 个差异表序号。用同一快照的表清单核对，按表名的 ASCII 字节升序从 1 编号，包含空表。可在对应的隔离恢复库执行 `SELECT ROW_NUMBER() OVER (ORDER BY BINARY TABLE_NAME) AS table_no, TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY table_no`。若库结构已经变化，请勿用当前表序号推断旧记录。
 - 逐表比较复用全库校验的逐行摘要，忽略行顺序并保留重复行。完整 INSERT 文本不同也会触发差异，不能据此断定数据已损坏。临时目录会额外存放单表排序所需的摘要及表级结果，退出时随原临时目录清理。日志不输出表名、SQL、行值或摘要。
+- V105 回填的历史用量记录有一个限定的比较规则。仅当唯一差异表为 `llm_usage_call`，且记录符合原有列布局、历史调用类型、状态和 JSON 结构时，允许 `usage_json.legacyEstimatedCost` 的数字文本按精确十进制值比较。例如 `1.25000000` 与 `1.25` 相等。保留原始全库摘要，另算该表的比较摘要。没有浮点容差，金额精度损失、其他字段变化及不识别的结构仍按严格校验处理。此规则不保证恢复后 JSON 数值的 MySQL 内部类型相同。
 - 演练中断可能留下缺少验证标记的加密文件和摘要。升级时仅在文件名和摘要匹配时为这类文件建立 `previous/unverified/` 硬链接，保留原文件，不计入已验证备份。原目录中的文件仍占用备份空间。缺少摘要、摘要不符或没有带验证标记的旧归档均会阻止升级。
 
 #### 手工配置与发布检查

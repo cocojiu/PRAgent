@@ -575,8 +575,12 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
     || fail "restored_manifest_row_count_mismatch"
   [[ "${restored_table_count}" == "${table_count}" ]] \
     || fail "restored_snapshot_table_count_mismatch"
-  [[ "${restored_data_sha256}" == "${snapshot_data_sha256}" && "${changed_tables}" == none ]] \
-    || fail "restored_snapshot_data_mismatch"
+  if [[ "${restored_data_sha256}" != "${snapshot_data_sha256}" && "${changed_tables}" == legacy_cost_equal ]]; then
+    echo "backup_comparison=legacy_cost_equal" >&2
+  else
+    [[ "${restored_data_sha256}" == "${snapshot_data_sha256}" && "${changed_tables}" == none ]] \
+      || fail "restored_snapshot_data_mismatch"
+  fi
 
   if [[ "${VERIFY_MIGRATIONS}" == "true" ]]; then
     failure_stage=schema

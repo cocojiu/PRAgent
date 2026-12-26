@@ -2,6 +2,7 @@
 """Fingerprint data in the pinned single-row mysqldump format, without storing SQL."""
 import argparse
 from contextlib import ExitStack
+from decimal import Decimal
 import hashlib
 import heapq
 import hmac
@@ -73,7 +74,7 @@ class SqlBoundary:
             i += 1
 
 
-def single_row(values):
+def single_row(values, separators=None):
     """Dump literals may contain SQL-looking text, but never a second value tuple."""
     quote = None
     depth = 0
@@ -91,6 +92,9 @@ def single_row(values):
                 quote = None
         elif c in (b"'", b'"'):
             quote = c
+        elif c == b',' and separators is not None:
+            if len(separators) < 16:
+                separators.append(i)
         elif c == b'(':
             depth += 1
             require(depth == 1 and i == 0)
@@ -101,6 +105,54 @@ def single_row(values):
             require(False)
         i += 1
     require(quote is None and depth == 0 and values.startswith(b'(') and values.endswith(b')'))
+
+
+USAGE_COLUMNS = b'INSERT INTO `llm_usage_call` (' + b', '.join(
+    b'`' + name + b'`' for name in (
+        b'tenant_id call_key usage_month task_id attempt_id operation provider model_name request_fingerprint '
+        b'status accounted_tokens accounted_cost pricing_json usage_json started_at settled_at').split()
+) + b') VALUES '
+LEGACY_KEYS = {b'promptTokens', b'completionTokens', b'totalTokens', b'legacyUnknown',
+               b'legacyUnpriced', b'legacyEstimatedCost'}
+MEMBER = re.compile(rb'\\?"([A-Za-z]+)\\?": (null|true|false|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,3})?)')
+
+
+def comparable_usage(text, values, commas):
+    """Only replace a numeric literal in the exact flat V105 backfill shape."""
+    prefix_size = len(text) - len(values) - 1
+    if len(commas) != 15 or text[:prefix_size].replace(b', ', b',') != USAGE_COLUMNS.replace(b', ', b','):
+        return None
+
+    def field(index):
+        return values[commas[index - 1] + 1:commas[index]]
+
+    if (field(9) != b"'LEGACY'" or field(6) != b"'legacy'" or field(7) != b"'legacy'"
+            or (field(5), field(1).split(b':', 1)[0]) not in (
+                (b"'legacy_attempt'", b"'legacy-attempt"), (b"'legacy_task'", b"'legacy-task"))
+            or not re.fullmatch(rb"'legacy-(?:attempt|task):[0-9]+'", field(1))):
+        return None
+    literal = field(13)
+    if len(literal) > 1024 or not literal.startswith(b"'{") or not literal.endswith(b"}'"):
+        return None
+    fields = {}
+    start = 2
+    for part in literal[2:-2].split(b', '):
+        match = MEMBER.fullmatch(part)
+        if not match or match[1] in fields:
+            return None
+        fields[match[1]] = (start + match.start(2), match[2])
+        start += len(part) + 2
+    if fields.keys() != LEGACY_KEYS:
+        return None
+    offset, number = fields[b'legacyEstimatedCost']
+    if number in (b'null', b'true', b'false') or len(number) > 64:
+        return None
+    # Fixed-point formatting is exact. Decimal.normalize() could round at context precision.
+    exact = format(Decimal(number.decode('ascii')), 'f')
+    if '.' in exact:
+        exact = exact.rstrip('0').rstrip('.')
+    pos = prefix_size + commas[12] + 1 + offset
+    return text[:pos] + exact.encode('ascii') + text[pos + len(number):]
 
 
 class SortedDigests:
@@ -167,10 +219,14 @@ def table_names(manifest):
 
 
 def changed_tables(reference, actual):
-    """Return at most ten 1-based positions in binary table-name order. Never log names or hashes."""
+    """Report up to ten table positions or the single verified V105 exception."""
     require(reference.keys() == actual.keys())
     changed = [str(index) for index, name in enumerate(sorted(actual), 1)
                if reference[name] != actual[name]]
+    if len(changed) == 1 and reference.get('llm_usage_call') != actual.get('llm_usage_call'):
+        before, after = reference['llm_usage_call'], actual['llm_usage_call']
+        if isinstance(before, list) and len(before) == 2 and before[0] != after[0] and before[1] == after[1]:
+            return 'legacy_cost_equal'
     return ','.join(changed[:10]) or 'none'
 
 
@@ -193,15 +249,20 @@ def fingerprint(stream, expected, key, directory, tables=None):
             insert = INSERT.fullmatch(text)
             if insert:
                 require(insert[1] == active)
-                single_row(insert[2])
+                commas = [] if tables is not None and active == b'llm_usage_call' else None
+                single_row(insert[2], commas)
                 row = hmac.digest(key, b'R\0' + text, 'sha256')
                 sorted_rows.add(row)
                 if tables is not None:
                     table_rows.add(row)
+                    if commas is not None:
+                        comparable = comparable_usage(text, insert[2], commas)
+                        usage_rows.add(row if comparable is None else hmac.digest(key, b'C\0' + comparable, 'sha256'))
                 rows += 1
             elif text == b'UNLOCK TABLES;':
                 if tables is not None:
-                    tables[active.decode('ascii')] = table_rows.finish()
+                    strict = table_rows.finish()
+                    tables[active.decode('ascii')] = [strict, usage_rows.finish()] if active == b'llm_usage_call' else strict
                 active = None
             elif KEYS.fullmatch(text):
                 require(KEYS.fullmatch(text)[1] == active)
@@ -221,6 +282,10 @@ def fingerprint(stream, expected, key, directory, tables=None):
                 table_dir = directory / 'table'
                 table_dir.mkdir(exist_ok=True)
                 table_rows = SortedDigests(table_dir)
+                if active == b'llm_usage_call':
+                    usage_dir = directory / 'usage'
+                    usage_dir.mkdir()
+                    usage_rows = SortedDigests(usage_dir)
             sorted_rows.add(hmac.digest(key, b'T\0' + active, 'sha256'))
             continue
         if boundary.ready and delimiter == b';':
