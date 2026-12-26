@@ -395,7 +395,10 @@ def verify_snapshot(schema):
         return 'RESTORE_NOT_VERIFIED'
     if record['rehearsedSchema'] != schema:
         return 'SCHEMA_MISMATCH'
-    entry = record['archive']
+    return verify_archive(record['archive'])
+
+
+def verify_archive(entry):
     path = ROOT / entry['name']
     marker = path.with_name(path.name + '.verified.json')
     if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 4096:
@@ -408,9 +411,73 @@ def verify_snapshot(schema):
     return 'READY'
 
 
+def unit_state(unit):
+    """Keep arbitrary systemd output, including command arguments, out of workflow logs."""
+    try:
+        result = subprocess.run(
+            ['systemctl', 'show', '--no-pager', '-p', 'LoadState,ActiveState,UnitFileState,ExecStart', unit],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=10)
+        fields = dict(line.split('=', 1) for line in result.stdout.decode('utf-8', 'replace').splitlines() if '=' in line)
+    except (OSError, subprocess.TimeoutExpired):
+        return 'unknown'
+    if fields.get('LoadState') == 'not-found':
+        return 'missing'
+    if result.returncode or fields.get('LoadState') != 'loaded':
+        return 'unknown'
+    if unit.endswith('.timer'):
+        enabled = fields.get('UnitFileState') == 'enabled'
+        active = fields.get('ActiveState') == 'active'
+        return ('enabled' if enabled else 'not_enabled') + ('_active' if active else '_inactive')
+    command = fields.get('ExecStart', '')
+    if '/opt/repoguard/backup-operations/current/scripts/scheduled-mysql-backup.py run ' in command:
+        return 'managed'
+    if '/opt/repoguard/scripts/scheduled-mysql-backup.py run ' in command:
+        return 'legacy'
+    return 'unrecognized'
+
+
+def inspect_record():
+    """Bind a successful integrity check to the record read under the same shared lock."""
+    import fcntl
+    record, code = backup_status()
+    if 'archive' not in record:
+        return record, code, 'NOT_CHECKED'
+    try:
+        if ROOT.stat().st_mode & 0o077:
+            return record, code, 'UNSAFE_BACKUP_DIRECTORY'
+        with (ROOT / '.schedule.lock').open('rb') as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            record, code = backup_status()
+            verdict = verify_archive(record['archive']) if 'archive' in record else 'NOT_CHECKED'
+            return record, code, verdict
+    except (OSError, ValueError, TypeError):
+        return record, code, 'BUSY_OR_UNREADABLE'
+
+
+def inspect_host(schema):
+    """Report the latest private record even on pre-managed installations. Never run host scripts."""
+    service = unit_state('repoguard-mysql-backup.service')
+    print('backup_service=' + service)
+    healthy = service == 'managed'
+    for timer in ('repoguard-mysql-backup.timer', 'repoguard-backup-monitor.timer'):
+        state = unit_state(timer)
+        print(timer + '=' + state)
+        healthy = healthy and state == 'enabled_active'
+    record, code, verdict = inspect_record()
+    print('backup_record=' + record['status'])
+    for key in ('startedAtUnix', 'finishedAtUnix', 'ageSeconds', 'retained', 'rehearsedSchema', 'reason'):
+        if key in record:
+            print('backup_%s=%s' % (key, record[key]))
+    print('backup_rehearsal=' + ('verified' if record['restoreVerified'] else 'unconfirmed'))
+    print('backup_archive=' + ('VERIFIED' if verdict == 'READY' else verdict))
+    ready = not code and verdict == 'READY' and record.get('rehearsedSchema') == schema
+    print('backup_snapshot=' + ('READY' if ready else 'NOT_READY'))
+    return 0 if healthy and ready else 2
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['run', 'catalog', 'pull', 'finalize', 'status', 'check-release', 'monitor'])
+    parser.add_argument('command', choices=['run', 'catalog', 'pull', 'finalize', 'status', 'check-release', 'monitor', 'inspect-host'])
     parser.add_argument('--schema', type=int)
     parser.add_argument('--max-age-hours', type=int, default=30, help='Status freshness threshold, 1 to 168 hours (default: 30)')
     parser.add_argument('--host', help='Existing OpenSSH config alias; strict host verification is required')
@@ -418,9 +485,11 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.max_age_hours <= 168:
         parser.error('--max-age-hours must be between 1 and 168')
-    if args.command == 'check-release':
+    if args.command in ('check-release', 'inspect-host'):
         if not args.schema or args.schema < 1:
-            parser.error('check-release requires a positive --schema')
+            parser.error('a positive --schema is required')
+        if args.command == 'inspect-host':
+            return inspect_host(args.schema)
         try:
             verdict = release_check(args.schema)
         except (OSError, ValueError, TypeError):

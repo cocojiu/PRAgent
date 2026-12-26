@@ -183,7 +183,8 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 
 在 GitHub Actions 选择 **Production Backup Operations**，仅允许在 `main` 手动运行，使用受保护的 `production` 环境及既有 SSH 主机校验。工作流沿用 `production-mysql-legacy-backups.yml` 路径，原有 `inventory` 和 `encrypt` 操作保留在互斥的独立任务中。默认操作从清点旧备份改为只读检查定时备份。该工作流没有定时触发器，不发布应用镜像、不重启应用，也不启用云端备份或 binlog 归档工作流。
 
-- 默认操作 `status` 只检查两个 timer、执行记录和当前版本的归档摘要。未安装托管脚本时会报告 `managed_installation_missing` 并失败。检查失败时请核实是否已有手动配置的备份服务。
+- 默认操作 `status` 通过 SSH 标准输入运行当前提交的只读检查，不依赖主机安装新版脚本。它识别旧版或托管服务，分别检查两个 timer，读取最新执行记录并在共享锁内校验对应归档。输出保留份数、Unix 秒级时间、状态码和演练版本，不输出归档名称、摘要或服务参数。检查不启动备份或恢复，不写入远端脚本。
+- `backup_archive=VERIFIED` 表示归档与记录中的标记、大小和摘要一致。仅当记录新鲜、未超预算、恢复演练通过、目标版本匹配且归档校验成功时才输出 `backup_snapshot=READY`。旧版服务、缺失或未启用的定时器、检查不完整均使工作流失败。即使任务失败也可查看已确认的分项结果。发现 `backup_service=legacy` 时请先核对旧单元，切勿直接覆盖。
 - 首次安装前由运维在主机单独准备 `/etc/repoguard/backup-password`，由 root 持有，权限 0400 或 0600，单行 32～4096 字节，另行离线保管。不要将密码填入工作流。此入口要求现有 SSH 账户已具备 root 身份、应用目录为 `/opt/repoguard`、MySQL 容器为 `repoguard-mysql` 且健康。请勿为运行工作流放宽 SSH 或目录权限。
 - 经批准后选择 `install-and-verify` 并输入 `INSTALL-BACKUP`。工作流会创建真实加密快照并按现有保留策略轮换旧快照，隔离恢复后演练当前提交的 SQL。演练和归档校验通过后才切换 `/opt/repoguard/backup-operations/current`，安装两个服务和两个 timer，启用每日备份和每小时监控。首次运行可能持续数分钟。只有工作流成功且输出 `backup_release_check=READY` 才表示本次验证通过。
 - 已有非托管同名单元、手动修改的托管单元或额外覆盖项会阻止安装，请先由运维核对。候选验证失败时不会切换单元，但可能已写入新的备份状态或归档。切换后如启用失败，请检查两个单元的状态与日志，排除原因后重试，不能假设已自动回退。旧版本目录保留供核对。请勿同时执行其他部署或备份维护。

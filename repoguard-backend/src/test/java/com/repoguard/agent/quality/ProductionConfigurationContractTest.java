@@ -835,7 +835,8 @@ class ProductionConfigurationContractTest {
         assertThat(legacy.get("if").toString()).contains("inputs.operation == 'inventory'", "inputs.operation == 'encrypt'")
             .doesNotContain("install-and-verify", "status");
         assertThat(job.toString()).containsSubsequence("INSTALL-BACKUP", "bootstrap-production-ssh",
-            "bash -s -- status", "sha256sum --check --status", "backup-operations.sh install-and-verify")
+            "python3 -I -B - inspect-host --schema $schema", "< scripts/scheduled-mysql-backup.py",
+            "exit 0", "sha256sum --check --status", "backup-operations.sh install-and-verify")
             .doesNotContain("deploy-prod.sh", "BACKUP_ENCRYPTION_PASSWORD", "docker compose");
         String script = read(root.resolve("scripts/backup-operations.sh"));
         assertThat(script).containsSubsequence("status) inspect; exit", "root_required", "credential_permissions",

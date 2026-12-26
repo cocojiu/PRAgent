@@ -173,8 +173,24 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         assertThat(catalog().size()).isEqualTo(7);
         runBackup(); assertThat(status().path("state").asText()).isEqualTo("success");
         assertThat(catalog().size()).isEqualTo(7);
+        inspectBackupHost(false);
         verifyDeploymentRehearsal();
         verifyManualOperations();
+    }
+
+    private static void inspectBackupHost(boolean managed) throws Exception {
+        byte[] program = Files.readAllBytes(repository.resolve("scripts/scheduled-mysql-backup.py"));
+        JsonNode before = status();
+        Result check = command(List.of("sudo", "-n", "python3", "-I", "-B", "-", "inspect-host", "--schema", "110"),
+            program, Map.of(), Duration.ofSeconds(30));
+        String output = new String(check.output(), StandardCharsets.UTF_8);
+        assertThat(check.exit()).isEqualTo(managed ? 0 : 2);
+        assertThat(output).contains("backup_record=SUCCESS_RECORDED", "backup_archive=VERIFIED",
+            "backup_retained=7", managed ? "backup_service=managed" : "backup_service=missing",
+            managed ? "backup_snapshot=READY" : "backup_snapshot=NOT_READY");
+        assertThat(output).doesNotContain(before.path("archive").path("name").asText(),
+            before.path("archive").path("sha256").asText(), ROOT.toString());
+        assertThat(status()).isEqualTo(before);
     }
 
     private static void verifyManualOperations() throws Exception {
@@ -217,6 +233,7 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
             assertThat(execution.exit()).as("Isolated backup operations (%s)", diagnostic).isZero();
             assertThat(output).contains("repoguard-mysql-backup.timer=enabled_active",
                 "repoguard-backup-monitor.timer=enabled_active", "backup_release_check=READY");
+            inspectBackupHost(true);
         } finally {
             command(List.of("sudo", "-n", "systemctl", "disable", "--now", "repoguard-mysql-backup.timer",
                 "repoguard-backup-monitor.timer"), null, Map.of(), Duration.ofSeconds(30));
