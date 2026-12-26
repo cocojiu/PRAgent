@@ -191,6 +191,8 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 - 已运行旧版每日备份的主机须单独批准 `upgrade-legacy`，确认词为 `UPGRADE-LEGACY`。仅接受与仓库模板完全一致、无覆盖项的旧服务和已启用且运行中的定时器。已有监控单元、正在备份或归档文件不完整时停止升级。请避开每日备份时段。
 - 升级会暂停旧定时器，在 `/opt/repoguard/backup-operations/release.*/previous/` 留存原单元，并在其 `archives/` 下用同文件系统硬链接保留轮换前的归档、摘要和验证记录。继续使用原密码。新快照恢复及迁移演练通过后才切换单元。留存文件不参与自动轮换，可能长期占用磁盘，需按保留策略单独核对。
 - 升级失败时脚本尝试恢复旧单元和定时器，保留新产生的归档和状态。看到 `legacy_timer_restored` 后仍需核对状态。遇到 `rollback_incomplete`、断电或强制终止时，请先人工核对原单元副本、当前链接及两个定时器，勿直接重试。
+- 若备份子进程失败，工作流和只读检查会在有记录时显示 `backup_stage`、`backup_detail` 和迁移版本 `backup_migration`。例如 `restore_ready` 表示等待隔离 MySQL 就绪，`migration` 表示执行迁移。仅输出白名单值。旧版的 `backup_command_failed` 无法追溯到具体阶段。
+- 演练中断可能留下缺少验证标记的加密文件和摘要。升级时仅在文件名和摘要匹配时为这类文件建立 `previous/unverified/` 硬链接，保留原文件，不计入已验证备份。原目录中的文件仍占用备份空间。缺少摘要、摘要不符或没有带验证标记的旧归档均会阻止升级。
 
 #### 手工配置与发布检查
 

@@ -254,6 +254,19 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
             """;
         checked(List.of("sudo", "-n", "bash", "-ec", prepare, "bash", bundle.toString()));
         String run = "cd \"$1\" && export MYSQL_CONTAINER=\"$2\" && bash \"$3\" upgrade-legacy 110";
+        Path fixture = bundle.resolve("repoguard-backend/src/main/resources/db/migration/V110__fixture.sql");
+        String original = Files.readString(fixture);
+        Files.writeString(fixture, "INVALID private_fixture_value;");
+        nextSecond(status().path("finishedAtUnix").asLong());
+        Result invalid = command(List.of("sudo", "-n", "bash", "-ec", run, "bash", bundle.toString(), source,
+            "operations.sh"), null, Map.of(), Duration.ofMinutes(4));
+        assertThat(invalid.exit()).isNotZero();
+        assertThat(new String(invalid.output(), StandardCharsets.UTF_8))
+            .contains("backup_stage=migration", "backup_migration=110", "backup_operations=legacy_timer_restored")
+            .doesNotContain("private_fixture_value");
+        assertThat(status().path("stage").asText()).isEqualTo("migration");
+        assertThat(catalog().size()).isEqualTo(7);
+        Files.writeString(fixture, original);
         Files.writeString(bundle.resolve("failure.sh"), operation.replace("\ninspect\n", "\nexit 73\n"));
         nextSecond(status().path("finishedAtUnix").asLong());
         Result failure = command(List.of("sudo", "-n", "bash", "-ec", run, "bash", bundle.toString(), source,
@@ -261,7 +274,7 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         String output = new String(failure.output(), StandardCharsets.UTF_8);
         assertThat(failure.exit()).as("Legacy rollback %s", output.lines()
             .filter(line -> line.matches("backup_[a-z_]+=[A-Za-z0-9_]+")).toList()).isEqualTo(73);
-        assertThat(output).contains("backup_operations=legacy_timer_restored");
+        assertThat(output).contains("backup_operations=legacy_timer_restored", "backup_operations=unverified_pair_preserved");
         checked(List.of("sudo", "-n", "bash", "-ec", """
             cd "$1"
             systemctl is-active --quiet repoguard-mysql-backup.timer
@@ -277,7 +290,10 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         assertThat(checked(List.of("sudo", "-n", "bash", "-ec", run, "bash", bundle.toString(), source,
             "operations.sh"))).contains("backup_release_check=READY");
         String saved = checked(List.of("sudo", "-n", "bash", "-ec", """
-            cd /opt/repoguard/backup-operations/current/previous/archives
+            cd /opt/repoguard/backup-operations/current/previous/unverified
+            sha256sum --check --status -- *.sha256
+            for archive in *.sql.gz.enc; do test ! -e "$archive.verified.json"; done
+            cd ../archives
             sha256sum --check --status -- *.sha256
             for archive in *.sql.gz.enc; do test -f "$archive.verified.json"; done
             printf '%s\\n' *.sql.gz.enc
