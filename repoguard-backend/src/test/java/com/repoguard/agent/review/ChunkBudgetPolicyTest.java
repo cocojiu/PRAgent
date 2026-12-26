@@ -39,6 +39,16 @@ class ChunkBudgetPolicyTest {
     }
 
     @Test
+    void sharesOneChunkForTwoFittingHunksButRespectsScopeAndLineLimits() {
+        var planner = new SemanticDiffChunkPlanner(budgetPolicy);
+        var policy = new DiffChunkingPolicy(1, 60, 6, 700);
+        var first = segment("A.java", "a", 30);
+        assertThat(planner.groupSegments(List.of(first, segment("A.java", "a", 30)), policy)).hasSize(1);
+        assertThat(planner.groupSegments(List.of(first, segment("A.java", "b", 30)), policy)).hasSize(2);
+        assertThat(planner.groupSegments(List.of(first, segment("A.java", "a", 31)), policy)).hasSize(2);
+    }
+
+    @Test
     void detectsSegmentChunkBudgetOverflow() {
         DiffChunkingPolicy policy = new DiffChunkingPolicy(2, 60, 6, 700);
         List<SemanticDiffSegment> current = List.of(
@@ -46,6 +56,8 @@ class ChunkBudgetPolicyTest {
             segment("src/main/java/B.java", "b", 20)
         );
 
+        assertThat(budgetPolicy.exceedsChunkBudget(current, 40, segment("src/main/java/B.java", "b", 20), policy))
+            .isFalse();
         assertThat(budgetPolicy.exceedsChunkBudget(current, 40, segment("src/main/java/C.java", "c", 10), policy))
             .isTrue();
         assertThat(budgetPolicy.exceedsChunkBudget(List.of(

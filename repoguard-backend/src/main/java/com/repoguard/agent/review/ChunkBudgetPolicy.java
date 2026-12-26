@@ -47,12 +47,12 @@ class ChunkBudgetPolicy {
         }
         DiffChunkingPolicy effectivePolicy = policy == null ? DiffChunkingPolicy.defaults() : policy;
         int nextLines = nextSegment == null ? 0 : nextSegment.changedLines();
-        return distinctFileCount(current) >= effectivePolicy.maxFilesPerChunk()
-            || currentLines + nextLines > effectivePolicy.maxLinesPerChunk();
-    }
-
-    private int distinctFileCount(List<SemanticDiffSegment> segments) {
-        return (int) segments.stream().map(segment -> segment.file().filename()).distinct().count();
+        if ((long) currentLines + nextLines > effectivePolicy.maxLinesPerChunk()) return true;
+        if (nextSegment == null || current.size() < effectivePolicy.maxFilesPerChunk()) return false;
+        String path = nextSegment.file().filename();
+        return current.stream().map(segment -> segment.file().filename())
+            .filter(name -> !Objects.equals(name, path)).distinct().limit(effectivePolicy.maxFilesPerChunk())
+            .count() >= effectivePolicy.maxFilesPerChunk();
     }
 
     private long changedLines(PullRequestChangedFile file) {
