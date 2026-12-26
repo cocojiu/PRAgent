@@ -56,7 +56,7 @@ public class BackupStatusQuery {
             String phase = record.path("state").asText();
             if ("running".equals(phase)) {
                 return result(epoch - started > 960 ? "RUN_OVERRUN" : "RUNNING_RECORDED", now,
-                    started, null, epoch - started, null, null, null);
+                    started, null, epoch - started, null, null, null, false);
             }
             long finished = number(record, "finishedAtUnix");
             if (finished < started || finished > epoch) return empty("UNREADABLE_OR_INVALID", now);
@@ -64,7 +64,7 @@ public class BackupStatusQuery {
             if ("failed".equals(phase)) {
                 String reason = record.path("reason").asText();
                 return result("FAILED", now, started, finished, age, null, null,
-                    REASONS.contains(reason) ? reason : "unspecified_failure");
+                    REASONS.contains(reason) ? reason : "unspecified_failure", false);
             }
             if (!"success".equals(phase)) return empty("UNREADABLE_OR_INVALID", now);
             long retained = number(record, "retained"), bytes = number(record.path("archive"), "bytes");
@@ -73,7 +73,8 @@ public class BackupStatusQuery {
             }
             String state = record.path("storageBudgetExceeded").booleanValue() ? "STORAGE_LIMIT"
                 : age > maxAgeHours * 3600L ? "STALE" : "SUCCESS_RECORDED";
-            return result(state, now, started, finished, age, (int) retained, bytes, null);
+            return result(state, now, started, finished, age, (int) retained, bytes, null,
+                record.path("restoreVerified").isBoolean() && record.path("restoreVerified").booleanValue());
         } catch (NoSuchFileException failure) {
             return empty("MISSING", now);
         } catch (Exception failure) {
@@ -88,13 +89,13 @@ public class BackupStatusQuery {
     }
 
     private BackupStatusResponse empty(String status, Instant now) {
-        return result(status, now, null, null, null, null, null, null);
+        return result(status, now, null, null, null, null, null, null, false);
     }
 
     private BackupStatusResponse result(String status, Instant now, Long started, Long finished,
-                                        Long age, Integer retained, Long bytes, String reason) {
+                                        Long age, Integer retained, Long bytes, String reason, boolean restoreVerified) {
         return new BackupStatusResponse(status, now, started == null ? null : Instant.ofEpochSecond(started),
             finished == null ? null : Instant.ofEpochSecond(finished), age, maxAgeHours, retained, bytes,
-            reason, false, false, false, false);
+            reason, restoreVerified, false, false, false);
     }
 }

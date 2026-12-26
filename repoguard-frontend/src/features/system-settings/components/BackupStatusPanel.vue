@@ -12,11 +12,15 @@
     />
     <template v-if="status">
       <p role="status">{{ retained ? '上次查询结果：' : '' }}{{ statusLabel }}</p>
+      <el-alert v-if="!retained && warning" :title="warning" type="warning" :closable="false" />
       <el-descriptions :column="1" border>
         <el-descriptions-item label="查询时间">{{ formatDateTime(status.checkedAt) }}</el-descriptions-item>
         <el-descriptions-item label="开始时间">{{ status.startedAt ? formatDateTime(status.startedAt) : '—' }}</el-descriptions-item>
         <el-descriptions-item label="结束时间">{{ status.finishedAt ? formatDateTime(status.finishedAt) : '—' }}</el-descriptions-item>
         <el-descriptions-item label="成功记录有效期">{{ status.maxAgeHours }} 小时</el-descriptions-item>
+        <el-descriptions-item label="恢复演练记录">
+          {{ status.restoreVerified === true ? '该次备份已通过隔离恢复演练' : '未确认恢复成功' }}
+        </el-descriptions-item>
         <el-descriptions-item label="记录中的保留份数">{{ status.retained ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="记录中的归档大小">{{ status.archiveBytes == null ? '—' : `${(status.archiveBytes / 1048576).toFixed(2)} MiB` }}</el-descriptions-item>
         <el-descriptions-item v-if="status.reasonCode" label="失败原因">{{ failureReason }}</el-descriptions-item>
@@ -48,6 +52,14 @@ const labels: Record<string, string> = {
   FAILED: "最近执行失败", STALE: "最近成功记录已过期", STORAGE_LIMIT: "备份存储预算已超限"
 };
 const statusLabel = computed(() => labels[status.value?.status ?? ""] ?? "未知备份状态，请核查服务日志");
+const warning = computed(() => {
+  const record = status.value;
+  if (!record || record.status === "RUNNING_RECORDED") return "";
+  if (record.status === "STALE") return "备份已过期，请重新备份并完成恢复演练。";
+  if (record.status === "DISABLED") return "此页面无法核实备份状态，请在服务器核对部署检查结果。";
+  if (record.status !== "SUCCESS_RECORDED") return "当前备份记录异常，请先排查再发布。";
+  return record.restoreVerified === true ? "" : "缺少隔离恢复演练成功记录，部署检查将拒绝该备份。";
+});
 const failureReason = computed(() => ({
   backup_storage_budget_exhausted: "备份存储预算或剩余空间不足",
   backup_timeout: "备份执行超时", service_interrupted: "备份服务中断",
