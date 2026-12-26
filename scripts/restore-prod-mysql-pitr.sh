@@ -64,7 +64,7 @@ done <"${temporary_dir}/plan"
 (( ${#binlogs[@]} > 0 )) || fail "no_binlogs_extracted"
 
 # Decode the whole selected chain before changing the isolated target. Keep a single replay session.
-TZ=UTC mysqlbinlog --verify-binlog-checksum --start-position="${start_position}" \
+TZ=UTC mysqlbinlog --no-defaults --verify-binlog-checksum --start-position="${start_position}" \
   --stop-datetime="${STOP_DATETIME_UTC}" "${binlogs[@]}" >"${temporary_dir}/replay.sql" \
   || fail "binlog_decode_failed"
 [[ -s "${temporary_dir}/replay.sql" ]] || fail "empty_binlog_replay"

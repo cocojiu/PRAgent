@@ -184,30 +184,19 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
             scripts.resolve("archive-prod-mysql-binlogs.sh").toString(), "--password-stdin"),
             password, Map.of(), Duration.ofMinutes(2)).successful();
 
-        // Use the pinned mysqlbinlog client inside an isolated container.
-        String run = """
-            set -euo pipefail
-            export TARGET_CONTAINER="$1" FULL_BACKUP_PATH="$2" STOP_DATETIME_UTC="$3" IMAGE="$4"
-            export BINLOG_ARCHIVE_DIRECTORY=/opt/repoguard/backups/mysql-binlog
-            mysqlbinlog() {
-                local folder
-                folder=$(dirname -- "${!#}")
-                docker run --rm --network none --user 0:0 --entrypoint mysqlbinlog \\
-                    --volume "$folder:$folder:ro" "$IMAGE" "$@"
-            }
-            export -f mysqlbinlog
-            bash "$5" --password-stdin
-            """;
-        List<String> args = new ArrayList<>(List.of("sudo", "-n", "bash", "-c", run, "bash", restore,
-            BACKUPS.resolve(archiveName).toString(), "2099-01-01 00:00:00", IMAGE,
-            scripts.resolve("restore-prod-mysql-pitr.sh").toString()));
+        // Exercise the host mysqlbinlog invocation used by operators on a disposable Ubuntu runner.
+        assertThat(checked(List.of("mysqlbinlog", "--no-defaults", "--version"))).contains("8.0.");
+        List<String> args = new ArrayList<>(List.of("sudo", "-n", "env", "TARGET_CONTAINER=" + restore,
+            "FULL_BACKUP_PATH=" + BACKUPS.resolve(archiveName), "STOP_DATETIME_UTC=2099-01-01 00:00:00",
+            "BINLOG_ARCHIVE_DIRECTORY=/opt/repoguard/backups/mysql-binlog", "bash",
+            scripts.resolve("restore-prod-mysql-pitr.sh").toString(), "--password-stdin"));
         sql(restore, "DELETE FROM review_fixture");
         Result future = command(args, password, Map.of(), Duration.ofMinutes(2));
         assertThat(future.exit()).isNotZero();
         assertThat(new String(future.output(), StandardCharsets.UTF_8))
             .contains("ERROR=binlog_cutoff_not_covered").doesNotContain("PITR_RESTORED=true");
         assertThat(sql(restore, "SELECT COUNT(*) FROM review_fixture")).isEqualTo("0");
-        args.set(args.indexOf("2099-01-01 00:00:00"), cutoff);
+        args.set(args.indexOf("STOP_DATETIME_UTC=2099-01-01 00:00:00"), "STOP_DATETIME_UTC=" + cutoff);
         Result replay = command(args, password, Map.of(), Duration.ofMinutes(2));
         String output = new String(replay.output(), StandardCharsets.UTF_8);
         assertThat(replay.exit()).as("PITR %s", output.lines().filter(s -> s.matches("ERROR=[a-z_]+")).toList()).isZero();
