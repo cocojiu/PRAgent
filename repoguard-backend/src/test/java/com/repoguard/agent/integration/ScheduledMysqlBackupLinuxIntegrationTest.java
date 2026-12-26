@@ -201,7 +201,13 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
             + "&& bash operations.sh status 110";
         try {
             nextSecond(status().path("finishedAtUnix").asLong());
-            String output = checked(List.of("sudo", "-n", "bash", "-ec", run, "bash", bundle.toString(), source));
+            Result execution = command(List.of("sudo", "-n", "bash", "-ec", run, "bash", bundle.toString(), source),
+                null, Map.of(), Duration.ofMinutes(4));
+            String output = new String(execution.output(), StandardCharsets.UTF_8);
+            String diagnostic = output.lines()
+                .filter(line -> line.matches("backup_[a-z_]+=[A-Za-z0-9_]+|repoguard-[a-z-]+[.]timer=[a-z_]+"))
+                .collect(java.util.stream.Collectors.joining(", "));
+            assertThat(execution.exit()).as("Isolated backup operations (%s)", diagnostic).isZero();
             assertThat(output).contains("repoguard-mysql-backup.timer=enabled_active",
                 "repoguard-backup-monitor.timer=enabled_active", "backup_release_check=READY");
         } finally {

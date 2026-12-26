@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'echo "backup_operations_error_line=$LINENO" >&2' ERR
 umask 077
 
 operation="${1:-status}"
@@ -58,7 +59,7 @@ for unit in "${units[@]}"; do
     target="/etc/systemd/system/$unit"
     if [[ -e "$target" || -L "$target" ]]; then
         [[ -f "$target" && ! -L "$target" ]] && cmp -s "$target" "$current/$unit" || fail existing_unmanaged_unit
-    elif systemctl cat "$unit" >/dev/null 2>&1; then
+    elif [[ "$(systemctl show -p LoadState --value "$unit")" != not-found ]]; then
         fail existing_unmanaged_unit
     fi
     [[ -z "$(systemctl show -p DropInPaths --value "$unit")" ]] || fail unexpected_unit_override
