@@ -179,6 +179,17 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 
 ### 生产发布前的备份与恢复检查
 
+#### 独立的手动运维入口
+
+在 GitHub Actions 选择 **Production Backup Operations**，仅允许在 `main` 手动运行，使用受保护的 `production` 环境及既有 SSH 主机校验。工作流沿用 `production-mysql-legacy-backups.yml` 路径，原有 `inventory` 和 `encrypt` 操作保留在互斥的独立任务中。默认操作从清点旧备份改为只读检查定时备份。该工作流没有定时触发器，不发布应用镜像、不重启应用，也不启用云端备份或 binlog 归档工作流。
+
+- 默认操作 `status` 只检查两个 timer、执行记录和当前版本的归档摘要。未安装托管脚本时会报告 `managed_installation_missing` 并失败。检查失败时请核实是否已有手动配置的备份服务。
+- 首次安装前由运维在主机单独准备 `/etc/repoguard/backup-password`，由 root 持有，权限 0400 或 0600，单行 32～4096 字节，另行离线保管。不要将密码填入工作流。此入口要求现有 SSH 账户已具备 root 身份、应用目录为 `/opt/repoguard`、MySQL 容器为 `repoguard-mysql` 且健康。请勿为运行工作流放宽 SSH 或目录权限。
+- 经批准后选择 `install-and-verify` 并输入 `INSTALL-BACKUP`。工作流会创建真实加密快照并按现有保留策略轮换旧快照，隔离恢复后演练当前提交的 SQL。演练和归档校验通过后才切换 `/opt/repoguard/backup-operations/current`，安装两个服务和两个 timer，启用每日备份和每小时监控。首次运行可能持续数分钟。只有工作流成功且输出 `backup_release_check=READY` 才表示本次验证通过。
+- 已有非托管同名单元、手动修改的托管单元或额外覆盖项会阻止安装，请先由运维核对。候选验证失败时不会切换单元，但可能已写入新的备份状态或归档。切换后如启用失败，请检查两个单元的状态与日志，排除原因后重试，不能假设已自动回退。旧版本目录保留供核对。请勿同时执行其他部署或备份维护。
+
+#### 手工配置与发布检查
+
 正式发布要求部署主机上已有一份最近 30 小时内完成、通过隔离恢复和迁移演练的定时备份。部署账户需要能读取受保护的备份目录、锁文件和归档。不要放宽备份目录权限。未接入定时备份、首次空库安装或部署账户无权读取时，发布会停止，请在采用此工作流前确认运行条件。
 
 1. 先在主机安装本版本的三个备份脚本和下方的 systemd 服务。将待发布版本的完整 Flyway SQL 目录放在只允许管理员修改的独立目录中，例如 `/opt/repoguard/migration-rehearsal`。切换版本时不要混入其他版本的 SQL。

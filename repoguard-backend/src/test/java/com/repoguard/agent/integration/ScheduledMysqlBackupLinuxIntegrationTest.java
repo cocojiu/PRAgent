@@ -61,7 +61,7 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         repository = Path.of(System.getenv("GITHUB_WORKSPACE")).toRealPath();
         assertThat(repository.resolve("scripts/scheduled-mysql-backup.py")).isRegularFile();
         assertThat(ROOT).doesNotExist();
-        checked(List.of("sudo", "-n", "mkdir", "--", ROOT.toString()));
+        checked(List.of("sudo", "-n", "mkdir", "-m", "0755", "--", ROOT.toString()));
         rootClaimed = true;
         Path marker = temporary.resolve("owner"); Files.writeString(marker, OWNER);
         checked(List.of("sudo", "-n", "install", "-m", "0600", "--", marker.toString(), ROOT.resolve(".ci-owner").toString()));
@@ -174,6 +174,53 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         runBackup(); assertThat(status().path("state").asText()).isEqualTo("success");
         assertThat(catalog().size()).isEqualTo(7);
         verifyDeploymentRehearsal();
+        verifyManualOperations();
+    }
+
+    private static void verifyManualOperations() throws Exception {
+        // This suite runs only on a disposable GitHub-hosted VM. Use its isolated database and fixture SQL.
+        Path bundle = Files.createDirectory(temporary.resolve("operations"));
+        Path migrations = Files.createDirectories(bundle.resolve("repoguard-backend/src/main/resources/db/migration"));
+        Files.copy(temporary.resolve("V110__fixture.sql"), migrations.resolve("V110__fixture.sql"));
+        Files.createSymbolicLink(bundle.resolve("scripts"), repository.resolve("scripts"));
+        Files.createSymbolicLink(bundle.resolve("deploy"), repository.resolve("deploy"));
+        Path credentials = ROOT.resolve("fixture-credentials");
+        checked(List.of("sudo", "-n", "install", "-D", "-m", "0600", temporary.resolve("credential").toString(),
+            credentials.resolve("backup-password").toString()));
+        String operation = Files.readString(repository.resolve("scripts/backup-operations.sh"))
+            .replace("/etc/repoguard", credentials.toString()).replace("repoguard-mysql)", source + ")");
+        Files.writeString(bundle.resolve("operations.sh"), operation);
+        for (String unit : List.of("repoguard-mysql-backup", "repoguard-backup-monitor")) {
+            for (String extension : List.of(".timer", ".service")) {
+                Result load = command(List.of("systemctl", "show", "-p", "LoadState", "--value", unit + extension),
+                    null, Map.of(), Duration.ofSeconds(10));
+                assertThat(new String(load.output(), StandardCharsets.UTF_8).strip()).isEqualTo("not-found");
+            }
+        }
+        String run = "cd \"$1\" && export MYSQL_CONTAINER=\"$2\" && bash operations.sh install-and-verify 110 "
+            + "&& bash operations.sh status 110";
+        List<String> install = List.of("sudo", "-n", "bash", "-ec", run, "bash", bundle.toString(), source);
+        String managed = ROOT.resolve("backup-operations").toString();
+        checked(List.of("sudo", "-n", "mkdir", "-m", "0770", "--", managed));
+        Result unsafe = command(install, null, Map.of(), Duration.ofSeconds(15));
+        assertThat(unsafe.exit()).isNotZero();
+        assertThat(new String(unsafe.output(), StandardCharsets.UTF_8).strip().equals("backup_operations=unsafe_directory"))
+            .as("Group-writable installation directories must be rejected").isTrue();
+        checked(List.of("sudo", "-n", "chmod", "0700", "--", managed));
+        try {
+            nextSecond(status().path("finishedAtUnix").asLong());
+            Result execution = command(install, null, Map.of(), Duration.ofMinutes(4));
+            String output = new String(execution.output(), StandardCharsets.UTF_8);
+            String diagnostic = output.lines()
+                .filter(line -> line.matches("backup_[a-z_]+=[A-Za-z0-9_]+|repoguard-[a-z-]+[.]timer=[a-z_]+"))
+                .collect(java.util.stream.Collectors.joining(", "));
+            assertThat(execution.exit()).as("Isolated backup operations (%s)", diagnostic).isZero();
+            assertThat(output).contains("repoguard-mysql-backup.timer=enabled_active",
+                "repoguard-backup-monitor.timer=enabled_active", "backup_release_check=READY");
+        } finally {
+            command(List.of("sudo", "-n", "systemctl", "disable", "--now", "repoguard-mysql-backup.timer",
+                "repoguard-backup-monitor.timer"), null, Map.of(), Duration.ofSeconds(30));
+        }
     }
 
     private static void verifyDeploymentRehearsal() throws Exception {
