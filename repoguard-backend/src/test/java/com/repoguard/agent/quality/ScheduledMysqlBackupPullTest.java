@@ -24,9 +24,13 @@ class ScheduledMysqlBackupPullTest {
         assertThat(root).as("repository root").isNotNull();
         String python = System.getProperty("repoguard.python.executable",
             System.getProperty("os.name").startsWith("Windows") ? "python" : "python3");
-        Process process = new ProcessBuilder(python, "-B", "-c", CONTRACT,
+        Process process = new ProcessBuilder(python, "-B", "-",
             root.resolve("scripts/scheduled-mysql-backup.py").toString(), scenario,
             temporaryDirectory.toString()).directory(root.toFile()).redirectErrorStream(true).start();
+        // Pass the fixture verbatim, including JSON quotes, across Windows and Linux.
+        try (var input = process.getOutputStream()) {
+            input.write(CONTRACT.getBytes(StandardCharsets.UTF_8));
+        }
         boolean completed = process.waitFor(25, TimeUnit.SECONDS);
         if (!completed) process.destroyForcibly();
         assertThat(completed).as("bounded native backup client contract").isTrue();
@@ -106,6 +110,37 @@ class ScheduledMysqlBackupPullTest {
                 result = compare(changed)
                 assert result[2] != baseline[2] and result[3:5] == baseline[3:] and result[5] == b'3'
             assert compare(dump([1, 3, 2], '8'))[5] == b'2,3'
+            import runpy, tempfile
+            digest = runpy.run_path(str(script))
+            def usage(cost, *, other=1, operation='legacy_attempt', status='LEGACY', extra='', token=1, escaped=False):
+                data = ('{"promptTokens": 1, "completionTokens": 2, "totalTokens": %d, '
+                        '"legacyUnknown": false, "legacyUnpriced": false, "legacyEstimatedCost": %s%s}'
+                        % (token, cost, extra))
+                if escaped:
+                    data = data.replace('"', chr(92) + '"')
+                values = ["1", "'legacy-attempt:1'", "'2025-01-01'", "1", "1", repr(operation), "'legacy'",
+                          "'legacy'", "'a'", repr(status), "3", "1.25000000", "'{}'", "'" + data + "'", "NULL", "NULL"]
+                row = digest['USAGE_COLUMNS'] + ('(' + ','.join(values) + ');').encode()
+                sql = (b'LOCK TABLES `llm_usage_call` WRITE;\\n' + row + b'\\nUNLOCK TABLES;\\n'
+                       + b'LOCK TABLES `other` WRITE;\\nINSERT INTO `other` (`id`) VALUES (%d);\\nUNLOCK TABLES;\\n' % other)
+                with tempfile.TemporaryDirectory(dir=destination.parent) as folder:
+                    tables = {}
+                    raw = digest['fingerprint'](io.BytesIO(sql), {b'llm_usage_call', b'other'}, b'X'*32, Path(folder), tables)
+                    return raw[1], tables
+            check = digest['changed_tables']
+            raw, baseline = usage('1.25000000')
+            exact, restored = usage('1.25')
+            assert raw != exact and check(baseline, restored) == 'legacy_cost_equal'
+            assert check(usage('0.00000001')[1], usage('1e-8')[1]) == 'legacy_cost_equal'
+            assert check(usage('1.25000000', escaped=True)[1], usage('1.25', escaped=True)[1]) == 'legacy_cost_equal'
+            assert check(baseline, usage('1.25000001')[1]) == '1'
+            assert check(baseline, usage('"1.25"')[1]) == '1'
+            assert check(baseline, usage('1.25', token=2)[1]) == '1'
+            assert check(baseline, usage('1.25', other=2)[1]) == '1,2'
+            assert check(usage('99999999999.12345678')[1], usage('99999999999.12346')[1]) == '1'
+            for kwargs in [dict(operation='review'), dict(status='SETTLED'), dict(extra=', "legacyEstimatedCost": 1'),
+                           dict(extra=', "nested": {}')]:
+                assert check(usage('1.25000000', **kwargs)[1], usage('1.25', **kwargs)[1]) == '1'
         elif scenario == 'diagnostics':
             import time
             destination.mkdir()

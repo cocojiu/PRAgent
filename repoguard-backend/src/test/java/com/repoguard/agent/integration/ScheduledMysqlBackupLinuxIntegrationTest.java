@@ -220,18 +220,32 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         String serialized = "SELECT JSON_UNQUOTE(" + cost + ")" + legacy;
         assertThat(sql(restore, serialized)).isNotEqualTo(sql(source, serialized));
 
-        // The isolated fixture has flyway_schema_history first and llm_usage_call second.
-        nextSecond(status().path("finishedAtUnix").asLong());
-        Result rejected = command(List.of("sudo", "-n", "env", "MYSQL_CONTAINER=" + source,
-            "CREDENTIALS_DIRECTORY=" + ROOT.resolve("fixture-credentials"), "REPOGUARD_BACKUP_REHEARSAL=true",
-            "MIGRATION_DIR=" + ROOT.resolve("migration-rehearsal"), "python3", "-B",
-            ROOT.resolve("scripts/scheduled-mysql-backup.py").toString(), "run"), null, Map.of(), Duration.ofMinutes(4));
+        Result accepted = rehearseUsage();
+        assertThat(accepted.exit()).as("Equivalent legacy costs must survive the restore").isZero();
+        assertThat(status().path("restoreVerified").asBoolean()).isTrue();
+        assertThat(status().path("rehearsedSchema").asInt()).isEqualTo(110);
+
+        // This decimal loses significant digits when imported as a JSON double.
+        sql(source, """
+            UPDATE llm_usage_call SET usage_json = JSON_SET(usage_json, '$.legacyEstimatedCost',
+                CAST('99999999999.12345678' AS DECIMAL(19,8))) WHERE operation = 'legacy_attempt'
+            """);
+        Result rejected = rehearseUsage();
         assertThat(rejected.exit()).isNotZero();
         JsonNode failed = status();
         assertThat(failed.path("detail").asText()).isEqualTo("restored_snapshot_data_mismatch");
+        // The isolated fixture has flyway_schema_history first and llm_usage_call second.
         assertThat(failed.path("tables").asText()).isEqualTo("2");
         assertThat(failed.path("restoreVerified").asBoolean()).isFalse();
-        System.out.println("Synthetic V105 restore reproduced JSON decimal text drift and blocked release.");
+        System.out.println("V105 restore accepted equivalent decimal text and rejected precision loss.");
+    }
+
+    private static Result rehearseUsage() throws Exception {
+        nextSecond(status().path("finishedAtUnix").asLong());
+        return command(List.of("sudo", "-n", "env", "MYSQL_CONTAINER=" + source,
+            "CREDENTIALS_DIRECTORY=" + ROOT.resolve("fixture-credentials"), "REPOGUARD_BACKUP_REHEARSAL=true",
+            "MIGRATION_DIR=" + ROOT.resolve("migration-rehearsal"), "python3", "-B",
+            ROOT.resolve("scripts/scheduled-mysql-backup.py").toString(), "run"), null, Map.of(), Duration.ofMinutes(4));
     }
 
     private static void inspectBackupHost(boolean managed) throws Exception {
