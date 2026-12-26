@@ -12,6 +12,7 @@ import com.repoguard.agent.retention.ReviewAttemptRetentionWorker;
 import com.repoguard.agent.review.quality.ReviewQualityBaselineRecoveryWorker;
 import com.repoguard.agent.security.SecretReEncryptionJobWorker;
 import com.repoguard.agent.tenancy.TenantScheduledTaskRunner;
+import com.repoguard.agent.review.RepositorySuppressionService;
 import com.repoguard.agent.worker.ReviewTaskRecoveryCompensator;
 import com.repoguard.agent.service.ReviewWorkflowService;
 import java.util.Optional;
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Component;
 @SchedulerRuntimeEnabled
 public class TenantBackgroundJobScheduler {
 
+    private final RepositorySuppressionService suppressions;
     private final TenantScheduledTaskRunner tenantRunner;
     private com.repoguard.agent.preflight.PreflightPreviewStore preflight;
     private boolean preflightEnabled;
@@ -54,8 +56,10 @@ public class TenantBackgroundJobScheduler {
         SecretReEncryptionJobWorker secretReEncryption,
         ReviewQualityBaselineRecoveryWorker qualityBaseline,
         GithubCheckRunRecoveryWorker githubCheckRunRecovery,
-        Optional<ReviewWorkflowService> reviewWorkflow
+        Optional<ReviewWorkflowService> reviewWorkflow,
+        RepositorySuppressionService suppressions
     ) {
+        this.suppressions = suppressions;
         this.tenantRunner = Objects.requireNonNull(tenantRunner, "tenantRunner");
         this.dashboardSnapshots = Objects.requireNonNull(dashboardSnapshots, "dashboardSnapshots");
         this.reviewRecovery = Objects.requireNonNull(reviewRecovery, "reviewRecovery");
@@ -89,7 +93,7 @@ public class TenantBackgroundJobScheduler {
         this(
             tenantRunner, dashboardSnapshots, reviewRecovery, reviewAttemptRetention, operationalRetention,
             githubCommentRecovery, notificationPublish, notificationDelivery, reviewPublish,
-            secretReEncryption, qualityBaseline, githubCheckRunRecovery, Optional.ofNullable(reviewWorkflow)
+            secretReEncryption, qualityBaseline, githubCheckRunRecovery, Optional.ofNullable(reviewWorkflow), null
         );
     }
 
@@ -109,7 +113,7 @@ public class TenantBackgroundJobScheduler {
         this(
             tenantRunner, dashboardSnapshots, reviewRecovery, reviewAttemptRetention, operationalRetention,
             githubCommentRecovery, notificationPublish, notificationDelivery, reviewPublish,
-            secretReEncryption, qualityBaseline, null, Optional.empty()
+            secretReEncryption, qualityBaseline, null, Optional.empty(), null
         );
     }
 
@@ -130,7 +134,7 @@ public class TenantBackgroundJobScheduler {
         this(
             tenantRunner, dashboardSnapshots, reviewRecovery, reviewAttemptRetention, operationalRetention,
             githubCommentRecovery, notificationPublish, notificationDelivery, reviewPublish,
-            secretReEncryption, qualityBaseline, githubCheckRunRecovery, Optional.empty()
+            secretReEncryption, qualityBaseline, githubCheckRunRecovery, Optional.empty(), null
         );
     }
 
@@ -153,6 +157,9 @@ public class TenantBackgroundJobScheduler {
                 reviewWorkflow.escalateOverdue();
             }
         });
+        if (suppressions != null) {
+            run("repository_suppression_expiry", () -> suppressions.expireDue(100));
+        }
     }
 
     @Scheduled(cron = "${repoguard.operational-data-retention.review-attempt-cron:0 45 3 * * *}")

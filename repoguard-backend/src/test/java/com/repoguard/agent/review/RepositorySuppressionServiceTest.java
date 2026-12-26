@@ -136,6 +136,21 @@ class RepositorySuppressionServiceTest {
         ), "alice")).hasMessageContaining("in the future");
     }
 
+    @Test
+    void expiredProposalsAreNotActionableEvenBeforeScheduledCleanup() {
+        LocalDateTime past = LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(1);
+        var proposal = new RepositorySuppressionRepository.StoredSuppression(
+            9L, 1L, "octocat", "repo", "RG-AUTH-001", "src/**", null, "reason", "PROPOSED",
+            "alice", past, 0, 0, null, past, past
+        );
+        when(repository.find(1L, 9L)).thenReturn(proposal);
+        when(repository.list(1L, "octocat", "repo", 50)).thenReturn(List.of(proposal));
+        assertThat(service.list("octocat", "repo", 50).getFirst().status()).isEqualTo("EXPIRED");
+        assertThatThrownBy(() -> service.activate(9L, "alice", null)).hasMessageContaining("expired");
+        org.mockito.Mockito.verify(repository, org.mockito.Mockito.never())
+            .transition(anyLong(), anyLong(), any(), any(), any(), any());
+    }
+
     private RepositorySuppressionRepository.StoredSuppression stored(String status, String fileGlob) {
         LocalDateTime now = LocalDateTime.now();
         return new RepositorySuppressionRepository.StoredSuppression(

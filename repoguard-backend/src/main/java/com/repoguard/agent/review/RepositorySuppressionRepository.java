@@ -91,7 +91,7 @@ public class RepositorySuppressionRepository {
                    operator, expires_at, preview_hit_count, hit_count, last_hit_at, created_at, updated_at
               from review_repository_suppression
              where tenant_id = ? and lower(organization) = lower(?) and lower(repository) = lower(?)
-               and status = 'ACTIVE' and expires_at > current_timestamp(6)
+               and status = 'ACTIVE' and expires_at > utc_timestamp(6)
              order by id asc
              limit 128
             """, this::map, tenantId, organization, repository);
@@ -109,23 +109,33 @@ public class RepositorySuppressionRepository {
             update review_repository_suppression
                set status = ?, updated_at = current_timestamp(6)
              where tenant_id = ? and id = ? and status = ?
+               and (status <> 'PROPOSED' or expires_at > utc_timestamp(6))
             """, nextStatus, tenantId, id, expectedStatus);
-        if (updated == 1) {
-            audit(tenantId, id, nextStatus, operator, reason);
+        if (updated != 1) {
+            return null;
         }
+        audit(tenantId, id, nextStatus, operator, reason);
         return find(tenantId, id);
     }
 
     public int expireDue(long tenantId, int limit) {
         List<Long> ids = jdbcTemplate.query("""
             select id from review_repository_suppression
-             where tenant_id = ? and status = 'ACTIVE' and expires_at <= current_timestamp(6)
+             where tenant_id = ? and status in ('ACTIVE', 'PROPOSED') and expires_at <= utc_timestamp(6)
              order by expires_at asc, id asc limit ?
             """, (rs, rowNum) -> rs.getLong(1), tenantId, Math.max(1, Math.min(100, limit)));
+        int expired = 0;
         for (Long id : ids) {
-            transition(tenantId, id, "ACTIVE", "EXPIRED", "system", "suppression_expired");
+            int changed = jdbcTemplate.update("""
+                update review_repository_suppression set status = ?, updated_at = current_timestamp(6)
+                 where tenant_id = ? and id = ? and status in ('ACTIVE', 'PROPOSED') and expires_at <= ?
+                """, "EXPIRED", tenantId, id, LocalDateTime.now(ZoneOffset.UTC));
+            if (changed == 1) {
+                audit(tenantId, id, "EXPIRED", "system", "suppression_expired");
+                expired++;
+            }
         }
-        return ids.size();
+        return expired;
     }
 
     public void incrementHit(long tenantId, long id) {
