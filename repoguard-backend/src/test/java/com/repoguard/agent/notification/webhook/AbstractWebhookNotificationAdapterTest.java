@@ -25,7 +25,7 @@ class AbstractWebhookNotificationAdapterTest {
             new WebhookNotificationEventTextFormatter(),
             new WebhookNotificationFieldFormatter()
         ),
-        new WebhookNotificationResponseEvaluator(new NotificationTextLimiter()),
+        new WebhookNotificationResponseEvaluator(new NotificationTextLimiter(), new com.repoguard.agent.config.JacksonConfig().objectMapper()),
         new WebhookNotificationPayloadFactory(),
         new WebhookNotificationRequestFactory(secretCryptoService),
         new ExternalHttpResponseReader()

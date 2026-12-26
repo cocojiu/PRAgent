@@ -71,7 +71,7 @@ abstract class AbstractWebhookNotificationAdapter implements NotificationChannel
                     "Webhook HTTP request failed",
                     ExternalHttpResponseProfile.NOTIFICATION
                 ));
-            return responseEvaluator.evaluate(response == null ? "" : new String(response, StandardCharsets.UTF_8));
+            return responseEvaluator.evaluate(provider(), response == null ? "" : new String(response, StandardCharsets.UTF_8));
         } catch (RuntimeException ex) {
             return responseEvaluator.failure(ex);
         }

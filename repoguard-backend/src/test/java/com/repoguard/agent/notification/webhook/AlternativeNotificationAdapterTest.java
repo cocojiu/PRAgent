@@ -21,9 +21,7 @@ class AlternativeNotificationAdapterTest {
     private final WebhookNotificationContentBuilder content = new WebhookNotificationContentBuilder(
         new WebhookNotificationEventTextFormatter(), new WebhookNotificationFieldFormatter()
     );
-    private final WebhookNotificationResponseEvaluator evaluator = new WebhookNotificationResponseEvaluator(
-        new NotificationTextLimiter()
-    );
+    private final WebhookNotificationResponseEvaluator evaluator = new WebhookNotificationResponseEvaluator(new NotificationTextLimiter(), new com.repoguard.agent.config.JacksonConfig().objectMapper());
     private final WebhookNotificationPayloadFactory payloads = new WebhookNotificationPayloadFactory();
     private final WebhookNotificationRequestFactory requests = new WebhookNotificationRequestFactory(crypto);
     private final ExternalHttpResponseReader reader = new ExternalHttpResponseReader();
