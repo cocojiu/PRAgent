@@ -100,14 +100,7 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         JsonNode first = status(); String firstName = first.path("archive").path("name").asText();
         assertThat(firstName).matches("repoguard-[0-9]{8}T[0-9]{6}Z\\.sql\\.gz\\.enc");
         String restore = container("restore");
-        byte[] compressed = command(List.of("sudo", "-n", "openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-md", "sha256", "-pass", "stdin", "-in", BACKUPS.resolve(firstName).toString()),
-            (HexFormat.of().formatHex(KEY) + "\n").getBytes(StandardCharsets.US_ASCII), Map.of(), Duration.ofSeconds(30)).successful();
-        byte[] dump;
-        try (var gzip = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
-            dump = gzip.readNBytes(1024 * 1024 + 1); assertThat(dump.length).isLessThanOrEqualTo(1024 * 1024);
-        }
-        var importArgs = List.of("docker", "exec", "-i", restore, "sh", "-c", "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" exec mysql --user=root --binary-mode=1");
-        command(importArgs, dump, Map.of(), Duration.ofSeconds(30)).successful();
+        restoreArchive(restore, firstName);
         assertThat(sql(restore, "SELECT GROUP_CONCAT(CONCAT(id,':',note) ORDER BY id) FROM review_fixture;")).isEqualTo("1:isolated snapshot,2:unicode 临时");
         sql(source, "INSERT INTO review_fixture VALUES (3,'source after snapshot');");
         assertThat(sql(restore, "SELECT COUNT(*) FROM review_fixture;")).isEqualTo("2");
@@ -176,6 +169,69 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         inspectBackupHost(false);
         verifyDeploymentRehearsal();
         verifyManualOperations();
+        verifyLegacyUsageRestore(restore);
+    }
+
+    private static void restoreArchive(String restore, String archiveName) throws Exception {
+        byte[] compressed = command(List.of("sudo", "-n", "openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-md", "sha256", "-pass", "stdin", "-in", BACKUPS.resolve(archiveName).toString()),
+            (HexFormat.of().formatHex(KEY) + "\n").getBytes(StandardCharsets.US_ASCII), Map.of(), Duration.ofSeconds(30)).successful();
+        byte[] dump;
+        try (var gzip = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
+            dump = gzip.readNBytes(1024 * 1024 + 1); assertThat(dump.length).isLessThanOrEqualTo(1024 * 1024);
+        }
+        var importArgs = List.of("docker", "exec", "-i", restore, "sh", "-c", "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" exec mysql --user=root --binary-mode=1");
+        command(importArgs, dump, Map.of(), Duration.ofSeconds(30)).successful();
+    }
+
+    private static void verifyLegacyUsageRestore(String restore) throws Exception {
+        // Synthetic inputs for both legacy backfills in the original migration. No model calls.
+        sql(source, """
+            CREATE TABLE tenant(id BIGINT PRIMARY KEY);
+            INSERT INTO tenant VALUES (1);
+            CREATE TABLE review_execution_attempt(
+                id BIGINT PRIMARY KEY, tenant_id BIGINT, task_id BIGINT, input_fingerprint CHAR(64),
+                prompt_tokens INT, completion_tokens INT, total_tokens INT, estimated_cost DECIMAL(19,8),
+                cost_snapshot_json JSON, started_at DATETIME(6), finished_at DATETIME(6));
+            INSERT INTO review_execution_attempt VALUES
+                (1,1,1,REPEAT('a',64),1,2,3,1.25000000,JSON_OBJECT('currency','CNY'),'2025-01-01',NULL);
+            CREATE TABLE review_task(
+                id BIGINT PRIMARY KEY, tenant_id BIGINT, llm_prompt_tokens INT, llm_completion_tokens INT,
+                llm_total_tokens INT, llm_estimated_cost DECIMAL(12,6), llm_cost_snapshot_json JSON,
+                started_at DATETIME(6), created_at DATETIME(6), finished_at DATETIME(6));
+            INSERT INTO review_task VALUES
+                (2,1,1,2,3,0.500000,JSON_OBJECT('currency','CNY'),NULL,'2025-01-01',NULL);
+            """);
+        sql(source, Files.readString(repository.resolve(
+            "repoguard-backend/src/main/resources/db/migration/V105__durable_llm_usage_budget.sql")));
+        runBackup();
+        restoreArchive(restore, status().path("archive").path("name").asText());
+
+        String legacy = " FROM llm_usage_call WHERE operation IN ('legacy_attempt','legacy_task') ORDER BY operation";
+        String cost = "JSON_EXTRACT(usage_json,'$.legacyEstimatedCost')";
+        String controls = "SELECT accounted_cost, pricing_json, JSON_REMOVE(usage_json,'$.legacyEstimatedCost'), "
+            + "started_at, settled_at" + legacy;
+        assertThat(sql(restore, controls)).isEqualTo(sql(source, controls));
+        String types = "SELECT JSON_TYPE(" + cost + ")" + legacy;
+        assertThat(sql(source, types)).isEqualTo("DECIMAL\nDECIMAL");
+        assertThat(sql(restore, types)).isEqualTo("DOUBLE\nDOUBLE");
+        String values = "SELECT CAST(JSON_UNQUOTE(" + cost + ") AS DECIMAL(22,8))" + legacy;
+        assertThat(sql(source, values)).isEqualTo("1.25000000\n0.50000000");
+        assertThat(sql(restore, values)).isEqualTo(sql(source, values));
+        String serialized = "SELECT JSON_UNQUOTE(" + cost + ")" + legacy;
+        assertThat(sql(restore, serialized)).isNotEqualTo(sql(source, serialized));
+
+        // The isolated fixture has flyway_schema_history first and llm_usage_call second.
+        nextSecond(status().path("finishedAtUnix").asLong());
+        Result rejected = command(List.of("sudo", "-n", "env", "MYSQL_CONTAINER=" + source,
+            "CREDENTIALS_DIRECTORY=" + ROOT.resolve("fixture-credentials"), "REPOGUARD_BACKUP_REHEARSAL=true",
+            "MIGRATION_DIR=" + ROOT.resolve("migration-rehearsal"), "python3", "-B",
+            ROOT.resolve("scripts/scheduled-mysql-backup.py").toString(), "run"), null, Map.of(), Duration.ofMinutes(4));
+        assertThat(rejected.exit()).isNotZero();
+        JsonNode failed = status();
+        assertThat(failed.path("detail").asText()).isEqualTo("restored_snapshot_data_mismatch");
+        assertThat(failed.path("tables").asText()).isEqualTo("2");
+        assertThat(failed.path("restoreVerified").asBoolean()).isFalse();
+        System.out.println("Synthetic V105 restore reproduced JSON decimal text drift and blocked release.");
     }
 
     private static void inspectBackupHost(boolean managed) throws Exception {
