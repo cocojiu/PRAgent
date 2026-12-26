@@ -495,21 +495,103 @@ def unit_state(unit):
     return 'unrecognized'
 
 
+def inventory_unverified(root, operations):
+    """Count unmarked archive pairs once across active and historical hard links."""
+    files = {}
+    archives = set()
+    entries = 0
+    active_bytes = 0
+
+    def scan(folder):
+        nonlocal entries
+        with os.scandir(folder) as items:
+            for item in items:
+                entries += 1
+                if entries > 4096:
+                    raise ValueError('inventory_limit')
+                yield Path(item.path)
+
+    def directory(path):
+        if path.resolve() != path or not stat.S_ISDIR(path.lstat().st_mode):
+            raise ValueError('unsafe_directory')
+
+    def include(folder, active):
+        nonlocal active_bytes
+        directory(folder)
+        for archive in scan(folder):
+            info = archive.lstat()
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError('unsafe_inventory_entry')
+            if active:
+                active_bytes += info.st_size
+            if not archive.name.endswith('.sql.gz.enc'):
+                continue
+            if not NAME.fullmatch(archive.name):
+                raise ValueError('unexpected_name')
+            if active:
+                try:
+                    marker = archive.with_name(archive.name + '.verified.json').lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    if not stat.S_ISREG(marker.st_mode):
+                        raise ValueError('unexpected_marker')
+                    continue
+            for member in (archive, archive.with_name(archive.name + '.sha256')):
+                info = member.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError('unexpected_entry')
+                identity = (info.st_dev, info.st_ino)
+                if member == archive:
+                    archives.add(identity)
+                files[identity] = info
+
+    include(root, True)
+    try:
+        directory(operations)
+    except FileNotFoundError:
+        pass
+    else:
+        for release in scan(operations):
+            if not re.fullmatch(r'release\.[A-Za-z0-9]{8}', release.name):
+                continue
+            directory(release)
+            previous = release / 'previous'
+            retained = previous / 'unverified'
+            try:
+                directory(previous)
+                directory(retained)
+            except FileNotFoundError:
+                continue
+            include(retained, False)
+    result = dict(inventory='OK', activeBytes=active_bytes,
+                  budgetRemainingBytes=max(0, MAX_BYTES - active_bytes),
+                  filesystemFreeBytes=shutil.disk_usage(root).free,
+                  unverifiedPairs=len(archives), unverifiedLogicalBytes=sum(v.st_size for v in files.values()),
+                  unverifiedSharedFiles=sum(v.st_nlink > 1 for v in files.values()))
+    if hasattr(root.stat(), 'st_blocks'):
+        result['unverifiedAllocatedBytes'] = sum(v.st_blocks * 512 for v in files.values())
+    return result
+
+
 def inspect_record():
     """Bind a successful integrity check to the record read under the same shared lock."""
     import fcntl
     record, code = backup_status()
-    if 'archive' not in record:
-        return record, code, 'NOT_CHECKED'
     try:
-        if ROOT.stat().st_mode & 0o077:
+        if (ROOT.resolve() != ROOT or ROOT.stat().st_mode & 0o077
+                or not stat.S_ISREG((ROOT / '.schedule.lock').lstat().st_mode)):
             return record, code, 'UNSAFE_BACKUP_DIRECTORY'
         with (ROOT / '.schedule.lock').open('rb') as lock:
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
             record, code = backup_status()
             verdict = verify_archive(record['archive']) if 'archive' in record else 'NOT_CHECKED'
+            try:
+                record.update(inventory_unverified(ROOT, ROOT.parent.parent / 'backup-operations'))
+            except (OSError, ValueError, RuntimeError):
+                record['inventory'] = 'UNAVAILABLE'
             return record, code, verdict
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RuntimeError):
         return record, code, 'BUSY_OR_UNREADABLE'
 
 
@@ -524,6 +606,11 @@ def inspect_host(schema):
         healthy = healthy and state == 'enabled_active'
     record, code, verdict = inspect_record()
     print('backup_record=' + record['status'])
+    print('backup_inventory=' + record.get('inventory', 'UNAVAILABLE'))
+    for key in ('unverifiedPairs', 'unverifiedLogicalBytes', 'unverifiedAllocatedBytes',
+                'unverifiedSharedFiles', 'activeBytes', 'budgetRemainingBytes', 'filesystemFreeBytes'):
+        if key in record:
+            print('backup_%s=%d' % (key, record[key]))
     for key in ('startedAtUnix', 'finishedAtUnix', 'ageSeconds', 'retained', 'rehearsedSchema', 'reason',
                 'stage', 'detail', 'migration', 'tables', 'codes', 'container'):
         if key in record:

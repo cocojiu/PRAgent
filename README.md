@@ -197,6 +197,14 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 - 逐表比较复用全库校验的逐行摘要，忽略行顺序并保留重复行。完整 INSERT 文本不同也会触发差异，不能据此断定数据已损坏。临时目录会额外存放单表排序所需的摘要及表级结果，退出时随原临时目录清理。日志不输出表名、SQL、行值或摘要。
 - V105 回填的历史用量记录有一个限定的比较规则。仅当唯一差异表为 `llm_usage_call`，且记录符合原有列布局、历史调用类型、状态和 JSON 结构时，允许 `usage_json.legacyEstimatedCost` 的数字文本按精确十进制值比较。例如 `1.25000000` 与 `1.25` 相等。保留原始全库摘要，另算该表的比较摘要。没有浮点容差，金额精度损失、其他字段变化及不识别的结构仍按严格校验处理。此规则不保证恢复后 JSON 数值的 MySQL 内部类型相同。
 - 演练中断可能留下缺少验证标记的加密文件和摘要。升级时仅在文件名和摘要匹配时为这类文件建立 `previous/unverified/` 硬链接，保留原文件，不计入已验证备份。原目录中的文件仍占用备份空间。缺少摘要、摘要不符或没有带验证标记的旧归档均会阻止升级。
+- 只读 `status` 在共享锁内统计未验证归档及其摘要，按设备号和文件编号合并硬链接，覆盖活动目录和各版 `previous/unverified/`。仅当 `backup_inventory=OK` 时使用统计。无标记归档组数、逻辑字节、Linux 分配字节和多链接文件数分别为 `backup_unverifiedPairs`、`backup_unverifiedLogicalBytes`、`backup_unverifiedAllocatedBytes`、`backup_unverifiedSharedFiles`。共享文件占用不等于删除一个链接能释放的空间。
+- `backup_activeBytes` 和 `backup_budgetRemainingBytes` 对应活动目录的 2 GiB 逻辑预算，`backup_filesystemFreeBytes` 为文件系统可用空间。统计不复核无标记文件的内容。目录不安全、读取失败或扫描超出 4096 项时返回 `UNAVAILABLE`，不将未知占用记为零，快照就绪结论单独报告。
+
+#### 按时间点恢复预检
+
+在独立的空白 MySQL 恢复容器中使用 `scripts/restore-prod-mysql-pitr.sh`。将 `scripts/mysql-pitr-preflight.py` 放在脚本同目录，准备 Python 3、匹配版本的 mysqlbinlog、已核对来源和校验和的全量快照及同一实例的加密日志归档。预留解密文件和回放 SQL 所需的临时空间。目标 UTC 时间应晚于全量快照完成时间。
+
+预检按 MySQL 8 源日志的事件边界核对起点，从起始日志到首次覆盖目标时间的文件必须连续。重复文件、缺段、非法成员、截断或时间未覆盖会在写库前阻断。所有选中日志通过一次 mysqlbinlog 解码和校验，再用同一会话回放，截止时间对应的事件不包含在内。回放失败需废弃该恢复实例。成功后仍应核对目标时刻前后的业务记录，脚本不验证异地副本来源或业务完整性。
 
 #### 手工配置与发布检查
 
