@@ -58,6 +58,9 @@ cleanup() {
   unset BACKUP_ENCRYPTION_PASSWORD
   if (( exit_code != 0 )); then
     printf 'FAILED_STAGE=%s\nFAILED_DETAIL=%s\n' "$failure_stage" "$failure_detail"
+    if [[ "$failure_detail" == restored_snapshot_data_mismatch || "$failure_detail" == restored_snapshot_row_count_mismatch ]]; then
+      printf 'FAILED_TABLES=%s\n' "${changed_tables:-none}"
+    fi
     if [[ "$failure_stage" == migration ]]; then
       printf 'FAILED_MIGRATION=%s\n' "$migration_version"
     fi
@@ -374,7 +377,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
       -pass env:BACKUP_ENCRYPTION_PASSWORD -in "${backup_path}" \
       | gzip -dc \
       | python3 "${data_digest_script}" --manifest "${source_manifest_file}" \
-          --temporary-directory "${temporary_dir}"
+          --temporary-directory "${temporary_dir}" --save-tables "${temporary_dir}/tables.json"
   )" || fail "backup_snapshot_data_digest_failed"
   IFS=$'\t' read -r data_digest_algorithm snapshot_dump_sha256 snapshot_data_sha256 \
     snapshot_row_count snapshot_table_count <<<"${snapshot_fingerprint}"
@@ -425,6 +428,8 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
   unset verify_password
 
   failure_stage=restore_ready
+  # Wait for the TCP listener, not just a socket available during initialization.
+  # Loopback stays inside the isolated --network none container.
   restore_ready="false"
   for _ in $(seq 1 90); do
     verify_state="$(docker inspect --format '{{.State.Status}}' "${verify_container}")"
@@ -440,6 +445,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
          exit 64
        fi
        MYSQL_PWD="$mysql_root_password" mysql \
+        --protocol=TCP --host=127.0.0.1 \
         --batch \
         --skip-column-names \
         --connect-timeout=2 \
@@ -466,7 +472,25 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
          else
            exit 64
          fi
-         MYSQL_PWD="$mysql_root_password" exec mysql --user=root --binary-mode=1'
+         MYSQL_PWD="$mysql_root_password" exec mysql --user=root --binary-mode=1' || {
+      # Capture all three statuses before any other command overwrites PIPESTATUS.
+      import_codes=("${PIPESTATUS[@]}")
+      printf 'FAILED_CODES=%s,%s,%s\n' "${import_codes[@]}"
+      state=$(docker inspect --format '{{if .State.OOMKilled}}oom{{else}}{{.State.Status}}{{end}}' \
+        "${verify_container}" 2>/dev/null) || state=unknown
+      case "$state" in
+        oom|exited|dead|running|restarting|paused) ;;
+        *) state=unknown ;;
+      esac
+      printf 'FAILED_CONTAINER=%s\n' "$state"
+      if (( import_codes[0] != 0 && import_codes[0] != 141 )); then
+        fail restore_decryption_failed
+      elif (( import_codes[1] != 0 && import_codes[1] != 141 )); then
+        fail restore_decompression_failed
+      else
+        fail restore_import_failed
+      fi
+    }
 
   failure_stage=restore_manifest
   mysql_query "${verify_container}" "${database_name}" "${MANIFEST_SQL}" >"${restored_manifest_file}"
@@ -539,10 +563,10 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
   restored_fingerprint="$(
     dump_database "${verify_container}" "${database_name}" false \
       | python3 "${data_digest_script}" --manifest "${restored_manifest_file}" \
-          --temporary-directory "${temporary_dir}"
+          --temporary-directory "${temporary_dir}" --compare-tables "${temporary_dir}/tables.json"
   )" || fail "restored_data_digest_failed"
   IFS=$'\t' read -r restored_algorithm _ restored_data_sha256 restored_row_count \
-    restored_table_count <<<"${restored_fingerprint}"
+    restored_table_count changed_tables <<<"${restored_fingerprint}"
   [[ "${restored_algorithm}" == "${data_digest_algorithm}" ]] \
     || fail "restored_data_digest_algorithm_mismatch"
   [[ "${restored_row_count}" == "${snapshot_row_count}" ]] \
@@ -551,7 +575,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
     || fail "restored_manifest_row_count_mismatch"
   [[ "${restored_table_count}" == "${table_count}" ]] \
     || fail "restored_snapshot_table_count_mismatch"
-  [[ "${restored_data_sha256}" == "${snapshot_data_sha256}" ]] \
+  [[ "${restored_data_sha256}" == "${snapshot_data_sha256}" && "${changed_tables}" == none ]] \
     || fail "restored_snapshot_data_mismatch"
 
   if [[ "${VERIFY_MIGRATIONS}" == "true" ]]; then
