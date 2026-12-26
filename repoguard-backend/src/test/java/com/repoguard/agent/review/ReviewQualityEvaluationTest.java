@@ -26,10 +26,10 @@ class ReviewQualityEvaluationTest {
     }
 
     @Test
-    void datasetProvidesTwentyTwoRepresentativeOfflineCases() {
+    void datasetProvidesTwentyFiveRepresentativeOfflineCases() {
         var cases = runner.loadCases();
 
-        assertThat(cases).hasSize(22);
+        assertThat(cases).hasSize(25);
         assertThat(cases)
             .extracting(ReviewQualityEvaluationRunner.EvaluationCase::category)
             .contains(
@@ -75,6 +75,10 @@ class ReviewQualityEvaluationTest {
         assertThat(actual.findings())
             .extracting(ReviewFindingResult::source)
             .containsExactlyInAnyOrderElementsOf(expected.sources());
+        if (expected.lines() != null) {
+            assertThat(actual.findings()).extracting(ReviewFindingResult::lineNumber)
+                .containsExactlyInAnyOrderElementsOf(expected.lines());
+        }
         assertThat(Set.copyOf(actual.chunkReasons()))
             .containsAll(expected.chunkReasons());
         assertThat(actual.findings())

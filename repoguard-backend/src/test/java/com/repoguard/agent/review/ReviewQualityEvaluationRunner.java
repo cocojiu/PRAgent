@@ -87,7 +87,8 @@ final class ReviewQualityEvaluationRunner {
         Integer findingCount,
         List<String> ruleIds,
         List<String> sources,
-        List<String> chunkReasons
+        List<String> chunkReasons,
+        List<Integer> lines
     ) {
     }
 
