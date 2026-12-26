@@ -58,6 +58,9 @@ cleanup() {
   unset BACKUP_ENCRYPTION_PASSWORD
   if (( exit_code != 0 )); then
     printf 'FAILED_STAGE=%s\nFAILED_DETAIL=%s\n' "$failure_stage" "$failure_detail"
+    if [[ "$failure_detail" == restored_snapshot_data_mismatch || "$failure_detail" == restored_snapshot_row_count_mismatch ]]; then
+      printf 'FAILED_TABLES=%s\n' "${changed_tables:-none}"
+    fi
     if [[ "$failure_stage" == migration ]]; then
       printf 'FAILED_MIGRATION=%s\n' "$migration_version"
     fi
@@ -374,7 +377,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
       -pass env:BACKUP_ENCRYPTION_PASSWORD -in "${backup_path}" \
       | gzip -dc \
       | python3 "${data_digest_script}" --manifest "${source_manifest_file}" \
-          --temporary-directory "${temporary_dir}"
+          --temporary-directory "${temporary_dir}" --save-tables "${temporary_dir}/tables.json"
   )" || fail "backup_snapshot_data_digest_failed"
   IFS=$'\t' read -r data_digest_algorithm snapshot_dump_sha256 snapshot_data_sha256 \
     snapshot_row_count snapshot_table_count <<<"${snapshot_fingerprint}"
@@ -539,10 +542,10 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
   restored_fingerprint="$(
     dump_database "${verify_container}" "${database_name}" false \
       | python3 "${data_digest_script}" --manifest "${restored_manifest_file}" \
-          --temporary-directory "${temporary_dir}"
+          --temporary-directory "${temporary_dir}" --compare-tables "${temporary_dir}/tables.json"
   )" || fail "restored_data_digest_failed"
   IFS=$'\t' read -r restored_algorithm _ restored_data_sha256 restored_row_count \
-    restored_table_count <<<"${restored_fingerprint}"
+    restored_table_count changed_tables <<<"${restored_fingerprint}"
   [[ "${restored_algorithm}" == "${data_digest_algorithm}" ]] \
     || fail "restored_data_digest_algorithm_mismatch"
   [[ "${restored_row_count}" == "${snapshot_row_count}" ]] \
@@ -551,7 +554,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
     || fail "restored_manifest_row_count_mismatch"
   [[ "${restored_table_count}" == "${table_count}" ]] \
     || fail "restored_snapshot_table_count_mismatch"
-  [[ "${restored_data_sha256}" == "${snapshot_data_sha256}" ]] \
+  [[ "${restored_data_sha256}" == "${snapshot_data_sha256}" && "${changed_tables}" == none ]] \
     || fail "restored_snapshot_data_mismatch"
 
   if [[ "${VERIFY_MIGRATIONS}" == "true" ]]; then

@@ -15,7 +15,7 @@ class ScheduledMysqlBackupPullTest {
     @TempDir Path temporaryDirectory;
 
     @ParameterizedTest
-    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics"})
+    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables"})
     void checksArchiveIntegrityForDownloadAndDeployment(String scenario) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isRegularFile(root.resolve("scripts/scheduled-mysql-backup.py"))) {
@@ -75,7 +75,38 @@ class ScheduledMysqlBackupPullTest {
             m.ROOT = PureWindowsPath('/opt/repoguard/backups/scheduled-mysql')
         elif scenario == 'posix-path':
             m.ROOT = PurePosixPath('/opt/repoguard/backups/scheduled-mysql')
-        if scenario == 'diagnostics':
+        if scenario == 'tables':
+            import os, subprocess
+            script = Path(sys.argv[1]).with_name('backup-data-digest.py')
+            manifest = destination.with_suffix('.manifest')
+            reference = destination.with_suffix('.json')
+            manifest.write_bytes(b'z_private\\t3\\na_empty\\t0\\nm_other\\t1\\n')
+            def dump(values, other='7'):
+                sections = []
+                for table, rows in [('z_private', values), ('m_other', [other]), ('a_empty', [])]:
+                    sections.append(f'LOCK TABLES `{table}` WRITE;')
+                    sections.extend(f'INSERT INTO `{table}` (`id`) VALUES ({x});' for x in rows)
+                    sections.append('UNLOCK TABLES;')
+                return ('\\n'.join(sections) + '\\n').encode()
+            def run(data, *args):
+                result = subprocess.run([sys.executable, '-B', str(script), '--manifest', str(manifest),
+                                         '--temporary-directory', str(destination.parent), *args],
+                                        input=data, capture_output=True, timeout=5,
+                                        env=dict(os.environ, BACKUP_ENCRYPTION_PASSWORD='X'*32))
+                assert result.returncode == 0 and not result.stderr and b'z_private' not in result.stdout
+                return result.stdout.strip().split()
+            sample = dump([1, 2, 2])
+            baseline = run(sample)
+            assert len(baseline) == 5 and run(sample, '--save-tables', str(reference)) == baseline
+            def compare(data):
+                return run(data, '--compare-tables', str(reference))
+            reordered = compare(dump([2, 2, 1]))
+            assert reordered[2:5] == baseline[2:] and reordered[5] == b'none'
+            for changed in (dump([1, 1, 2]), dump(['1.0', 2, 2])):
+                result = compare(changed)
+                assert result[2] != baseline[2] and result[3:5] == baseline[3:] and result[5] == b'3'
+            assert compare(dump([1, 3, 2], '8'))[5] == b'2,3'
+        elif scenario == 'diagnostics':
             import time
             destination.mkdir()
             m.ROOT = destination.resolve()
@@ -93,6 +124,11 @@ class ScheduledMysqlBackupPullTest {
             assert 'migration' not in inspect(stage='migration', migration='110 private_value')
             assert 'detail' not in inspect(stage='restore_ready', detail='private_value')
             assert 'stage' not in inspect()
+            mismatch = dict(stage='restore_digest', detail='restored_snapshot_data_mismatch')
+            assert inspect(**mismatch, tables='2,3')['tables'] == '2,3'
+            for invalid in ['private_value', '0', '1,', '1,' * 10 + '2', ['1']]:
+                assert 'tables' not in inspect(**mismatch, tables=invalid)
+            assert 'tables' not in inspect(stage='migration', tables='2')
             assert inspect(stage='migration', migration='110')['migration'] == '110'
             assert inspect(stage='restore_ready', detail='isolated_mysql_readiness_timeout')['detail'] == 'isolated_mysql_readiness_timeout'
         elif scenario == 'release':

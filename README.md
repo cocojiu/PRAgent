@@ -192,6 +192,8 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 - 升级会暂停旧定时器，在 `/opt/repoguard/backup-operations/release.*/previous/` 留存原单元，并在其 `archives/` 下用同文件系统硬链接保留轮换前的归档、摘要和验证记录。继续使用原密码。新快照恢复及迁移演练通过后才切换单元。留存文件不参与自动轮换，可能长期占用磁盘，需按保留策略单独核对。
 - 升级失败时脚本尝试恢复旧单元和定时器，保留新产生的归档和状态。看到 `legacy_timer_restored` 后仍需核对状态。遇到 `rollback_incomplete`、断电或强制终止时，请先人工核对原单元副本、当前链接及两个定时器，勿直接重试。
 - 若备份子进程失败，工作流和只读检查会在有记录时显示 `backup_stage`、`backup_detail` 和迁移版本 `backup_migration`。例如 `restore_ready` 表示等待隔离 MySQL 就绪，`migration` 表示执行迁移。仅输出白名单值。旧版的 `backup_command_failed` 无法追溯到具体阶段。
+- 恢复后数据摘要或总行数不一致时，`backup_tables` 最多列出前 10 个差异表序号。用同一快照的表清单核对，按表名的 ASCII 字节升序从 1 编号，包含空表。可在对应的隔离恢复库执行 `SELECT ROW_NUMBER() OVER (ORDER BY BINARY TABLE_NAME) AS table_no, TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY table_no`。若库结构已经变化，请勿用当前表序号推断旧记录。
+- 逐表比较复用全库校验的逐行摘要，忽略行顺序并保留重复行。完整 INSERT 文本不同也会触发差异，不能据此断定数据已损坏。临时目录会额外存放单表排序所需的摘要及表级结果，退出时随原临时目录清理。日志不输出表名、SQL、行值或摘要。
 - 演练中断可能留下缺少验证标记的加密文件和摘要。升级时仅在文件名和摘要匹配时为这类文件建立 `previous/unverified/` 硬链接，保留原文件，不计入已验证备份。原目录中的文件仍占用备份空间。缺少摘要、摘要不符或没有带验证标记的旧归档均会阻止升级。
 
 #### 手工配置与发布检查
