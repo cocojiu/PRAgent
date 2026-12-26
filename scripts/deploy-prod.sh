@@ -352,10 +352,10 @@ rabbitmq_config_requires_restart() {
 }
 
 record_rabbitmq_config_digest() {
-  mkdir -p "$DEPLOY_STATE_DIR"
+  mkdir -p "$DEPLOY_STATE_DIR" || return 1
   digest_file="$DEPLOY_STATE_DIR/rabbitmq.conf.sha256"
   digest_tmp="${digest_file}.tmp.$$"
-  rabbitmq_config_digest > "$digest_tmp"
+  rabbitmq_config_digest > "$digest_tmp" || return 1
   mv "$digest_tmp" "$digest_file"
 }
 
@@ -857,7 +857,7 @@ restore_deployment_assets() {
   fi
   if [ ! -d "$DEPLOY_ASSET_BACKUP_DIR" ]; then
     echo "Deployment asset backup is unavailable: $DEPLOY_ASSET_BACKUP_DIR" >&2
-    return 0
+    return 1
   fi
 
   compose_directory="$(dirname "$COMPOSE_FILE")"
@@ -872,14 +872,14 @@ restore_deployment_assets() {
     backup_path="${DEPLOY_ASSET_BACKUP_DIR}/${relative_path}"
     target_path="${compose_directory}/${relative_path}"
     if [ -f "$backup_path" ]; then
-      mkdir -p "$(dirname "$target_path")"
-      cp -p "$backup_path" "$target_path"
+      mkdir -p "$(dirname "$target_path")" || return 1
+      cp -p "$backup_path" "$target_path" || return 1
       restored_assets=true
     fi
   done
   if [ -f "$DEPLOY_ASSET_BACKUP_DIR/docker-compose.prod.yml" ]; then
     if [ "$restore_compose_file" = "true" ]; then
-      cp -p "$DEPLOY_ASSET_BACKUP_DIR/docker-compose.prod.yml" "$COMPOSE_FILE"
+      cp -p "$DEPLOY_ASSET_BACKUP_DIR/docker-compose.prod.yml" "$COMPOSE_FILE" || return 1
       restored_assets=true
     else
       echo "Keeping the validated candidate Compose model for backward-compatible image rollback." >&2
@@ -927,25 +927,30 @@ rollback_deployment() {
   # Keep the validated candidate Compose model. It pins configtree import and
   # secret mounts explicitly, allowing a previous application image to start
   # after the one-way inline-secret migration.
-  restore_deployment_assets false
   rollback_healthy=true
-  compose up -d --no-deps mysql
+  assets_restored=true
+  restore_deployment_assets false || assets_restored=false
+  if [ "$assets_restored" != "true" ]; then rollback_healthy=false; fi
+  compose up -d --no-deps mysql || rollback_healthy=false
   # Bind-file contents are not part of Compose's service hash. A forced broker
   # recreation is required to reload the restored consumer_timeout.
-  compose up -d --no-deps --force-recreate rabbitmq
+  broker_recreated=true
+  compose up -d --no-deps --force-recreate rabbitmq || broker_recreated=false
   if ! wait_service_health mysql "$INFRASTRUCTURE_HEALTH_ATTEMPTS"; then
     rollback_healthy=false
   fi
-  if wait_service_health rabbitmq "$INFRASTRUCTURE_HEALTH_ATTEMPTS"; then
-    record_rabbitmq_config_digest
-  else
+  # A healthy old container cannot confirm that the restored bind mount was reloaded.
+  if [ "$assets_restored" != "true" ] || [ "$broker_recreated" != "true" ] ||
+      ! wait_service_health rabbitmq "$INFRASTRUCTURE_HEALTH_ATTEMPTS" ||
+      ! record_rabbitmq_config_digest; then
     rollback_healthy=false
-    invalidate_rabbitmq_config_digest
-    echo "RabbitMQ rollback is unhealthy; the next deployment will force another recreation." >&2
+    invalidate_rabbitmq_config_digest || echo "WARNING: RabbitMQ digest invalidation failed." >&2
+    echo "RabbitMQ rollback could not be confirmed. Verify the broker configuration before retrying." >&2
   fi
 
   if [ -z "${previous_backend_image:-}" ]; then
     compose ps >&2
+    echo "rollback_result=incomplete reason=no_previous_backend" >&2
     echo "No previous backend image was running; infrastructure rollback attempt finished." >&2
     exit "$status"
   fi
@@ -954,14 +959,14 @@ rollback_deployment() {
   export BACKEND_IMAGE
   restore_previous_review_topology
   if has_compose_service backend-worker; then
-    compose stop backend-worker >/dev/null 2>&1 || true
+    compose stop backend-worker >/dev/null 2>&1 || rollback_healthy=false
   fi
-  compose up -d --no-deps backend
+  compose up -d --no-deps backend || rollback_healthy=false
   if ! wait_backend_health 45; then
     rollback_healthy=false
   fi
   if has_compose_service backend-worker; then
-    compose up -d --no-deps backend-worker
+    compose up -d --no-deps backend-worker || rollback_healthy=false
     if ! wait_service_health backend-worker "$BACKEND_WORKER_HEALTH_ATTEMPTS"; then
       rollback_healthy=false
     fi
@@ -978,8 +983,10 @@ rollback_deployment() {
   fi
   compose ps >&2
   if [ "$rollback_healthy" = "true" ]; then
+    echo "rollback_result=healthy" >&2
     echo "Rollback restored a healthy previous release; deployment remains failed with status $status." >&2
   else
+    echo "rollback_result=incomplete" >&2
     echo "Rollback attempt finished without restoring full health; deployment remains failed with status $status." >&2
   fi
   exit "$status"
