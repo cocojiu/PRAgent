@@ -10,12 +10,15 @@ MIGRATION_DIR="${MIGRATION_DIR:-}"
 VERIFY_MEMORY_MB="${VERIFY_MEMORY_MB:-384}"
 VERIFY_CPU_LIMIT="${VERIFY_CPU_LIMIT:-0.50}"
 
+failure_stage=preflight
+failure_detail=""
 backup_partial=""
 temporary_dir=""
 verify_container=""
 verify_volume=""
 
 fail() {
+  failure_detail="$1"
   echo "ERROR=$1" >&2
   exit 1
 }
@@ -53,6 +56,12 @@ cleanup() {
   fi
 
   unset BACKUP_ENCRYPTION_PASSWORD
+  if (( exit_code != 0 )); then
+    printf 'FAILED_STAGE=%s\nFAILED_DETAIL=%s\n' "$failure_stage" "$failure_detail"
+    if [[ "$failure_stage" == migration ]]; then
+      printf 'FAILED_MIGRATION=%s\n' "$migration_version"
+    fi
+  fi
   return "${exit_code}"
 }
 trap cleanup EXIT
@@ -247,6 +256,7 @@ EXECUTE row_manifest_statement;
 DEALLOCATE PREPARE row_manifest_statement;
 SQL
 
+failure_stage=source
 temporary_dir="$(mktemp -d /tmp/repoguard-mysql-backup.XXXXXX)"
 source_manifest_file="${temporary_dir}/source.manifest"
 restored_manifest_file="${temporary_dir}/restored.manifest"
@@ -291,6 +301,7 @@ source_table_names_sha256="$(
 )"
 table_count="${source_table_count}"
 
+failure_stage=capacity
 available_kb="$(df -Pk "${BACKUP_ROOT}" | awk 'NR == 2 { print $4 }')"
 case "${available_kb}" in
   *[!0-9]* | "")
@@ -310,6 +321,7 @@ checksum_path="${backup_path}.sha256"
 [[ ! -e "${backup_path}" && ! -e "${checksum_path}" ]] \
   || fail "backup_path_already_exists"
 
+failure_stage=dump
 dump_database "${MYSQL_CONTAINER}" "${database_name}" \
   | gzip -9 \
   | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -md sha256 \
@@ -321,6 +333,7 @@ chmod 0600 -- "${backup_partial}"
 mv -- "${backup_partial}" "${backup_path}"
 backup_partial=""
 
+failure_stage=archive
 backup_sha256="$(sha256sum "${backup_path}" | cut -d ' ' -f 1)"
 printf '%s  %s\n' "${backup_sha256}" "${backup_name}" >"${checksum_path}"
 chmod 0600 -- "${checksum_path}"
@@ -355,6 +368,7 @@ migration_rehearsal_count=0
 migration_rehearsal_seconds=0
 if [[ "${VERIFY_RESTORE}" == "true" ]]; then
   # Read the encrypted snapshot, not the live database's earlier row counts.
+  failure_stage=snapshot_digest
   snapshot_fingerprint="$(
     openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
       -pass env:BACKUP_ENCRYPTION_PASSWORD -in "${backup_path}" \
@@ -372,6 +386,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
       && "${snapshot_table_count}" == "${source_table_count}" ]] \
     || fail "backup_snapshot_identity_mismatch"
 
+  failure_stage=restore_capacity
   mem_available_kb="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
   case "${mem_available_kb}" in
     *[!0-9]* | "")
@@ -383,6 +398,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
     fail "insufficient_memory_for_isolated_restore"
   fi
 
+  failure_stage=restore_start
   mysql_image="$(docker inspect --format '{{.Config.Image}}' "${MYSQL_CONTAINER}")"
   verify_suffix="$(date -u +'%Y%m%d%H%M%S')-$$"
   verify_container="repoguard-mysql-restore-${verify_suffix}"
@@ -408,6 +424,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
     --performance-schema=OFF >/dev/null
   unset verify_password
 
+  failure_stage=restore_ready
   restore_ready="false"
   for _ in $(seq 1 90); do
     verify_state="$(docker inspect --format '{{.State.Status}}' "${verify_container}")"
@@ -436,6 +453,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
   done
   [[ "${restore_ready}" == "true" ]] || fail "isolated_mysql_readiness_timeout"
 
+  failure_stage=restore_import
   openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
     -pass env:BACKUP_ENCRYPTION_PASSWORD \
     -in "${backup_path}" \
@@ -450,6 +468,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
          fi
          MYSQL_PWD="$mysql_root_password" exec mysql --user=root --binary-mode=1'
 
+  failure_stage=restore_manifest
   mysql_query "${verify_container}" "${database_name}" "${MANIFEST_SQL}" >"${restored_manifest_file}"
   exact_row_count="$(awk -F '\t' '{ total += $2 } END { print total + 0 }' "${restored_manifest_file}")"
   table_count="$(mysql_query "${verify_container}" "${database_name}" "
@@ -474,6 +493,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
     || fail "restored_table_names_mismatch"
 
   : >"${table_check_log}"
+  failure_stage=restore_tables
   checked_table_count=0
   if (( table_count > 0 )); then
     while IFS=$'\t' read -r table_name _; do
@@ -515,6 +535,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
   fi
 
   # Exclude source binlog coordinates; the isolated server need not enable binlogs.
+  failure_stage=restore_digest
   restored_fingerprint="$(
     dump_database "${verify_container}" "${database_name}" false \
       | python3 "${data_digest_script}" --manifest "${restored_manifest_file}" \
@@ -534,6 +555,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
     || fail "restored_snapshot_data_mismatch"
 
   if [[ "${VERIFY_MIGRATIONS}" == "true" ]]; then
+    failure_stage=schema
     migration_rehearsal_from="$(mysql_query "${verify_container}" "${database_name}" \
       "SELECT COALESCE(MAX(CAST(version AS UNSIGNED)), 0) FROM flyway_schema_history WHERE success = 1;")"
     [[ "${migration_rehearsal_from}" =~ ^[0-9]+$ ]] || fail "invalid_restored_flyway_version"
@@ -546,6 +568,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
       if (( migration_version <= migration_rehearsal_from )); then
         continue
       fi
+      failure_stage=migration
       docker exec -i "${verify_container}" sh -lc '
         if [ -n "${MYSQL_ROOT_PASSWORD:-}" ]; then
           mysql_root_password="$MYSQL_ROOT_PASSWORD"
@@ -563,6 +586,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
     migration_rehearsal="true"
   fi
 
+  failure_stage=restore_cleanup
   docker rm -f "${verify_container}" >/dev/null
   verify_container=""
   docker volume rm "${verify_volume}" >/dev/null
@@ -570,6 +594,7 @@ if [[ "${VERIFY_RESTORE}" == "true" ]]; then
   restore_verified="true"
 fi
 
+failure_stage=summary
 backup_bytes="$(wc -c <"${backup_path}" | awk '{ print $1 }')"
 key_fingerprint="$(printf '%s' "${BACKUP_ENCRYPTION_PASSWORD}" | sha256sum | cut -d ' ' -f 1)"
 

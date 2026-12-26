@@ -131,12 +131,28 @@ if [[ "$operation" == upgrade-legacy ]]; then
     # Rotation unlinks files. Pin each original triplet before the first managed backup.
     (
         flock -n 8 || fail legacy_backup_busy
+        verified=0
         for archive in "$snapshots"/*.sql.gz.enc; do
-            for file in "$archive"{,.sha256,.verified.json}; do
+            for file in "$archive"{,.sha256}; do
                 [[ -f "$file" && ! -L "$file" ]] || fail incomplete_legacy_archive
-                ln -- "$file" "$previous/archives/"
             done
+            marker="$archive.verified.json"
+            if [[ ! -e "$marker" && ! -L "$marker" ]]; then
+                # A failed rehearsal can leave an encrypted pair. Never promote it to a verified snapshot.
+                name=$(basename -- "$archive")
+                [[ "$name" =~ ^repoguard-[0-9]{8}T[0-9]{6}Z\.sql\.gz\.enc$ ]] || fail unsafe_legacy_archive
+                digest=$(sha256sum -- "$archive")
+                [[ "$(cat -- "$archive.sha256")" == "${digest%% *}  $name" ]] || fail legacy_checksum_mismatch
+                install -d -m 0700 "$previous/unverified"
+                ln -- "$archive" "$archive.sha256" "$previous/unverified/"
+                echo backup_operations=unverified_pair_preserved
+                continue
+            fi
+            [[ -f "$marker" && ! -L "$marker" ]] || fail incomplete_legacy_archive
+            ln -- "$archive" "$archive.sha256" "$marker" "$previous/archives/"
+            verified=$((verified + 1))
         done
+        (( verified > 0 )) || fail no_verified_legacy_archive
     ) 8<"$snapshots/.schedule.lock"
 fi
 

@@ -101,6 +101,41 @@ def rehearsal_version(fields):
     return target
 
 
+FAILURE_STAGES = frozenset("""
+    preflight source capacity dump archive snapshot_digest restore_capacity restore_start restore_ready
+    restore_import restore_manifest restore_tables restore_digest schema migration restore_cleanup summary
+""".split())
+FAILURE_DETAILS = frozenset("""
+    mysql_container_not_found mysql_container_not_running mysql_container_not_healthy
+    invalid_source_statistics non_transactional_tables_present invalid_available_disk_space
+    insufficient_backup_disk_space backup_path_already_exists encrypted_backup_is_empty
+    encrypted_backup_checksum_failed encrypted_backup_stream_validation_failed
+    backup_snapshot_data_digest_failed invalid_backup_snapshot_data_digest backup_snapshot_identity_mismatch
+    invalid_available_memory insufficient_memory_for_isolated_restore isolated_mysql_exited_before_ready
+    isolated_mysql_readiness_timeout invalid_restored_table_count restored_table_count_mismatch
+    restored_table_names_mismatch unsupported_restored_table_name isolated_table_check_command_failed
+    isolated_table_check_count_mismatch isolated_table_check_failed restored_data_digest_failed
+    restored_data_digest_algorithm_mismatch restored_snapshot_row_count_mismatch restored_manifest_row_count_mismatch
+    restored_snapshot_table_count_mismatch restored_snapshot_data_mismatch invalid_restored_flyway_version
+    invalid_migration_filename migration_directory_not_found
+""".split())
+
+
+def failure_diagnostics(fields):
+    """Use the same allowlist for child output and untrusted records read by inspect-host."""
+    stage = fields.get('stage')
+    if not isinstance(stage, str) or stage not in FAILURE_STAGES:
+        return {}
+    result = {'stage': stage}
+    detail = fields.get('detail')
+    if isinstance(detail, str) and detail in FAILURE_DETAILS:
+        result['detail'] = detail
+    migration = fields.get('migration')
+    if stage == 'migration' and isinstance(migration, str) and re.fullmatch('[1-9][0-9]{0,8}', migration):
+        result['migration'] = migration
+    return result
+
+
 def run_backup():
     import fcntl  # Server operation is Linux-only; pull works on Windows too.
     os.umask(0o077)
@@ -151,6 +186,13 @@ def run_backup():
             finally:
                 del password
             if process.returncode:
+                fields = dict(line.split('=', 1) for line in output[-1024:].decode('ascii', 'replace').splitlines()
+                              if line.startswith('FAILED_') and '=' in line)
+                diagnostics = failure_diagnostics({key: fields.get('FAILED_' + key.upper())
+                                                   for key in ('stage', 'detail', 'migration')})
+                state.update(diagnostics)
+                for key, value in diagnostics.items():
+                    print('backup_%s=%s' % (key, value), file=sys.stderr)
                 raise ValueError('backup_command_failed')
             fields = dict(line.split('=', 1) for line in output.decode('utf-8').splitlines() if '=' in line)
             current = Path(fields.get('BACKUP_PATH', ''))
@@ -353,6 +395,8 @@ def backup_status(max_age_hours=30):
                        'unsafe_verification_marker', 'unsafe_archive_path', 'invalid_archive_checksum',
                        'archive_checksum_mismatch'}
             result.update(status='FAILED', reason=state.get('reason') if state.get('reason') in reasons else 'unspecified_failure')
+            if result['reason'] == 'backup_command_failed':
+                result.update(failure_diagnostics(state))
             return result, 2
         archive = state.get('archive')
         if (not isinstance(archive, dict) or not isinstance(archive.get('name'), str)
@@ -465,7 +509,8 @@ def inspect_host(schema):
         healthy = healthy and state == 'enabled_active'
     record, code, verdict = inspect_record()
     print('backup_record=' + record['status'])
-    for key in ('startedAtUnix', 'finishedAtUnix', 'ageSeconds', 'retained', 'rehearsedSchema', 'reason'):
+    for key in ('startedAtUnix', 'finishedAtUnix', 'ageSeconds', 'retained', 'rehearsedSchema', 'reason',
+                'stage', 'detail', 'migration'):
         if key in record:
             print('backup_%s=%s' % (key, record[key]))
     print('backup_rehearsal=' + ('verified' if record['restoreVerified'] else 'unconfirmed'))

@@ -15,7 +15,7 @@ class ScheduledMysqlBackupPullTest {
     @TempDir Path temporaryDirectory;
 
     @ParameterizedTest
-    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release"})
+    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics"})
     void checksArchiveIntegrityForDownloadAndDeployment(String scenario) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isRegularFile(root.resolve("scripts/scheduled-mysql-backup.py"))) {
@@ -75,7 +75,27 @@ class ScheduledMysqlBackupPullTest {
             m.ROOT = PureWindowsPath('/opt/repoguard/backups/scheduled-mysql')
         elif scenario == 'posix-path':
             m.ROOT = PurePosixPath('/opt/repoguard/backups/scheduled-mysql')
-        if scenario == 'release':
+        if scenario == 'diagnostics':
+            import time
+            destination.mkdir()
+            m.ROOT = destination.resolve()
+            now = int(time.time())
+            state = dict(scope='mysql-logical-snapshot', state='failed', startedAtUnix=now-10,
+                         finishedAtUnix=now, reason='backup_command_failed')
+            def inspect(**fields):
+                m.atomic_json(m.ROOT / 'status.json', {**state, **fields})
+                record, code = m.backup_status()
+                assert code == 2 and record['status'] == 'FAILED' and not record['restoreVerified']
+                assert 'private_value' not in json.dumps(record)
+                return record
+            assert 'stage' not in inspect(stage='private_value')
+            assert 'stage' not in inspect(stage=['migration'])
+            assert 'migration' not in inspect(stage='migration', migration='110 private_value')
+            assert 'detail' not in inspect(stage='restore_ready', detail='private_value')
+            assert 'stage' not in inspect()
+            assert inspect(stage='migration', migration='110')['migration'] == '110'
+            assert inspect(stage='restore_ready', detail='isolated_mysql_readiness_timeout')['detail'] == 'isolated_mysql_readiness_timeout'
+        elif scenario == 'release':
             import time
             fields = dict(RESTORE_VERIFIED='true', MIGRATION_REHEARSAL='true',
                           MIGRATION_REHEARSAL_FROM='109', MIGRATION_REHEARSAL_TO='110', MIGRATION_REHEARSAL_COUNT='1')
