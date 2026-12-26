@@ -148,6 +148,17 @@ class TenantBackgroundJobSchedulerTest {
 
         assertThat(withoutCheckRun).isNotNull();
         assertThat(withoutWorkflow).isNotNull();
+        when(tenantRunner.runForEachActiveTenant(anyString(), any(Runnable.class))).thenAnswer(invocation -> {
+            invocation.getArgument(1, Runnable.class).run();
+            return new TenantScheduledTaskRunner.TenantRunSummary(1, 1, 0, 0);
+        });
+        withoutCheckRun.recoverGithubCheckRuns();
+        org.mockito.Mockito.verifyNoInteractions(tenantRunner);
+        withoutWorkflow.recoverGithubCheckRuns();
+        withoutWorkflow.recoverReviewTasks();
+        verify(githubCheckRuns).recover();
+        verify(reviewRecovery).recoverStuckTasks();
+        org.mockito.Mockito.verifyNoInteractions(reviewWorkflow, suppressions);
     }
 
     @Test

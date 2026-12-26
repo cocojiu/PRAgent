@@ -76,18 +76,12 @@ public class TenantBackgroundJobScheduler {
     }
 
     public TenantBackgroundJobScheduler(
-        TenantScheduledTaskRunner tenantRunner,
-        DashboardDailySnapshotRecoveryWorker dashboardSnapshots,
-        ReviewTaskRecoveryCompensator reviewRecovery,
-        ReviewAttemptRetentionWorker reviewAttemptRetention,
-        OperationalDataRetentionWorker operationalRetention,
-        GithubCommentPublicationBatchRecoveryWorker githubCommentRecovery,
-        NotificationEventPublishCompensator notificationPublish,
-        NotificationDeliveryRecoveryCompensator notificationDelivery,
-        ReviewTaskPublishCompensator reviewPublish,
-        SecretReEncryptionJobWorker secretReEncryption,
-        ReviewQualityBaselineRecoveryWorker qualityBaseline,
-        GithubCheckRunRecoveryWorker githubCheckRunRecovery,
+        TenantScheduledTaskRunner tenantRunner, DashboardDailySnapshotRecoveryWorker dashboardSnapshots,
+        ReviewTaskRecoveryCompensator reviewRecovery, ReviewAttemptRetentionWorker reviewAttemptRetention,
+        OperationalDataRetentionWorker operationalRetention, GithubCommentPublicationBatchRecoveryWorker githubCommentRecovery,
+        NotificationEventPublishCompensator notificationPublish, NotificationDeliveryRecoveryCompensator notificationDelivery,
+        ReviewTaskPublishCompensator reviewPublish, SecretReEncryptionJobWorker secretReEncryption,
+        ReviewQualityBaselineRecoveryWorker qualityBaseline, GithubCheckRunRecoveryWorker githubCheckRunRecovery,
         ReviewWorkflowService reviewWorkflow
     ) {
         this(
@@ -98,43 +92,32 @@ public class TenantBackgroundJobScheduler {
     }
 
     public TenantBackgroundJobScheduler(
-        TenantScheduledTaskRunner tenantRunner,
-        DashboardDailySnapshotRecoveryWorker dashboardSnapshots,
-        ReviewTaskRecoveryCompensator reviewRecovery,
-        ReviewAttemptRetentionWorker reviewAttemptRetention,
-        OperationalDataRetentionWorker operationalRetention,
-        GithubCommentPublicationBatchRecoveryWorker githubCommentRecovery,
-        NotificationEventPublishCompensator notificationPublish,
-        NotificationDeliveryRecoveryCompensator notificationDelivery,
-        ReviewTaskPublishCompensator reviewPublish,
-        SecretReEncryptionJobWorker secretReEncryption,
+        TenantScheduledTaskRunner tenantRunner, DashboardDailySnapshotRecoveryWorker dashboardSnapshots,
+        ReviewTaskRecoveryCompensator reviewRecovery, ReviewAttemptRetentionWorker reviewAttemptRetention,
+        OperationalDataRetentionWorker operationalRetention, GithubCommentPublicationBatchRecoveryWorker githubCommentRecovery,
+        NotificationEventPublishCompensator notificationPublish, NotificationDeliveryRecoveryCompensator notificationDelivery,
+        ReviewTaskPublishCompensator reviewPublish, SecretReEncryptionJobWorker secretReEncryption,
         ReviewQualityBaselineRecoveryWorker qualityBaseline
     ) {
         this(
             tenantRunner, dashboardSnapshots, reviewRecovery, reviewAttemptRetention, operationalRetention,
             githubCommentRecovery, notificationPublish, notificationDelivery, reviewPublish,
-            secretReEncryption, qualityBaseline, null, Optional.empty(), null
+            secretReEncryption, qualityBaseline, null
         );
     }
 
     public TenantBackgroundJobScheduler(
-        TenantScheduledTaskRunner tenantRunner,
-        DashboardDailySnapshotRecoveryWorker dashboardSnapshots,
-        ReviewTaskRecoveryCompensator reviewRecovery,
-        ReviewAttemptRetentionWorker reviewAttemptRetention,
-        OperationalDataRetentionWorker operationalRetention,
-        GithubCommentPublicationBatchRecoveryWorker githubCommentRecovery,
-        NotificationEventPublishCompensator notificationPublish,
-        NotificationDeliveryRecoveryCompensator notificationDelivery,
-        ReviewTaskPublishCompensator reviewPublish,
-        SecretReEncryptionJobWorker secretReEncryption,
-        ReviewQualityBaselineRecoveryWorker qualityBaseline,
-        GithubCheckRunRecoveryWorker githubCheckRunRecovery
+        TenantScheduledTaskRunner tenantRunner, DashboardDailySnapshotRecoveryWorker dashboardSnapshots,
+        ReviewTaskRecoveryCompensator reviewRecovery, ReviewAttemptRetentionWorker reviewAttemptRetention,
+        OperationalDataRetentionWorker operationalRetention, GithubCommentPublicationBatchRecoveryWorker githubCommentRecovery,
+        NotificationEventPublishCompensator notificationPublish, NotificationDeliveryRecoveryCompensator notificationDelivery,
+        ReviewTaskPublishCompensator reviewPublish, SecretReEncryptionJobWorker secretReEncryption,
+        ReviewQualityBaselineRecoveryWorker qualityBaseline, GithubCheckRunRecoveryWorker githubCheckRunRecovery
     ) {
         this(
             tenantRunner, dashboardSnapshots, reviewRecovery, reviewAttemptRetention, operationalRetention,
             githubCommentRecovery, notificationPublish, notificationDelivery, reviewPublish,
-            secretReEncryption, qualityBaseline, githubCheckRunRecovery, Optional.empty(), null
+            secretReEncryption, qualityBaseline, githubCheckRunRecovery, null
         );
     }
 
