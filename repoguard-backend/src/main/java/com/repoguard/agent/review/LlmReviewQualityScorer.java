@@ -87,14 +87,16 @@ class LlmReviewQualityScorer {
         boolean verificationPending = verificationCandidate && lineCheck.validAddedLine() && schemaComplete;
         boolean lowObservation = !verificationCandidate && "LOW".equalsIgnoreCase(finding.severity()) && lineCheck.validAddedLine();
         boolean weakAnchor = lowObservation && schemaComplete && lacksAnchorEvidence(finding, addedLines);
-        boolean precheckRejected = !verificationPending && (verificationCandidate || lowObservation && (!schemaComplete || weakAnchor));
+        boolean styleOnly = lowObservation && "STYLE".equalsIgnoreCase(finding.reviewDimension())
+            && "FORMATTING".equalsIgnoreCase(finding.issueType());
+        boolean precheckRejected = styleOnly || !verificationPending && (verificationCandidate || lowObservation && (!schemaComplete || weakAnchor));
         String enforcementMode = verificationPending
             ? EnforcementMode.COMMENT.name()
             : EnforcementMode.OBSERVE.name();
         String policyReason = verificationPending
             ? "llm_candidate_requires_adversarial_verification"
             : precheckRejected
-                ? "llm_candidate_precheck_rejected:" + (weakAnchor ? "weak_anchor"
+                ? "llm_candidate_precheck_rejected:" + (styleOnly ? "style_only" : weakAnchor ? "weak_anchor"
                     : lineCheck.validAddedLine() ? "schema_incomplete" : lineCheck.reason())
                 : "llm_observation_only";
         if (!lineCheck.validAddedLine()) {
@@ -226,7 +228,7 @@ class LlmReviewQualityScorer {
     }
 
     private static String normalizePath(String path) {
-        return path == null ? "" : path.trim().replace('\\', '/');
+        return path == null ? "" : path.replace('\\', '/');
     }
 
     private record LineCheck(boolean validAddedLine, String reason) {
