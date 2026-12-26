@@ -90,7 +90,60 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         checked(List.of("sudo", "-n", "systemctl", "daemon-reload"));
     }
 
+    private static void verifyImmutableVersions() throws Exception {
+        Path aws = temporary.resolve("aws");
+        Files.writeString(aws, """
+            #!/usr/bin/env python3
+            import sys, os, json, base64, hashlib
+            args = sys.argv
+            get = lambda key: args[args.index(key) + 1]
+            bucket = get('--bucket')
+            version = bucket + '+/='
+            mode = os.environ['FIXTURE'] if bucket == 'replica' else 'ok'
+            if 'get-object-lock-configuration' in args:
+                print(json.dumps(dict(ObjectLockConfiguration=dict(ObjectLockEnabled='Enabled'))))
+            elif 'put-object' in args:
+                print(json.dumps(dict(VersionId='null' if mode == 'missing' else version)))
+            elif 'head-object' in args:
+                assert '--version-id=' + version in args
+                digest = hashlib.sha256(b'test')
+                print(json.dumps(dict(VersionId='other' if mode == 'wrong' else version,
+                    ObjectLockRetainUntilDate='2099-01-01T00:00:00Z', ObjectLockMode='COMPLIANCE',
+                    ContentLength=4, ServerSideEncryption='aws:kms',
+                    SSEKMSKeyId='arn:aws:kms:us-east-1:123456789012:key/' + bucket,
+                    ChecksumSHA256=base64.b64encode(digest.digest()).decode(),
+                    Metadata={'repoguard-source-sha256':digest.hexdigest()})))
+            else:
+                sys.exit(1)
+            """);
+        Files.setPosixFilePermissions(aws, PosixFilePermissions.fromString("rwx------"));
+        Path data = temporary.resolve("repoguard-20261227T010000Z.sql.gz.enc");
+        Files.writeString(data, "test");
+        String hash = checked(List.of("sha256sum", data.toString())).split(" ")[0];
+        String kms = "arn:aws:kms:us-east-1:123456789012:key/";
+        for (String mode : List.of("ok", "missing", "wrong")) {
+            Result result = command(List.of("bash", repository.resolve("scripts/upload-immutable-backup-object.sh").toString(),
+                data.toString(), "repoguard/mysql/2026/12/27/" + data.getFileName(), hash), null, Map.of(
+                    "PATH", temporary + ":/usr/bin:/bin", "FIXTURE", mode,
+                    "REPOGUARD_BACKUP_REGION", "us-east-1", "REPOGUARD_BACKUP_REPLICA_REGION", "us-east-1",
+                    "REPOGUARD_BACKUP_BUCKET", "primary", "REPOGUARD_BACKUP_REPLICA_BUCKET", "replica",
+                    "REPOGUARD_BACKUP_KMS_KEY_ID", kms + "primary", "REPOGUARD_BACKUP_REPLICA_KMS_KEY_ID", kms + "replica"),
+                Duration.ofSeconds(20));
+            String output = new String(result.output(), StandardCharsets.UTF_8);
+            if (mode.equals("ok")) {
+                assertThat(result.exit()).as(output).isZero();
+                assertThat(output).contains("PRIMARY_OBJECT_VERSION_BASE64=cHJpbWFyeSsvPQ==",
+                    "REPLICA_OBJECT_VERSION_BASE64=cmVwbGljYSsvPQ==", "IMMUTABLE_REPLICATION_VERIFIED=true");
+            } else {
+                assertThat(result.exit()).isNotZero();
+                assertThat(output).doesNotContain("IMMUTABLE_REPLICATION_VERIFIED=true")
+                    .contains(mode.equals("missing") ? "replica_upload_version_missing" : "replica_immutable_object_verification_failed");
+            }
+        }
+    }
+
     @Test void verifiesRealTimerEncryptedRestoreRetentionAndInterruptedStatus() throws Exception {
+        verifyImmutableVersions();
         assertThat(property("MemoryMax")).isEqualTo("201326592");
         assertThat(property("TasksMax")).isEqualTo("32");
         assertThat(property("ProtectSystem")).isEqualTo("strict");

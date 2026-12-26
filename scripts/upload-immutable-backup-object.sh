@@ -77,10 +77,16 @@ upload_and_verify() {
     --output json >"${output_file}" \
     || fail "${label}_upload_failed"
 
+  local version_id
+  version_id="$(jq -ser 'select(length == 1) | .[0].VersionId | strings
+    | select(length > 0 and utf8bytelength <= 1024 and . != "null" and (test("[[:cntrl:]]") | not))' "${output_file}")" \
+    || fail "${label}_upload_version_missing"
+
   local head
   head="$(aws_for_target "${region}" "${endpoint}" s3api head-object \
     --bucket "${bucket}" \
     --key "${object_key}" \
+    --version-id="${version_id}" \
     --checksum-mode ENABLED \
     --output json)" || fail "${label}_head_verification_failed"
 
@@ -97,11 +103,13 @@ upload_and_verify() {
     || fail "${label}_retention_period_too_short"
 
   jq -e \
+    --arg version "${version_id}" \
     --arg checksum "${checksum_base64}" \
     --arg sha256 "${expected_sha256}" \
     --arg kms "${kms_key_id}" \
     --argjson bytes "${source_bytes}" \
-    '.ContentLength == $bytes
+    '.VersionId == $version
+      and .ContentLength == $bytes
       and .ServerSideEncryption == "aws:kms"
       and .SSEKMSKeyId == $kms
       and .ChecksumSHA256 == $checksum
@@ -111,6 +119,7 @@ upload_and_verify() {
     || fail "${label}_immutable_object_verification_failed"
 
   printf '%s_OBJECT_URI=s3://%s/%s\n' "${label^^}" "${bucket}" "${object_key}"
+  printf '%s_OBJECT_VERSION_BASE64=%s\n' "${label^^}" "$(printf '%s' "${version_id}" | base64 | tr -d '\r\n')"
   printf '%s_OBJECT_VERIFIED=true\n' "${label^^}"
 }
 
