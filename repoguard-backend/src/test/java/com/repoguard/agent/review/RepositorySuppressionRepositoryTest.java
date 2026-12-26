@@ -64,6 +64,7 @@ class RepositorySuppressionRepositoryTest {
         assertThat(repository.activeFor(7L, "octocat", "repo")).hasSize(150);
         org.mockito.Mockito.verify(jdbcTemplate).query(
             org.mockito.ArgumentMatchers.argThat((String sql) -> !sql.toLowerCase().contains("limit")
+                && sql.contains("tenant_id = ? and organization = ? and repository = ?")
                 && sql.contains("expires_at > utc_timestamp(6)")),
             any(RowMapper.class), eq(7L), eq("octocat"), eq("repo"));
         assertThat(repository.transition(7L, 9L, "PROPOSED", "ACTIVE", "alice", "approve")).isNull();

@@ -118,8 +118,12 @@ class ProductionRuntimeContextIntegrationTest {
                     select count(*) from review_repository_suppression_audit
                      where tenant_id = 1 and suppression_id = ? and action = 'ACTIVE'
                     """, Integer.class, id)).isEqualTo(1);
+                String upperRepo = repo.toUpperCase(java.util.Locale.ROOT);
+                assertThat(store.activeFor(1, "FIXTURE", upperRepo)).hasSize(1);
+                assertThat(store.list(1, "FIXTURE", upperRepo, 10)).hasSize(1);
+                assertThat(store.activeFor(2, "FIXTURE", upperRepo)).isEmpty();
                 tx.executeWithoutResult(status -> {
-                    store.incrementHits(1, "fixture", repo, Set.of(id));
+                    store.incrementHits(1, "FIXTURE", upperRepo, Set.of(id));
                     assertThat(store.find(1, id).hitCount()).isEqualTo(1);
                     status.setRollbackOnly();
                 });

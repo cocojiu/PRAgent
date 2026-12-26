@@ -82,7 +82,7 @@ public class RepositorySuppressionRepository {
             select id, tenant_id, organization, repository, rule_id, file_glob, symbol, reason, status,
                    operator, expires_at, preview_hit_count, hit_count, last_hit_at, created_at, updated_at
               from review_repository_suppression
-             where tenant_id = ? and lower(organization) = lower(?) and lower(repository) = lower(?)
+             where tenant_id = ? and organization = ? and repository = ?
              order by created_at desc, id desc
              limit ?
             """, this::map, tenantId, organization, repository, Math.max(1, Math.min(100, limit)));
@@ -93,7 +93,7 @@ public class RepositorySuppressionRepository {
             select id, tenant_id, organization, repository, rule_id, file_glob, symbol, reason, status,
                    operator, expires_at, preview_hit_count, hit_count, last_hit_at, created_at, updated_at
               from review_repository_suppression
-             where tenant_id = ? and lower(organization) = lower(?) and lower(repository) = lower(?)
+             where tenant_id = ? and organization = ? and repository = ?
                and status = 'ACTIVE' and expires_at > utc_timestamp(6)
              order by id asc
             """, this::map, tenantId, organization, repository);
@@ -151,7 +151,7 @@ public class RepositorySuppressionRepository {
                 update review_repository_suppression
                    set hit_count = hit_count + 1, last_hit_at = current_timestamp(6), updated_at = current_timestamp(6)
                  where tenant_id = :tenant and id in (:ids) and status = 'ACTIVE'
-                   and lower(organization) = lower(:organization) and lower(repository) = lower(:repository)
+                   and organization = :organization and repository = :repository
                 """, Map.of("tenant", tenantId, "organization", organization, "repository", repository,
                     "ids", ordered.subList(start, Math.min(ordered.size(), start + 100))));
         }
