@@ -1100,6 +1100,7 @@ rabbitmq_config_changed=false
 if rabbitmq_config_requires_restart; then
   rabbitmq_config_changed=true
 fi
+python3 scripts/scheduled-mysql-backup.py check-release --schema "$EXPECTED_SCHEMA_VERSION"
 rollback_needed=true
 
 stop_inactive_split_worker

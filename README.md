@@ -177,7 +177,25 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 
 已有 `Repository Governance` 工作流提供默认关闭的 `linux_quality` 手动选项。需要验证未创建 PR 的候选分支时，选择该分支并开启此选项；仓库治理通过后，复用 `Pull Request Quality` 的 Ubuntu 检查，运行后端、前端、临时 MySQL/RabbitMQ 和迁移验证。也可使用 `gh workflow run repository-governance.yml --ref <候选分支> -f linux_quality=true`。该入口仅授予仓库读取权限，不传递生产 Secret，不创建 PR、推送镜像或连接生产主机；依赖差异审查仍仅在 PR 事件运行。它验证 runner 上实际执行的检查，不能替代生产调度、恢复、代理流式传输或真实业务验收。
 
-### 可选服务器定时数据库备份
+### 生产发布前的备份与恢复检查
+
+正式发布要求部署主机上已有一份最近 30 小时内完成、通过隔离恢复和迁移演练的定时备份。部署账户需要能读取受保护的备份目录、锁文件和归档。不要放宽备份目录权限。未接入定时备份、首次空库安装或部署账户无权读取时，发布会停止，请在采用此工作流前确认运行条件。
+
+1. 先在主机安装本版本的三个备份脚本和下方的 systemd 服务。将待发布版本的完整 Flyway SQL 目录放在只允许管理员修改的独立目录中，例如 `/opt/repoguard/migration-rehearsal`。切换版本时不要混入其他版本的 SQL。
+2. 通过 `systemctl edit repoguard-mysql-backup.service` 配置以下覆盖项。生效后每次运行都使用隔离 MySQL 验证新快照并演练迁移，需预留额外内存、磁盘和时间。默认每日任务只做归档验证，不能提供发布所需的恢复凭证。
+
+   ```ini
+   [Service]
+   Environment=REPOGUARD_BACKUP_REHEARSAL=true
+   Environment=MIGRATION_DIR=/opt/repoguard/migration-rehearsal
+   ```
+
+3. 经运维授权后运行一次备份服务，确认完成。以 V110 为例，执行 `python3 /opt/repoguard/scripts/scheduled-mysql-backup.py check-release --schema 110`。只有输出 `backup_release_check=READY` 且退出码为 0 才通过。检查在共享锁内核对最新执行记录、恢复结果、演练目标版本、归档标记、大小和 SHA-256。失败、运行中、存储超限、旧格式记录或归档不一致都会阻断发布。版本号相同不能证明迁移文件内容相同，已发布 SQL 仍须保持不可变。
+4. Release Images 在上传部署资产前从已验证的发布清单读取目标版本并执行检查。`deploy-prod.sh` 在启动服务变更前再次检查。手动指定旧版本发布也会检查目标版本，部署失败后脚本内部的自动回滚不会重复检查。仅构建镜像和 `PREFLIGHT_ONLY=true` 不读取生产备份。检查不会创建备份、启动恢复或验证异地副本。
+
+需要持续告警时安装 `deploy/systemd/repoguard-backup-monitor.{service,timer}`，启用对应 timer。每小时检查执行记录，失败、过期、超时、缺失或未通过恢复演练时服务退出 2。通过 `journalctl -u repoguard-backup-monitor.service` 查看 `backup_monitor=` 固定状态码，监控系统可订阅该单元的失败事件。监控不解密或重算归档，不发送外部通知。管理后台显示最近一次备份记录中的演练结果，最终发布判断仍以服务器检查为准。
+
+### 服务器定时数据库备份
 
 `deploy/systemd/repoguard-mysql-backup.{service,timer}` 提供独立于操作电脑的日常加密 MySQL 逻辑备份。默认不安装、不启用；生产启用须先完成备份与恢复预检。需要 Linux、systemd（支持 `LoadCredential`）、Python 3.8+、Docker、Bash 和 OpenSSL。将三个生产脚本 `scripts/scheduled-mysql-backup.py`、`scripts/backup-prod-mysql.sh`、`scripts/backup-data-digest.py` 安装到单元配置中的同一脚本目录，创建单元指定的备份父目录，并用受保护的运维通道配置 `LoadCredential` 指向的密钥文件（仅 root 可读，至少32字节）。密钥必须另行离线保管，不写入命令行、Git 或日志。
 
