@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unattended encrypted MySQL snapshots. Never starts restore containers or stops services."""
+"""Encrypted MySQL snapshots with opt-in isolated restore and migration rehearsal."""
 import argparse
 import hashlib
 import io
@@ -56,6 +56,7 @@ def write_status(state):
                 public[key] = state[key]
         if type(state.get('storageBudgetExceeded')) is bool:
             public['storageBudgetExceeded'] = state['storageBudgetExceeded']
+        public['restoreVerified'] = state.get('state') == 'success' and state.get('restoreVerified') is True
         if state.get('reason') in ('backup_storage_budget_exhausted', 'backup_timeout', 'service_interrupted',
                                    'archive_checksum_mismatch', 'completed_backup_not_verified', 'backup_command_failed'):
             public['reason'] = state['reason']
@@ -88,6 +89,18 @@ def catalog(candidate=None):
     return entries
 
 
+def rehearsal_version(fields):
+    if fields.get('RESTORE_VERIFIED') != 'true' or fields.get('MIGRATION_REHEARSAL') != 'true':
+        raise ValueError('completed_backup_not_verified')
+    values = [fields.get('MIGRATION_REHEARSAL_' + key, '') for key in ('FROM', 'TO', 'COUNT')]
+    if not all(re.fullmatch('[0-9]{1,9}', value) for value in values):
+        raise ValueError('completed_backup_not_verified')
+    start, target, count = map(int, values)
+    if start < 1 or target < start or (target == start) != (count == 0) or count > target - start:
+        raise ValueError('completed_backup_not_verified')
+    return target
+
+
 def run_backup():
     import fcntl  # Server operation is Linux-only; pull works on Windows too.
     os.umask(0o077)
@@ -115,17 +128,25 @@ def run_backup():
             password = credential.read_bytes().rstrip(b'\r\n')
             if not 32 <= len(password) <= 4096 or b'\n' in password or b'\r' in password:
                 raise ValueError('invalid_backup_password_format')
-            env = dict(os.environ, BACKUP_ROOT=str(ROOT), VERIFY_RESTORE='false', VERIFY_MIGRATIONS='false')
+            verify = os.environ.get('REPOGUARD_BACKUP_REHEARSAL', 'false')
+            if verify not in ('true', 'false'):
+                raise ValueError('completed_backup_not_verified')
+            env = dict(os.environ, BACKUP_ROOT=str(ROOT), VERIFY_RESTORE=verify, VERIFY_MIGRATIONS=verify)
             script = Path(__file__).resolve().with_name('backup-prod-mysql.sh')
-            # No secrets in arguments or logs. Daily runs validate decryption/gzip via the existing script.
+            # No secrets in arguments or logs. Rehearsal uses the isolated restore in the same backup process.
             process = subprocess.Popen(['bash', str(script), '--password-stdin'], env=env,
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.DEVNULL, start_new_session=True)
             try:
                 output, _ = process.communicate(password + b'\n', timeout=900)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.communicate()
+                # Give the shell EXIT trap time to remove the isolated restore container and volume.
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate()
                 raise ValueError('backup_timeout') from None
             finally:
                 del password
@@ -141,6 +162,8 @@ def run_backup():
                 raise ValueError('completed_backup_not_verified')
             if any(item['name'] == current.name for item in before):
                 raise ValueError('backup_name_collision')
+            if verify == 'true':
+                schema = rehearsal_version(fields)
             atomic_json(current.with_name(current.name + '.verified.json'), entry)
             # Remove only older verified archives, after a new verified snapshot exists.
             # Bound both count and bytes, retaining at least the newest snapshot.
@@ -153,6 +176,8 @@ def run_backup():
                 path.unlink()
                 path.with_name(path.name + '.sha256').unlink()
                 path.with_name(path.name + '.verified.json').unlink()
+            if verify == 'true':
+                state.update(rehearsedSchema=schema, restoreVerified=True)
             state.update(state='success', archive=entry, retained=len(retained),
                          storageBudgetExceeded=sum(x['bytes'] for x in retained) > MAX_BYTES)
         except Exception as error:
@@ -339,6 +364,9 @@ def backup_status(max_age_hours=30):
             raise ValueError('invalid_status_record')
         result.update(archive={key: archive[key] for key in ('name', 'bytes', 'sha256')},
                       retained=state['retained'], storageBudgetExceeded=state['storageBudgetExceeded'])
+        schema = state.get('rehearsedSchema')
+        if state.get('restoreVerified') is True and type(schema) is int and schema > 0:
+            result.update(restoreVerified=True, rehearsedSchema=schema)
         result['status'] = ('STORAGE_LIMIT' if state['storageBudgetExceeded'] else
                             'STALE' if now - finished > max_age_hours * 3600 else 'SUCCESS_RECORDED')
         return result, 0 if result['status'] == 'SUCCESS_RECORDED' else 2
@@ -349,15 +377,63 @@ def backup_status(max_age_hours=30):
     return result, 2
 
 
+def release_check(schema):
+    """Read a stable record and rehash the exact archive validated by the backup process."""
+    import fcntl
+    if ROOT.resolve() != ROOT or ROOT.stat().st_mode & 0o077:
+        return 'UNSAFE_BACKUP_DIRECTORY'
+    with (ROOT / '.schedule.lock').open('rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return verify_snapshot(schema)
+
+
+def verify_snapshot(schema):
+    record, code = backup_status()
+    if code:
+        return record['status']
+    if not record['restoreVerified']:
+        return 'RESTORE_NOT_VERIFIED'
+    if record['rehearsedSchema'] != schema:
+        return 'SCHEMA_MISMATCH'
+    entry = record['archive']
+    path = ROOT / entry['name']
+    marker = path.with_name(path.name + '.verified.json')
+    if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 4096:
+        return 'INVALID_MARKER'
+    if json.loads(marker.read_bytes()) != entry:
+        return 'INVALID_MARKER'
+    if (not path.is_file() or path.is_symlink() or path.stat().st_size != entry['bytes']
+            or digest(path) != entry['sha256']):
+        return 'ARCHIVE_MISMATCH'
+    return 'READY'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['run', 'catalog', 'pull', 'finalize', 'status'])
+    parser.add_argument('command', choices=['run', 'catalog', 'pull', 'finalize', 'status', 'check-release', 'monitor'])
+    parser.add_argument('--schema', type=int)
     parser.add_argument('--max-age-hours', type=int, default=30, help='Status freshness threshold, 1 to 168 hours (default: 30)')
     parser.add_argument('--host', help='Existing OpenSSH config alias; strict host verification is required')
     parser.add_argument('--destination', type=Path)
     args = parser.parse_args()
     if not 1 <= args.max_age_hours <= 168:
         parser.error('--max-age-hours must be between 1 and 168')
+    if args.command == 'check-release':
+        if not args.schema or args.schema < 1:
+            parser.error('check-release requires a positive --schema')
+        try:
+            verdict = release_check(args.schema)
+        except (OSError, ValueError, TypeError):
+            verdict = 'BACKUP_BUSY_OR_UNREADABLE'
+        print('backup_release_check=' + verdict)
+        return 0 if verdict == 'READY' else 2
+    if args.command == 'monitor':
+        record, code = backup_status(args.max_age_hours)
+        reason = record['status']
+        if not code and not record['restoreVerified']:
+            reason, code = 'RESTORE_NOT_VERIFIED', 2
+        print('backup_monitor=' + reason)
+        return 2 if code == 2 else 0
     if args.command == 'status':
         result, code = backup_status(args.max_age_hours)
         print(json.dumps(result))

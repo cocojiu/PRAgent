@@ -15,8 +15,8 @@ class ScheduledMysqlBackupPullTest {
     @TempDir Path temporaryDirectory;
 
     @ParameterizedTest
-    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog"})
-    void downloadsOnlyVerifiedArchivesWithoutOverwritingExistingCopies(String scenario) throws Exception {
+    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release"})
+    void checksArchiveIntegrityForDownloadAndDeployment(String scenario) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isRegularFile(root.resolve("scripts/scheduled-mysql-backup.py"))) {
             root = root.getParent();
@@ -75,7 +75,46 @@ class ScheduledMysqlBackupPullTest {
             m.ROOT = PureWindowsPath('/opt/repoguard/backups/scheduled-mysql')
         elif scenario == 'posix-path':
             m.ROOT = PurePosixPath('/opt/repoguard/backups/scheduled-mysql')
-        if scenario in ('native', 'windows-path', 'posix-path'):
+        if scenario == 'release':
+            import time
+            fields = dict(RESTORE_VERIFIED='true', MIGRATION_REHEARSAL='true',
+                          MIGRATION_REHEARSAL_FROM='109', MIGRATION_REHEARSAL_TO='110', MIGRATION_REHEARSAL_COUNT='1')
+            assert m.rehearsal_version(fields) == 110
+            for change in [dict(RESTORE_VERIFIED='skipped'), dict(MIGRATION_REHEARSAL='false'),
+                           dict(MIGRATION_REHEARSAL_COUNT='0'), dict(MIGRATION_REHEARSAL_TO='')]:
+                try: m.rehearsal_version({**fields, **change})
+                except ValueError: pass
+                else: raise AssertionError('invalid rehearsal passed')
+            destination.mkdir()
+            m.ROOT = destination.resolve()
+            now = int(time.time())
+            state = dict(scope='mysql-logical-snapshot', state='success', startedAtUnix=now-600,
+                         finishedAtUnix=now-60, restoreVerified=True, rehearsedSchema=110,
+                         storageBudgetExceeded=False, retained=1, archive=entry)
+            archive = m.ROOT / name
+            marker = m.ROOT / (name + '.verified.json')
+            archive.write_bytes(body)
+            m.atomic_json(marker, entry)
+            def check(**changes):
+                m.atomic_json(m.ROOT / 'status.json', {**state, **changes})
+                return m.verify_snapshot(110)
+            assert check() == 'READY'
+            assert check(restoreVerified=False) == 'RESTORE_NOT_VERIFIED'
+            assert check(restoreVerified='true') == 'RESTORE_NOT_VERIFIED'
+            assert check(rehearsedSchema=109) == 'SCHEMA_MISMATCH'
+            assert check(startedAtUnix=now-130000, finishedAtUnix=now-120000) == 'STALE'
+            assert check(storageBudgetExceeded=True) == 'STORAGE_LIMIT'
+            assert check(state='failed') == 'FAILED'
+            assert check(state='running') == 'RUNNING_RECORDED'
+            archive.write_bytes(body[::-1])
+            assert check() == 'ARCHIVE_MISMATCH'
+            marker.unlink()
+            assert check() == 'INVALID_MARKER'
+            with patch.object(sys, 'argv', ['backup', 'monitor']), redirect_stdout(io.StringIO()) as out:
+                check(restoreVerified=False)
+                assert m.main() == 2
+                assert out.getvalue().strip() == 'backup_monitor=RESTORE_NOT_VERIFIED'
+        elif scenario in ('native', 'windows-path', 'posix-path'):
             pull()
             assert (destination / name).read_bytes() == body
             assert json.loads((destination / (name + '.json')).read_text()) == entry
