@@ -142,11 +142,12 @@ jobs:
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
           LAST_BINLOG: ${{ steps.archive.outputs.last }}
+          ARCHIVE_SHA256: ${{ steps.archive.outputs.sha256 }}
         run: |
           set -euo pipefail
-          [[ "${LAST_BINLOG}" =~ ^mysql-bin\.[0-9]{6}$ ]]
+          [[ "${LAST_BINLOG}" =~ ^mysql-bin\.[0-9]{6}$ && "${ARCHIVE_SHA256}" =~ ^[0-9a-f]{64}$ ]]
           ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "cd '${DEPLOY_PATH}' && bash scripts/archive-prod-mysql-binlogs.sh --ack '${LAST_BINLOG}'"
+            "cd '${DEPLOY_PATH}' && bash scripts/archive-prod-mysql-binlogs.sh --ack '${LAST_BINLOG}' '${ARCHIVE_SHA256}'"
           echo "completed=true" >>"${GITHUB_OUTPUT}"
 
       - name: Summary

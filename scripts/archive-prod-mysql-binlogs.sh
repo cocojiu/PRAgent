@@ -22,10 +22,28 @@ esac
 umask 077
 install -m 700 -d "${BINLOG_ROOT}"
 
+exec 9>"${BINLOG_ROOT}/.archive.lock"
+flock -n 9 || fail "binlog_archive_already_running"
+
+last_offsite=""
+if [[ -f "${BINLOG_ROOT}/.last-offsite-binlog" ]]; then
+  IFS= read -r last_offsite <"${BINLOG_ROOT}/.last-offsite-binlog"
+  validate_binlog_name "${last_offsite}"
+fi
+pending="${BINLOG_ROOT}/.pending-archive"
 if [[ "${1:-}" == "--ack" ]]; then
   acknowledged="${2:-}"
   validate_binlog_name "${acknowledged}"
-  printf '%s\n' "${acknowledged}" >"${BINLOG_ROOT}/.last-offsite-binlog.tmp"
+  [[ $# == 3 && "$3" =~ ^[0-9a-f]{64}$ && -f "$pending" ]] || fail "missing_archive_receipt"
+  IFS=' ' read -r previous first end digest <"$pending" || fail "invalid_archive_receipt"
+  validate_binlog_name "$first"
+  [[ "$previous" == "${last_offsite:-initial}" && "$end" == "$acknowledged" && "$digest" == "$3" ]] \
+    || fail "stale_archive_receipt"
+  [[ "$first" < "$end" || "$first" == "$end" ]] || fail "invalid_archive_range"
+  if [[ -n "$last_offsite" ]]; then
+    (( 10#${first#*.} == 10#${last_offsite#*.} + 1 )) || fail "binlog_sequence_gap"
+  fi
+  printf '%s\n' "$acknowledged" >"${BINLOG_ROOT}/.last-offsite-binlog.tmp"
   mv -- "${BINLOG_ROOT}/.last-offsite-binlog.tmp" "${BINLOG_ROOT}/.last-offsite-binlog"
   echo "BINLOG_ACKNOWLEDGED=${acknowledged}"
   exit 0
@@ -40,8 +58,7 @@ for command_name in awk cut date docker flock mktemp openssl sha256sum tar; do
   command -v "${command_name}" >/dev/null 2>&1 || fail "missing_required_command_${command_name}"
 done
 
-exec 9>"${BINLOG_ROOT}/.archive.lock"
-flock -n 9 || fail "binlog_archive_already_running"
+
 
 container_status="$(docker inspect --format '{{.State.Status}}' "${MYSQL_CONTAINER}" 2>/dev/null)" \
   || fail "mysql_container_not_found"
@@ -63,20 +80,29 @@ mysql_root() {
 
 [[ "$(mysql_root "SELECT @@GLOBAL.log_bin;")" == "1" ]] || fail "mysql_binary_logging_disabled"
 mysql_root "FLUSH BINARY LOGS;"
-mapfile -t binlogs < <(mysql_root "SHOW BINARY LOGS;" | awk '{print $1}')
+listing="$(mysql_root "SHOW BINARY LOGS;")" || fail "binlog_listing_failed"
+mapfile -t binlogs < <(awk '{print $1}' <<<"$listing")
 (( ${#binlogs[@]} >= 2 )) || fail "no_closed_binlog_available"
 
 active_binlog="${binlogs[${#binlogs[@]}-1]}"
 validate_binlog_name "${active_binlog}"
-last_offsite=""
-if [[ -f "${BINLOG_ROOT}/.last-offsite-binlog" ]]; then
-  IFS= read -r last_offsite <"${BINLOG_ROOT}/.last-offsite-binlog"
-  validate_binlog_name "${last_offsite}"
+if [[ -n "$last_offsite" && "$active_binlog" < "$last_offsite" || "$active_binlog" == "$last_offsite" ]]; then
+  fail "binlog_sequence_reset"
 fi
+expected=""
+if [[ -n "$last_offsite" ]]; then expected=$((10#${last_offsite#*.} + 1)); fi
+previous_number=0
 
 archive_files=()
 for binlog in "${binlogs[@]}"; do
   validate_binlog_name "${binlog}"
+  number=$((10#${binlog#*.}))
+  (( number > previous_number )) || fail "binlog_order_invalid"
+  previous_number=$number
+  if [[ -z "$last_offsite" || "$binlog" > "$last_offsite" ]]; then
+    [[ -z "$expected" || "$number" == "$expected" ]] || fail "binlog_sequence_gap"
+    expected=$((number + 1))
+  fi
   [[ "${binlog}" == "${active_binlog}" ]] && continue
   if [[ -z "${last_offsite}" || "${binlog}" > "${last_offsite}" ]]; then
     archive_files+=("${binlog}")
@@ -124,6 +150,8 @@ partial_path=""
 archive_sha256="$(sha256sum "${archive_path}" | cut -d ' ' -f 1)"
 printf '%s  %s\n' "${archive_sha256}" "${archive_name}" >"${archive_path}.sha256"
 
+printf '%s %s %s %s\n' "${last_offsite:-initial}" "$first_binlog" "$last_binlog" "$archive_sha256" >"$pending.tmp"
+mv -- "$pending.tmp" "$pending"
 echo "BINLOG_ARCHIVE_EMPTY=false"
 echo "BINLOG_ARCHIVE_PATH=${archive_path}"
 echo "BINLOG_ARCHIVE_SHA256=${archive_sha256}"

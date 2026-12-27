@@ -242,9 +242,23 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         sql(source, "INSERT INTO review_fixture VALUES (5,'excluded');");
         byte[] password = (HexFormat.of().formatHex(KEY) + "\n").getBytes(StandardCharsets.US_ASCII);
         Path scripts = repository.resolve("scripts");
-        command(List.of("sudo", "-n", "env", "MYSQL_CONTAINER=" + source, "bash",
-            scripts.resolve("archive-prod-mysql-binlogs.sh").toString(), "--password-stdin"),
-            password, Map.of(), Duration.ofMinutes(2)).successful();
+        String archiver = scripts.resolve("archive-prod-mysql-binlogs.sh").toString();
+        String receipt = new String(command(List.of("sudo", "-n", "env", "MYSQL_CONTAINER=" + source, "bash",
+            archiver, "--password-stdin"), password, Map.of(), Duration.ofMinutes(2)).successful(), StandardCharsets.UTF_8);
+        String end = receipt.lines().filter(s -> s.startsWith("BINLOG_LAST_FILE=")).findFirst().orElseThrow().split("=")[1];
+        String hash = receipt.lines().filter(s -> s.startsWith("BINLOG_ARCHIVE_SHA256=")).findFirst().orElseThrow().split("=")[1];
+        List<String> ack = List.of("sudo", "-n", "bash", archiver, "--ack", end, hash);
+        assertThat(command(List.of("sudo", "-n", "bash", archiver, "--ack", end, "0".repeat(64)),
+            null, Map.of(), Duration.ofSeconds(10)).exit()).isNotZero();
+        assertThat(checked(ack)).contains("BINLOG_ACKNOWLEDGED=" + end);
+        assertThat(command(ack, null, Map.of(), Duration.ofSeconds(10)).exit()).isNotZero();
+        String gap = Files.readString(Path.of(archiver));
+        String selection = gap.substring(gap.indexOf("active_binlog="), gap.indexOf("temporary_dir="));
+        String fixture = "set -eu; fail() { echo \"$1\"; exit 1; }; validate_binlog_name() { return 0; }; "
+            + "last_offsite=mysql-bin.000010; binlogs=(mysql-bin.000013 mysql-bin.000014); " + selection;
+        Result missing = command(List.of("bash", "-c", fixture), null, Map.of(), Duration.ofSeconds(5));
+        assertThat(missing.exit()).isNotZero();
+        assertThat(new String(missing.output(), StandardCharsets.UTF_8)).contains("binlog_sequence_gap");
 
         // Exercise the host mysqlbinlog invocation used by operators on a disposable Ubuntu runner.
         assertThat(checked(List.of("mysqlbinlog", "--no-defaults", "--version"))).contains("8.0.");
