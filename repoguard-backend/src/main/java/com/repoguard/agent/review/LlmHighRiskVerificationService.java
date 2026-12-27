@@ -68,17 +68,15 @@ class LlmHighRiskVerificationService {
         int verified = 0;
         int rejected = 0;
         int unavailable = 0;
-        int eligibleIndex = 0;
         for (ReviewFindingResult finding : findings) {
             if (!LlmVerificationStatus.PENDING.name().equalsIgnoreCase(finding.verificationStatus())) {
                 resolved.add(finding);
                 continue;
             }
-            eligibleIndex++;
             String unavailableReason = !properties.isEnabled() ? "verification_disabled"
-                : eligibleIndex > properties.getMaxCandidates() ? "max_candidates"
                 : budget.exhausted() ? "pipeline_budget_exhausted"
-                : !context.llmReviewCaller().supportsHighRiskVerification() ? "caller_does_not_support_verification" : null;
+                : !context.llmReviewCaller().supportsHighRiskVerification() ? "caller_does_not_support_verification"
+                : !budget.reserveVerification(properties.getMaxCandidates()) ? "max_candidates" : null;
             if (unavailableReason != null) {
                 var status = "max_candidates".equals(unavailableReason)
                     ? LlmVerificationStatus.LIMIT_EXCEEDED : LlmVerificationStatus.UNAVAILABLE;

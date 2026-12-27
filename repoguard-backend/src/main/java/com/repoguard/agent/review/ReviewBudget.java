@@ -20,6 +20,13 @@ final class ReviewBudget {
 
     private final long deadlineNanos;
     private final LongSupplier nanoClock;
+    private int verificationCalls;
+
+    synchronized boolean reserveVerification(int limit) {
+        if (verificationCalls >= limit) return false;
+        verificationCalls++;
+        return true;
+    }
 
     private ReviewBudget(long deadlineNanos, LongSupplier nanoClock) {
         this.deadlineNanos = deadlineNanos;

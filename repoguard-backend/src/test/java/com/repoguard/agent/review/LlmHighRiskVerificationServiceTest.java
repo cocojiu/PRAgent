@@ -169,6 +169,22 @@ class LlmHighRiskVerificationServiceTest {
     }
 
     @Test
+    void verificationLimitIsSharedAcrossSlicesButIndependentAcrossReviews() {
+        var properties = new LlmVerificationProperties();
+        properties.setMaxCandidates(1);
+        var verifier = service(properties);
+        var caller = new StubCaller(true, result(verifiedJson(), 1, 1, 2), result(verifiedJson(), 1, 1, 2));
+        var review = ReviewResult.completed("HIGH", List.of(candidate("HIGH")));
+        var budget = activeBudget();
+        verifier.verify(context(caller), diff(), review, budget);
+        var later = verifier.verify(context(caller), diff(), review, budget);
+        assertThat(caller.verificationCalls).isEqualTo(1);
+        assertThat(later.review().findings().getFirst().verificationStatus()).isEqualTo("LIMIT_EXCEEDED");
+        verifier.verify(context(caller), diff(), review, activeBudget());
+        assertThat(caller.verificationCalls).isEqualTo(2);
+    }
+
+    @Test
     void disabledBudgetAndCandidateLimitAreFailClosedObservations() {
         LlmVerificationProperties disabledProperties = new LlmVerificationProperties();
         disabledProperties.setEnabled(false);
