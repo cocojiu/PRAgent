@@ -266,6 +266,9 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
             archiver, "--password-stdin"), password, Map.of(), Duration.ofMinutes(2)).successful(), StandardCharsets.UTF_8);
         String end = receipt.lines().filter(s -> s.startsWith("BINLOG_LAST_FILE=")).findFirst().orElseThrow().split("=")[1];
         String hash = receipt.lines().filter(s -> s.startsWith("BINLOG_ARCHIVE_SHA256=")).findFirst().orElseThrow().split("=")[1];
+        String retry = new String(command(List.of("sudo", "-n", "env", "MYSQL_CONTAINER=unreachable-fixture",
+            "bash", archiver, "--password-stdin"), password, Map.of(), Duration.ofSeconds(15)).successful(), StandardCharsets.UTF_8);
+        assertThat(retry).contains("BINLOG_REUSED=true", "BINLOG_ARCHIVE_SHA256=" + hash, "BINLOG_LAST_FILE=" + end);
         List<String> ack = List.of("sudo", "-n", "bash", archiver, "--ack", end, hash);
         assertThat(command(List.of("sudo", "-n", "bash", archiver, "--ack", end, "0".repeat(64)),
             null, Map.of(), Duration.ofSeconds(10)).exit()).isNotZero();

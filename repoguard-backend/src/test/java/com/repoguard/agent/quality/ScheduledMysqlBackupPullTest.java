@@ -143,14 +143,20 @@ class ScheduledMysqlBackupPullTest {
             rejects('truncated_binlog_header', plan)
             (destination/second).write_bytes(log(10))
             assert plan() == [first, second]
-            def unpack(member):
+            def unpack(member, body=b''):
                 data = io.BytesIO()
                 with tarfile.open(fileobj=data, mode='w:gz') as archive:
-                    archive.addfile(tarfile.TarInfo(member))
+                    info = tarfile.TarInfo(member)
+                    info.size = len(body)
+                    archive.addfile(info, io.BytesIO(body))
                 data.seek(0)
                 helper['unpack'](destination, data)
             rejects('unexpected_binlog_member', lambda: unpack('../base.sql'))
             rejects('duplicate_binlog', lambda: unpack(first))
+            original = (destination/first).read_bytes()
+            unpack(first, original)
+            rejects('duplicate_binlog', lambda: unpack(first, original[:-1] + bytes([original[-1] ^ 1])))
+            assert (destination/first).read_bytes() == original
         elif scenario == 'tables':
             import os, subprocess
             script = Path(sys.argv[1]).with_name('backup-data-digest.py')
