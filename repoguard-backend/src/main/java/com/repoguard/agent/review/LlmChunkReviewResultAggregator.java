@@ -50,7 +50,8 @@ final class LlmChunkReviewResultAggregator {
             ReviewResult.completed("INFO", aggregation.findings()),
             null
         );
-        LlmUsageCostSnapshot snapshot = costEstimator.snapshot(settings, aggregation.usage(), aggregation.failedChunks() > 0);
+        LlmUsageCostSnapshot snapshot = costEstimator.snapshot(settings, aggregation.usage(),
+            aggregation.failedChunks() > 0 || aggregation.verificationSummary().partialUsage());
         return ReviewResult.completed(
             finalized.riskLevel(),
             finalized.findings(),

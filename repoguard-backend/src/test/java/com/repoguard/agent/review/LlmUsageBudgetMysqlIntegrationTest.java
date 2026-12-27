@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.tenancy.TenantContext;
+import com.repoguard.agent.tenancy.TenantProperties;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -63,14 +65,56 @@ class LlmUsageBudgetMysqlIntegrationTest {
 
     @Test
     void twoWorkersCanSendOnlyOneCallWhenOnlyOneReservationFits() throws Exception {
+        assertSingleAdmission(null, "llm_monthly_budget_exhausted");
+    }
+
+    private LlmUsageBudgetLedger taskLedger(Clock clock) {
+        return new LlmUsageBudgetLedger(jdbc, new DataSourceTransactionManager(data), new ObjectMapper(), clock,
+            new TenantProperties(), null, new BigDecimal("0.002848"));
+    }
+
+    @Test
+    void concurrentChunksCannotSpendTheSameTaskAllowanceTwice() throws Exception {
+        jdbc.update("update tenant_quota_config set monthly_llm_token_budget=10000 where tenant_id=?", tenant);
+        ledger = taskLedger(OCTOBER);
+        var task = new ReviewTask();
+        task.setId(72L);
+        assertSingleAdmission(task, "llm_task_budget_exhausted");
+        assertThat(jdbc.queryForObject("select accounted_cost from llm_usage_month where tenant_id=?",
+            BigDecimal.class, tenant)).isEqualByComparingTo("0.000280");
+    }
+
+    @Test
+    void unknownVerificationRetainsItsTaskReservationAcrossMonthAndAttemptBoundaries() {
+        var task = new ReviewTask();
+        task.setId(73L);
+        task.setCurrentAttemptId(1L);
+        try (TenantContext.Scope _ = TenantContext.withTenant(tenant)) {
+            assertThatThrownBy(() -> taskLedger(OCTOBER).execute(task, "timeout", "high_risk_verification",
+                settings(), "", "", 100, () -> { throw new IllegalStateException("lost response"); }, value -> null))
+                .hasMessage("lost response");
+            task.setCurrentAttemptId(2L);
+            var next = taskLedger(Clock.offset(OCTOBER, java.time.Duration.ofSeconds(2)));
+            assertThatThrownBy(() -> next.reserve(task, "retry", "review", settings(), "", "", 100))
+                .hasMessageContaining("llm_task_budget_exhausted");
+            assertThat(jdbc.queryForObject("select accounted_cost from llm_usage_call where tenant_id=? and status='UNKNOWN'",
+                BigDecimal.class, tenant)).isEqualByComparingTo("0.002848");
+            task.setId(74L);
+            next.reserve(task, "independent", "review", settings(), "", "", 100);
+            assertThat(jdbc.queryForObject("select count(*) from llm_usage_call where tenant_id=?", Integer.class, tenant))
+                .isEqualTo(2);
+        }
+    }
+
+    private void assertSingleAdmission(ReviewTask task, String reason) throws Exception {
         var ready = new CountDownLatch(2);
         var begin = new CountDownLatch(1);
         var rejected = new CountDownLatch(1);
         var finishRequest = new CountDownLatch(1);
         var sent = new AtomicInteger();
         try (var workers = Executors.newFixedThreadPool(2)) {
-            var first = workers.submit(() -> compete("first", ready, begin, rejected, finishRequest, sent));
-            var second = workers.submit(() -> compete("second", ready, begin, rejected, finishRequest, sent));
+            var first = workers.submit(() -> compete(task, reason, "first", ready, begin, rejected, finishRequest, sent));
+            var second = workers.submit(() -> compete(task, reason, "second", ready, begin, rejected, finishRequest, sent));
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue(); begin.countDown();
             try {
                 assertThat(rejected.await(5, TimeUnit.SECONDS)).isTrue();
@@ -86,17 +130,17 @@ class LlmUsageBudgetMysqlIntegrationTest {
             .isEqualTo(tokens());
     }
 
-    private int compete(String key, CountDownLatch ready, CountDownLatch begin, CountDownLatch rejected,
+    private int compete(ReviewTask task, String reason, String key, CountDownLatch ready, CountDownLatch begin, CountDownLatch rejected,
         CountDownLatch finish, AtomicInteger sent) {
         try (TenantContext.Scope _ = TenantContext.withTenant(tenant)) {
             ready.countDown(); await(begin);
             try {
-                ledger.execute(null, key, "review", settings(), "", "", 100, () -> {
+                ledger.execute(task, key, "review", settings(), "", "", 100, () -> {
                     sent.incrementAndGet(); await(finish); return "response";
                 }, response -> new LlmCallResult("", 100, 10, 110));
                 return 1;
             } catch (LlmUsageBudgetLedger.AdmissionDeniedException denied) {
-                assertThat(denied.getCategory()).isEqualTo("llm_monthly_budget_exhausted");
+                assertThat(denied.getCategory()).isEqualTo(reason);
                 rejected.countDown(); return 0;
             }
         }

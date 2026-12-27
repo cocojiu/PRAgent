@@ -3,6 +3,7 @@ package com.repoguard.agent.review;
 import com.repoguard.agent.review.ReviewPolicySettings;
 import com.repoguard.agent.observability.LogContext;
 import com.repoguard.agent.observability.RepoGuardMetrics;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Executor;
@@ -85,12 +86,13 @@ class LlmChunkReviewAggregator {
     ) {
         ReviewPolicySettings settings = context.settings();
         String traceId = LogContext.currentTraceId();
-        List<LlmChunkReviewOutcome> outcomes = chunkReviewScheduler.schedule(
+        List<ScoredChunk> scored = chunkReviewScheduler.schedule(
             chunks,
             budget,
-            chunk -> reviewChunk(context, settings, fullDiff, chunk, reviewResultParser, traceId, budget),
-            fallbackHandler::fallback
+            chunk -> reviewChunk(context, settings, chunk, reviewResultParser, traceId, budget),
+            this::fallback
         );
+        List<LlmChunkReviewOutcome> outcomes = verifyChunks(context, fullDiff, scored, budget);
         return resultAggregator.aggregate(
             settings,
             fullDiff,
@@ -100,19 +102,45 @@ class LlmChunkReviewAggregator {
         );
     }
 
-    private LlmChunkReviewOutcome reviewChunk(
-        ReviewPipelineContext context, ReviewPolicySettings settings, PullRequestDiff fullDiff,
+    private record ScoredChunk(LlmChunkReviewOutcome outcome, int parsedCount) {}
+
+    private ScoredChunk fallback(PullRequestDiffChunk chunk, String category, RuntimeException failure) {
+        return new ScoredChunk(fallbackHandler.fallback(chunk, category, failure), 0);
+    }
+
+    private List<LlmChunkReviewOutcome> verifyChunks(ReviewPipelineContext context, PullRequestDiff fullDiff,
+                                                     List<ScoredChunk> scored, ReviewBudget budget) {
+        var reviews = scored.stream().map(ScoredChunk::outcome)
+            .filter(outcome -> outcome.callResult() != null).map(LlmChunkReviewOutcome::review).toList();
+        if (reviews.isEmpty()) return scored.stream().map(ScoredChunk::outcome).toList();
+        var verified = verificationService.verifyBatch(context, fullDiff, reviews, budget).iterator();
+        var outcomes = new ArrayList<LlmChunkReviewOutcome>(scored.size());
+        for (var chunk : scored) {
+            var outcome = chunk.outcome();
+            if (outcome.callResult() == null) {
+                outcomes.add(outcome);
+                continue;
+            }
+            var result = verified.next();
+            context.llmReviewCaller().recordCandidates(chunk.parsedCount(), outcome.review().findings().size(),
+                result.review().findings().size());
+            outcomes.add(LlmChunkReviewOutcome.llm(result.review(),
+                LlmCallResult.combine(outcome.callResult(), result.verificationUsage()), result.summary()));
+        }
+        return outcomes;
+    }
+
+    private ScoredChunk reviewChunk(
+        ReviewPipelineContext context, ReviewPolicySettings settings,
         PullRequestDiffChunk chunk,
         LlmReviewResultParser reviewResultParser,
         String traceId,
         ReviewBudget budget
     ) {
         try (LogContext.Scope _ = LogContext.withReviewTask(context.task(), traceId)) {
-            // Chunks are all queued up front, so a chunk may only reach a worker
-            // thread long after the budget ran out. Degrade before spending on a
-            // call that the pipeline can no longer wait for.
+            // A queued chunk may only reach a worker after its deadline.
             if (budget.exhausted()) {
-                return fallbackHandler.fallback(chunk, BUDGET_EXHAUSTED_CATEGORY, null);
+                return fallback(chunk, BUDGET_EXHAUSTED_CATEGORY, null);
             }
             try {
                 LlmCallResult callResult = context.llmReviewCaller().callChunk(
@@ -122,18 +150,15 @@ class LlmChunkReviewAggregator {
                     context.promptContext(),
                     budget::remainingNanos
                 );
-                var verified = scoreAndVerify(context, chunk.diff(), fullDiff,
-                    context.llmReviewCaller().parseReview(reviewResultParser, callResult.content()), budget);
-                return LlmChunkReviewOutcome.llm(
-                    verified.review(),
-                    LlmCallResult.combine(callResult, verified.verificationUsage()),
-                    verified.summary()
-                );
+                var raw = context.llmReviewCaller().parseReview(reviewResultParser, callResult.content());
+                var scored = qualityScorer.score(raw, chunk.diff(), context.promptContext());
+                return new ScoredChunk(LlmChunkReviewOutcome.llm(scored, callResult),
+                    raw.findings() == null ? 0 : raw.findings().size());
             } catch (RuntimeException ex) {
                 if (ex instanceof LlmEvaluationBudget.BudgetExceededException) {
                     throw ex;
                 }
-                return fallbackHandler.fallback(chunk, fallbackHandler.category(ex), ex);
+                return fallback(chunk, fallbackHandler.category(ex), ex);
             }
         }
     }

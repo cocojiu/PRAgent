@@ -1,6 +1,10 @@
 package com.repoguard.agent.review;
 
-record LlmVerificationSummary(int attempted, int verified, int rejected, int unavailable) {
+record LlmVerificationSummary(int attempted, int verified, int rejected, int unavailable, boolean partialUsage) {
+
+    LlmVerificationSummary(int attempted, int verified, int rejected, int unavailable) {
+        this(attempted, verified, rejected, unavailable, false);
+    }
 
     static LlmVerificationSummary empty() {
         return new LlmVerificationSummary(0, 0, 0, 0);
@@ -14,7 +18,8 @@ record LlmVerificationSummary(int attempted, int verified, int rejected, int una
             attempted + other.attempted,
             verified + other.verified,
             rejected + other.rejected,
-            unavailable + other.unavailable
+            unavailable + other.unavailable,
+            partialUsage || other.partialUsage
         );
     }
 }
