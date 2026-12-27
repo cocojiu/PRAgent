@@ -574,18 +574,20 @@ def inventory_unverified(root, operations):
     return result
 
 
-def inspect_record():
+def inspect_record(max_age_hours=30, *, inventory=True):
     """Bind a successful integrity check to the record read under the same shared lock."""
     import fcntl
-    record, code = backup_status()
+    record, code = backup_status(max_age_hours)
     try:
         if (ROOT.resolve() != ROOT or ROOT.stat().st_mode & 0o077
                 or not stat.S_ISREG((ROOT / '.schedule.lock').lstat().st_mode)):
             return record, code, 'UNSAFE_BACKUP_DIRECTORY'
         with (ROOT / '.schedule.lock').open('rb') as lock:
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            record, code = backup_status()
+            record, code = backup_status(max_age_hours)
             verdict = verify_archive(record['archive']) if 'archive' in record else 'NOT_CHECKED'
+            if not inventory:
+                return record, code, verdict
             try:
                 record.update(inventory_unverified(ROOT, ROOT.parent.parent / 'backup-operations'))
             except (OSError, ValueError, RuntimeError):
@@ -695,10 +697,12 @@ def main():
         print('backup_release_check=' + verdict)
         return 0 if verdict == 'READY' else 2
     if args.command == 'monitor':
-        record, code = backup_status(args.max_age_hours)
+        record, code, verdict = inspect_record(args.max_age_hours, inventory=False)
         reason = record['status']
         if not code and not record['restoreVerified']:
             reason, code = 'RESTORE_NOT_VERIFIED', 2
+        elif not code and verdict != 'READY':
+            reason, code = verdict, 2
         print('backup_monitor=' + reason)
         return 2 if code == 2 else 0
     if args.command == 'status':

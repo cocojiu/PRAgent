@@ -343,10 +343,21 @@ class ScheduledMysqlBackupPullTest {
             assert check() == 'ARCHIVE_MISMATCH'
             marker.unlink()
             assert check() == 'INVALID_MARKER'
-            with patch.object(sys, 'argv', ['backup', 'monitor']), redirect_stdout(io.StringIO()) as out:
-                check(restoreVerified=False)
-                assert m.main() == 2
-                assert out.getvalue().strip() == 'backup_monitor=RESTORE_NOT_VERIFIED'
+            def monitor(expected, code=2):
+                with patch.dict(sys.modules, {'fcntl': types.SimpleNamespace(LOCK_SH=1, LOCK_NB=2, flock=lambda *args: None)}), \
+                     patch.object(Path, 'stat', autospec=True, side_effect=private_root), \
+                     patch.object(sys, 'argv', ['backup', 'monitor']), redirect_stdout(io.StringIO()) as out:
+                    assert m.main() == code
+                    assert out.getvalue().strip() == 'backup_monitor=' + expected
+            monitor('INVALID_MARKER')
+            m.atomic_json(marker, entry)
+            monitor('ARCHIVE_MISMATCH')
+            archive.write_bytes(body)
+            monitor('SUCCESS_RECORDED', 0)
+            archive.unlink()
+            monitor('ARCHIVE_MISMATCH')
+            check(restoreVerified=False)
+            monitor('RESTORE_NOT_VERIFIED')
         elif scenario in ('native', 'windows-path', 'posix-path'):
             pull()
             assert (destination / name).read_bytes() == body
