@@ -66,6 +66,8 @@ def public_metrics(state, verdict):
                 metrics['cutoff'] = cutoff
 
     previous = read_projection('status').get('metrics')
+    evidence = timer_evidence(state)
+    metrics.update(scheduled_metrics(evidence, now))
     history = []
     if isinstance(previous, dict):
         for i in range(7):
@@ -647,6 +649,8 @@ def inspect_record(max_age_hours=30, *, inventory=True):
             if not inventory:
                 if record.get('recordedState') == 'success' and 'archive' in record:
                     publish_status(dict(record, state='success'), verdict)
+                elif record.get('status') == 'FAILED':
+                    publish_status(dict(record, state='failed'), verdict)
                 return record, code, verdict
             try:
                 record.update(inventory_unverified(ROOT, ROOT.parent.parent / 'backup-operations'))
@@ -655,6 +659,21 @@ def inspect_record(max_age_hours=30, *, inventory=True):
             return record, code, verdict
     except (OSError, ValueError, TypeError, RuntimeError):
         return record, code, 'BUSY_OR_UNREADABLE'
+
+
+def scheduled_metrics(evidence, now):
+    """Daily 20:00 Asia/Shanghai (12:00 UTC), including jitter and a 30-minute grace window."""
+    due = (now - 43200) // 86400 * 86400 + 43200
+    result = dict(timerDue=due, timerChecked=now, timerResult=0)
+    trigger = evidence.get('timerTriggeredAtUnix')
+    if type(trigger) is not int or not 0 <= trigger <= now:
+        return result
+    result['timerAt'] = trigger
+    if trigger < due:
+        result['timerResult'] = 3 if now >= due + 1800 else 5
+    else:
+        result['timerResult'] = {'MATCHED': 1, 'FAILED': 2, 'RUNNING': 4}.get(evidence.get('timerRun'), 0)
+    return result
 
 
 def timer_evidence(record):
@@ -679,11 +698,20 @@ def timer_evidence(record):
     evidence = {'timerRun': 'UNCONFIRMED'}
     try:
         trigger = number(properties('Timer', ['LastTriggerUSec'])[0], 't')
-        if not trigger or trigger > time.time_ns() // 1000:
+        if trigger == 0:
+            evidence['timerTriggeredAtUnix'] = 0
+            return evidence
+        if trigger > time.time_ns() // 1000:
             return evidence
         evidence['timerTriggeredAtUnix'] = trigger // 1000000
         # ExecMainExitTimestamp can be available while ExecStopPost is still running.
         active = properties('Service', ['ActiveState'], 'Unit')[0]
+        if active == 's "activating"' and record.get('state') == 'running':
+            start = number(properties('Service', ['ExecMainStartTimestamp'])[0], 't')
+            if (trigger <= start <= trigger + 60_000_000
+                    and start // 1000000 <= record.get('startedAtUnix', 0) <= time.time()):
+                evidence['timerRun'] = 'RUNNING'
+            return evidence
         if active not in ('s "inactive"', 's "failed"'):
             return evidence
         start, end, code, status, result = properties('Service', [

@@ -32,6 +32,28 @@ beforeEach(() => { vi.resetAllMocks(); host = document.createElement("div"); doc
 afterEach(() => { app?.unmount(); app = undefined; host.remove(); });
 
 describe("backup record refresh", () => {
+  it.each([
+    [1, 10, 2000, "已匹配"],
+    [2, 10, 2000, "执行失败"],
+    [3, -86400, 2000, "未按时触发"],
+    [3, null, 2000, "未按时触发"],
+    [0, 10, 2000, "证据不足"],
+    [4, 10, 300, "运行中"],
+    [1, 10, 9000, "记录过期"],
+    [1, -86400, 2000, "证据不足"]
+  ] as const)("shows timer evidence %s independently of manual success at %s / %s", async (timerResult, offset, age, expected) => {
+    const timerDue = Date.parse("2026-10-08T12:00:00Z") / 1000;
+    const now = timerDue + (timerResult === 4 ? 400 : 10000);
+    api.fetch.mockResolvedValueOnce({ ...result("SUCCESS_RECORDED", new Date(now * 1000).toISOString()), metrics: {
+      sampled: now, integrity: 1, inspected: now, timerDue, timerAt: offset == null ? 0 : timerDue + offset,
+      timerChecked: now - age, timerResult
+    } });
+    await mount();
+    const panel = host.querySelector('[aria-label="灾备健康"]')!;
+    expect(panel.textContent).toContain("定时执行");
+    expect(panel.textContent).toContain(expected);
+    expect(panel.textContent).toContain("本地完整性通过");
+  });
   it("separates dated verification evidence from storage projections and PITR coverage", async () => {
     const now = Date.parse(result().checkedAt) / 1000;
     api.fetch.mockResolvedValueOnce({ ...result(), metrics: {
