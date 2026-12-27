@@ -121,6 +121,14 @@ class ReviewFindingSemanticDeduplicatorTest {
     }
 
     @Test
+    void keepsDistinctChineseIssuesOnOneLineAndMergesOnlyTheDuplicate() {
+        var first = finding("HIGH", "LLM", null, "并发更新导致数据覆盖", false, "COMMENT");
+        var second = finding("HIGH", "LLM", null, "空值访问导致进程中断", false, "COMMENT");
+        assertThat(deduplicator.deduplicate(List.of(first, second, first)))
+            .extracting(ReviewFindingResult::message).containsExactly(first.message(), second.message());
+    }
+
+    @Test
     void preservesCaseAndWhitespaceInGitPaths() {
         var findings = List.of("src/A B.java", "src/a B.java", "src/A  B.java").stream()
             .map(path -> new ReviewFindingResult("HIGH", "RULE", "RG-SECRET-001", path, 10, "Token exposed", "Remove"))
