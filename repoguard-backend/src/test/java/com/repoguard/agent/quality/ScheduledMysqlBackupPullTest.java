@@ -15,7 +15,7 @@ class ScheduledMysqlBackupPullTest {
     @TempDir Path temporaryDirectory;
 
     @ParameterizedTest
-    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr", "inventory", "capacity"})
+    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr", "inventory", "capacity", "alerts"})
     void checksArchiveIntegrityForDownloadAndDeployment(String scenario) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isRegularFile(root.resolve("scripts/scheduled-mysql-backup.py"))) {
@@ -79,7 +79,35 @@ class ScheduledMysqlBackupPullTest {
             m.ROOT = PureWindowsPath('/opt/repoguard/backups/scheduled-mysql')
         elif scenario == 'posix-path':
             m.ROOT = PurePosixPath('/opt/repoguard/backups/scheduled-mysql')
-        if scenario == 'capacity':
+        if scenario == 'alerts':
+            import types, time, os
+            alert = importlib.util.spec_from_file_location('alerts', Path(sys.argv[1]).with_name('disk-notify.py'))
+            channel = importlib.util.module_from_spec(alert)
+            with patch.dict(sys.modules, {'fcntl': types.SimpleNamespace()}):
+                alert.loader.exec_module(channel)
+            destination.mkdir()
+            (destination/'.deploy-state').mkdir()
+            (destination/'backup-status').mkdir()
+            status = destination/'backup-status/status.json'
+            now = int(time.time())
+            state = dict(scope='mysql-logical-snapshot', state='success', finishedAtUnix=now,
+                         restoreVerified=True, storageBudgetExceeded=False, metrics=dict(integrity=0, inspected=now))
+            with patch.object(channel, 'secure_path'), patch.object(channel, 'signed_url', return_value='mock'), \
+                 patch.object(channel, 'request_json', return_value={'errcode':0}) as send:
+                m.atomic_json(status,state)
+                assert channel.notify_backup(destination, {}, False) and not send.called
+                assert channel.notify_backup(destination, {}, True)
+                assert not channel.notify_backup(destination, {}, True)
+                state['metrics']['integrity'] = 1
+                state['metrics']['inspected'] = now - 1
+                m.atomic_json(status,state)
+                assert not channel.notify_backup(destination, {}, True)
+                state['metrics']['inspected'] = now
+                m.atomic_json(status,state)
+                assert channel.notify_backup(destination, {}, True)
+                assert not channel.notify_backup(destination, {}, True)
+                assert send.call_count == 2 and '恢复' in send.call_args.args[1]['markdown']['title']
+        elif scenario == 'capacity':
             import os, time, runpy, types
             reserve = runpy.run_path(str(Path(sys.argv[1]).with_name('binlog-retention.py')))['reserve']
             destination.mkdir()

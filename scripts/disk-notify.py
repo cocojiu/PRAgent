@@ -149,10 +149,74 @@ def message(active, previous, root, test=False):
     return {"msgtype": "markdown", "markdown": {"title": title, "text": "\n".join(lines)}}
 
 
+def recovery_reasons(root, now):
+    try:
+        directory = root / 'backup-status'
+        secure_path(directory)
+        status = read_json(directory / 'status.json')
+        data = status['metrics']
+        if not isinstance(data, dict) or status.get('scope') != 'mysql-logical-snapshot':
+            return ['备份记录无效'], False
+        def fresh(value, hours):
+            return type(value) is int and 0 < value <= now <= value + hours * 3600
+        reasons = []
+        running = status.get('state') == 'running' and fresh(status.get('startedAtUnix'), 16/60)
+        if not running and (status.get('state') != 'success' or not fresh(status.get('finishedAtUnix'), 30)
+                            or status.get('restoreVerified') is not True or status.get('storageBudgetExceeded') is not False):
+            reasons.append('备份或恢复演练异常')
+        # A fresh snapshot waits for the next hourly integrity check.
+        waiting = status.get('state') == 'success' and fresh(status.get('finishedAtUnix'), 2)
+        inspected = data.get('inspected')
+        verified = (type(data.get('integrity')) is int and data['integrity'] == 1
+                    and fresh(inspected, 2) and fresh(status.get('finishedAtUnix'), 30)
+                    and inspected >= status['finishedAtUnix'] and status.get('state') == 'success')
+        if not running and (data.get('integrity') == 0 or (not waiting and not verified)):
+            reasons.append('归档校验失败或过期')
+        if os.getenv('REPOGUARD_OFFSITE_ALERTS') == 'true':
+            for key, label, hours in [('offsite', '异地恢复', 8), ('binlog', '日志归档', 2), ('pitr', '时间点回放', 24)]:
+                if data.get(key + 'Ok') != 1 or not fresh(data.get(key + 'At'), hours):
+                    reasons.append(label + '失败或过期')
+        return reasons, verified
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError):
+        return ['备份状态不可读取'], False
+
+
+def notify_backup(root, config, apply):
+    path = root / '.deploy-state/backup-notification-state.json'
+    previous = read_json(path, True) if path.exists() else {}
+    now = time.time()
+    reasons, verified = recovery_reasons(root, now)
+    old = previous.get('reasons', [])
+    # Decide from one snapshot. A previous archive's check cannot resolve the alert.
+    if not reasons and old and not verified:
+        return False
+    if reasons == old and (not reasons or now - previous.get('lastSentAt', 0) < 3600):
+        return False
+    if apply:
+        title = 'RepoGuard 灾备告警' if reasons else 'RepoGuard 灾备恢复'
+        payload = {'msgtype': 'markdown', 'markdown': {'title': title,
+                   'text': '### ' + title + '\\n' + ('、'.join(reasons) or '已启用的核查项恢复正常')}}
+        result = request_json(signed_url(config, now), payload)
+        if type(result.get('errcode')) is not int or result['errcode'] != 0:
+            raise RuntimeError('backup_delivery_rejected')
+        write_json(path, {'reasons': reasons, 'lastSentAt': now})
+    return True
+
+
 def notify(root, apply=False, test=False):
     config = settings(root)
     if not config["enabled"]:
         return {"status": "disabled", "sent": False}
+    try:
+        backup = not test and os.getenv('REPOGUARD_BACKUP_ALERTS') == 'true' and notify_backup(root, config, apply)
+    except Exception:
+        # An unavailable backup channel must not suppress the existing disk alert.
+        notify_disk(root, config, apply, test, False)
+        raise
+    return notify_disk(root, config, apply, test, backup)
+
+
+def notify_disk(root, config, apply, test, backup):
     path = root / ".deploy-state/disk-notification-state.json"
     previous = read_json(path, True) if path.exists() else {"formatVersion": 1, "active": {}, "lastSentAt": 0}
     if previous.get("formatVersion") != 1 or not isinstance(previous.get("active"), dict) \
@@ -168,9 +232,9 @@ def notify(root, apply=False, test=False):
     due = bool(active) and now - previous["lastSentAt"] >= interval
     planned = test or changed or due
     if not apply:
-        return {"status": "dry_run", "wouldSend": planned, "activeAlerts": len(active), "sourceBindingId": config["sourceBindingId"]}
+        return {"status": "dry_run", "wouldSend": planned or backup, "activeAlerts": len(active), "sourceBindingId": config["sourceBindingId"]}
     if not planned:
-        return {"status": "idle", "sent": False, "activeAlerts": len(active)}
+        return {"status": "sent" if backup else "idle", "sent": backup, "activeAlerts": len(active)}
     response = request_json(signed_url(config, now), message(active, old, root, test))
     if type(response.get("errcode")) is not int or response["errcode"] != 0:
         raise RuntimeError("dingtalk_delivery_rejected")

@@ -91,6 +91,20 @@ describe("backup record refresh", () => {
     expect(host.textContent).not.toContain("当前显示上次查询结果");
   });
 
+  it("refreshes on a minute boundary and stops after unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      await mount();
+      expect(api.fetch).toHaveBeenCalledTimes(1);
+      api.fetch.mockResolvedValueOnce(result("STALE"));
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(host.textContent).toContain("备份已过期");
+      app!.unmount(); app = undefined;
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(api.fetch).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("aborts the read on unmount and ignores its late result", async () => {
     const pending = deferred<BackupStatus>(); api.fetch.mockReturnValueOnce(pending.promise); await mount();
     const signal = api.fetch.mock.calls[0]![0].signal as AbortSignal;
