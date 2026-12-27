@@ -162,16 +162,14 @@ class LlmChunkReviewAggregatorTest {
         LlmHighRiskVerificationService verificationService = org.mockito.Mockito.mock(
             LlmHighRiskVerificationService.class
         );
-        org.mockito.Mockito.when(verificationService.verify(
+        org.mockito.Mockito.when(verificationService.verifyBatch(
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.same(fullDiff),
-            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.anyList(),
             org.mockito.ArgumentMatchers.any()
-        )).thenAnswer(invocation -> new LlmHighRiskVerificationOutcome(
-            invocation.getArgument(2),
-            null,
-            new LlmVerificationSummary(0, 0, 0, 0)
-        ));
+        )).thenAnswer(invocation -> invocation.<List<ReviewResult>>getArgument(2).stream()
+            .map(review -> new LlmHighRiskVerificationOutcome(review, null, LlmVerificationSummary.empty()))
+            .toList());
         LlmChunkReviewAggregator verifyingAggregator = new LlmChunkReviewAggregator(
             new LlmReviewPromptBuilder(),
             new LlmRuleReviewMerger(new RiskLevelRanker()),
@@ -198,10 +196,12 @@ class LlmChunkReviewAggregatorTest {
             budget()
         );
 
-        org.mockito.Mockito.verify(verificationService, times(2)).verify(
-            org.mockito.ArgumentMatchers.any(),
+        org.mockito.Mockito.verify(verificationService).verifyBatch(
+            org.mockito.ArgumentMatchers.same(context),
             org.mockito.ArgumentMatchers.same(fullDiff),
-            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.argThat(reviews -> reviews.size() == 2
+                && reviews.get(0).findings().getFirst().filePath().equals("src/A.java")
+                && reviews.get(1).findings().getFirst().filePath().equals("src/B.java")),
             org.mockito.ArgumentMatchers.any()
         );
     }

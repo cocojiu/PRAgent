@@ -167,7 +167,7 @@ class LlmReviewPipeline {
                 var verified = chunkReviewAggregator.scoreAndVerify(context, diff, diff,
                     context.llmReviewCaller().parseReview(reviewResultParser, callResult.content()), budget);
                 LlmCallResult completeUsage = LlmCallResult.combine(callResult, verified.verificationUsage());
-                LlmUsageCostSnapshot snapshot = costEstimator.snapshot(settings, completeUsage, false);
+                LlmUsageCostSnapshot snapshot = costEstimator.snapshot(settings, completeUsage, verified.summary().partialUsage());
                 return ReviewResult.completed(
                     verified.review().riskLevel(), verified.review().findings(), null, null, null, null,
                     promptBuilder.promptSummary(diff, context.promptContext())

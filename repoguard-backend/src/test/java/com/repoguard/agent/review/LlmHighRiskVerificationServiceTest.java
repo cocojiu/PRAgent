@@ -169,6 +169,139 @@ class LlmHighRiskVerificationServiceTest {
     }
 
     @Test
+    void spendsOneSlotOnTheCriticalCandidateWithoutReorderingTheReport() {
+        var properties = new LlmVerificationProperties();
+        properties.setMaxCandidates(1);
+        var caller = new StubCaller(true, result(verifiedJson(), 30, 10, 40));
+        var review = ReviewResult.completed("CRITICAL", List.of(candidate("HIGH"), candidate("CRITICAL"),
+            candidate("CRITICAL")));
+        var outcome = service(properties).verify(context(caller), diff(), review, activeBudget());
+        assertThat(caller.attempts).containsExactly("CRITICAL");
+        assertThat(outcome.review().findings()).extracting(ReviewFindingResult::verificationStatus)
+            .containsExactly("LIMIT_EXCEEDED", "VERIFIED", "LIMIT_EXCEEDED");
+        assertThat(outcome.summary()).isEqualTo(new LlmVerificationSummary(1, 1, 0, 2));
+        assertThat(outcome.verificationUsage().totalTokens()).isEqualTo(40);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void laterCriticalChunkWinsRegardlessOfCompletionOrder(boolean reversed) {
+        var properties = new LlmVerificationProperties();
+        properties.setMaxCandidates(1);
+        var first = diff();
+        var caller = new StubCaller(true, result(verifiedJson(), 30, 10, 40)) {
+            @Override public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff slice) {
+                return new LlmCallResult(slice == first ? "HIGH" : "CRITICAL", 100, 10, 110);
+            }
+            @Override public ReviewResult parseReview(LlmReviewResultParser parser, String severity) {
+                return ReviewResult.completed(severity, List.of(candidate(severity)));
+            }
+        };
+        var scorer = new LlmReviewQualityScorer() {
+            @Override ReviewResult score(ReviewResult raw, PullRequestDiff slice, LlmReviewContext prompt) {
+                return raw;
+            }
+        };
+        var queue = new ArrayDeque<Runnable>();
+        java.util.concurrent.Executor executor = work -> {
+            if (!reversed) {
+                work.run();
+            } else if (queue.isEmpty()) {
+                queue.add(work);
+            } else {
+                work.run();
+                queue.remove().run();
+            }
+        };
+        var aggregator = new LlmChunkReviewAggregator(new LlmReviewPromptBuilder(),
+            new LlmRuleReviewMerger(new RiskLevelRanker()), scorer, new LlmReviewCostEstimator(),
+            org.mockito.Mockito.mock(com.repoguard.agent.observability.RepoGuardMetrics.class),
+            executor, 2, 2, service(properties));
+        var chunks = List.of(new PullRequestDiffChunk(1, 2, first, 1, 1, 0, List.of()),
+            new PullRequestDiffChunk(2, 2, diff(), 1, 1, 0, List.of()));
+        var result = aggregator.aggregate(context(caller), diff(), chunks, null, activeBudget());
+        assertThat(caller.attempts).containsExactly("CRITICAL");
+        assertThat(result.llmTotalTokens()).isEqualTo(260);
+        assertThat(result.costSnapshot().costSource()).doesNotEndWith("_PARTIAL");
+
+        // No second verification response: preserve known initial usage but do not report a complete estimate.
+        var incomplete = aggregator.aggregate(context(caller), diff(), chunks, null, activeBudget());
+        assertThat(caller.attempts).containsExactly("CRITICAL", "CRITICAL");
+        assertThat(incomplete.llmTotalTokens()).isEqualTo(220);
+        assertThat(incomplete.costSnapshot().costSource()).endsWith("_PARTIAL");
+    }
+
+    @Test
+    void mixedSlicesKeepTiesAndUsageInSourceOrderWhenTheCriticalCandidateIsRejected() {
+        var properties = new LlmVerificationProperties();
+        properties.setMaxCandidates(2);
+        var caller = new StubCaller(true, result(rejectedJson(), 10, 5, 15), result(verifiedJson(), 30, 10, 40));
+        var reviews = List.of(ReviewResult.completed("HIGH", List.of(candidate("HIGH"))),
+            ReviewResult.completed("CRITICAL", List.of(candidate("HIGH"), candidate("CRITICAL"))));
+        var results = service(properties).verifyBatch(context(caller), diff(), reviews, activeBudget());
+        assertThat(caller.attempts).containsExactly("CRITICAL", "HIGH");
+        assertThat(results.getFirst().verificationUsage().totalTokens()).isEqualTo(40);
+        assertThat(results.getFirst().review().findings().getFirst().verificationStatus()).isEqualTo("VERIFIED");
+        assertThat(results.getLast().verificationUsage().totalTokens()).isEqualTo(15);
+        assertThat(results.getLast().review().findings()).extracting(ReviewFindingResult::verificationStatus)
+            .containsExactly("LIMIT_EXCEEDED");
+        assertThat(results.getLast().summary()).isEqualTo(new LlmVerificationSummary(1, 0, 1, 1));
+    }
+
+    @Test
+    void budgetExpiringDuringCriticalVerificationStopsFurtherCallsAndPreservesEvidence() {
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        var budget = ReviewBudget.startingAt(0, Duration.ofNanos(100), clock::get);
+        var caller = new StubCaller(true, result(verifiedJson(), 30, 10, 40)) {
+            @Override public LlmCallResult verifyHighRisk(ReviewPolicySettings settings, ReviewTask task,
+                PullRequestDiff diff, ReviewFindingResult candidate, LlmReviewContext context) {
+                clock.set(100);
+                return super.verifyHighRisk(settings, task, diff, candidate, context);
+            }
+        };
+        var review = ReviewResult.completed("CRITICAL", List.of(candidate("HIGH"), candidate("CRITICAL")));
+        var outcome = service(new LlmVerificationProperties()).verify(context(caller), diff(), review, budget);
+        assertThat(caller.attempts).containsExactly("CRITICAL");
+        assertThat(outcome.review().findings()).extracting(ReviewFindingResult::verificationStatus)
+            .containsExactly("UNAVAILABLE", "VERIFIED");
+        assertThat(outcome.summary()).isEqualTo(new LlmVerificationSummary(1, 1, 0, 1));
+    }
+
+    @Test
+    void knownAdmissionDenialDoesNotImplyUnreportedProviderUsage() {
+        var caller = new StubCaller(true) {
+            @Override public LlmCallResult verifyHighRisk(ReviewPolicySettings settings, ReviewTask task,
+                PullRequestDiff diff, ReviewFindingResult candidate, LlmReviewContext context) {
+                throw new LlmUsageBudgetLedger.AdmissionDeniedException("llm_task_budget_exhausted");
+            }
+        };
+        var outcome = service(new LlmVerificationProperties()).verify(context(caller), diff(),
+            ReviewResult.completed("CRITICAL", List.of(candidate("CRITICAL"))), activeBudget());
+        assertThat(outcome.summary()).isEqualTo(new LlmVerificationSummary(1, 0, 0, 1));
+        assertThat(outcome.verificationUsage()).isNull();
+    }
+
+    @Test
+    void concurrentReservationsNeverExceedTheReviewLimit() throws Exception {
+        var budget = activeBudget();
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            var reservations = java.util.stream.IntStream.range(0, 32).mapToObj(index ->
+                workers.submit(() -> {
+                    start.await();
+                    return budget.reserveVerification(4);
+                })).toList();
+            start.countDown();
+            int accepted = 0;
+            for (var future : reservations) {
+                if (future.get(5, java.util.concurrent.TimeUnit.SECONDS)) accepted++;
+            }
+            assertThat(accepted).isEqualTo(4);
+            assertThat(budget.reserveVerification(4)).isFalse();
+        }
+    }
+
+    @Test
     void verificationLimitIsSharedAcrossSlicesButIndependentAcrossReviews() {
         var properties = new LlmVerificationProperties();
         properties.setMaxCandidates(1);
@@ -391,7 +524,8 @@ class LlmHighRiskVerificationServiceTest {
             );
     }
 
-    private static final class StubCaller implements LlmReviewCaller {
+    private static class StubCaller implements LlmReviewCaller {
+        final List<String> attempts = new java.util.ArrayList<>();
 
         private final boolean supported;
         private final Queue<LlmCallResult> results;
@@ -427,6 +561,7 @@ class LlmHighRiskVerificationServiceTest {
             LlmReviewContext context
         ) {
             verificationCalls++;
+            attempts.add(candidate.severity());
             return results.remove();
         }
     }
