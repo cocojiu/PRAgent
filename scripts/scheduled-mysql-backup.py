@@ -41,8 +41,58 @@ def atomic_json(path, value, mode=0o600):
     temporary.replace(path)
 
 
+def public_metrics(state, verdict):
+    now = int(time.time())
+    metrics = {'sampled': now, 'free': shutil.disk_usage(ROOT).free}
+    if verdict is not None:
+        metrics.update(integrity=int(verdict == 'READY'), inspected=now)
+    if type(state.get('rehearsedSchema')) is int and state.get('restoreVerified') is True:
+        metrics['schema'] = state['rehearsedSchema']
+    for kind in ('offsite', 'binlog', 'pitr'):
+        receipt = read_projection(kind)
+        checked, passed = receipt.get('checked'), receipt.get('passed')
+        if type(checked) is int and 0 < checked <= now and type(passed) is bool:
+            metrics[kind + 'At'] = checked
+            metrics[kind + 'Ok'] = int(passed)
+            cutoff = receipt.get('cutoff')
+            if kind == 'pitr' and passed and type(cutoff) is int and 0 < cutoff <= checked:
+                metrics['cutoff'] = cutoff
+
+    previous = read_projection('status').get('metrics')
+    history = []
+    if isinstance(previous, dict):
+        for i in range(7):
+            row = tuple(previous.get(k + str(i)) for k in ('at', 'size', 'space', 'duration'))
+            if all(type(v) is int and 0 <= v < 2**53 for v in row) and 0 < row[0] <= now:
+                history.append(row)
+    if state.get('state') == 'success':
+        end = state['finishedAtUnix']
+        if not history or end > history[0][0]:
+            history.insert(0, (end, state['archive']['bytes'], metrics['free'], end - state['startedAtUnix']))
+    for i, row in enumerate(history[:7]):
+        for key, value in zip(('at', 'size', 'space', 'duration'), row):
+            metrics[key + str(i)] = value
+    return metrics
+
+
+def read_projection(name):
+    path = PUBLIC_STATUS_ROOT / (name + '.json')
+    try:
+        if stat.S_ISREG(path.lstat().st_mode) and path.stat().st_size <= 65536:
+            data = json.loads(path.read_bytes())
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
 def write_status(state):
     atomic_json(ROOT / 'status.json', state)
+    publish_status(state)
+
+
+def publish_status(state, verdict=None):
     if os.environ.get('REPOGUARD_BACKUP_STATUS_PUBLISH') != 'true':
         return
     try:
@@ -62,6 +112,7 @@ def write_status(state):
             public['reason'] = state['reason']
         if isinstance(state.get('archive'), dict) and type(state['archive'].get('bytes')) is int:
             public['archive'] = {'bytes': state['archive']['bytes']}
+        public['metrics'] = public_metrics(state, verdict)
         atomic_json(PUBLIC_STATUS_ROOT / 'status.json', public, mode=0o644)
     except Exception:
         # Failure of this optional projection must not prevent the actual backup or expose exception data.
@@ -587,6 +638,8 @@ def inspect_record(max_age_hours=30, *, inventory=True):
             record, code = backup_status(max_age_hours)
             verdict = verify_archive(record['archive']) if 'archive' in record else 'NOT_CHECKED'
             if not inventory:
+                if record.get('recordedState') == 'success' and 'archive' in record:
+                    publish_status(dict(record, state='success'), verdict)
                 return record, code, verdict
             try:
                 record.update(inventory_unverified(ROOT, ROOT.parent.parent / 'backup-operations'))

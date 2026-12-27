@@ -12,4 +12,5 @@ export interface BackupStatus {
   archiveIntegrityChecked: boolean;
   processLivenessChecked: boolean;
   timerEnabledChecked: boolean;
+  metrics?: Record<string, number>;
 }
