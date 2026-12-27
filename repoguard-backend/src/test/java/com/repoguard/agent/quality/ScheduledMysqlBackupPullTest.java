@@ -107,6 +107,24 @@ class ScheduledMysqlBackupPullTest {
                 assert channel.notify_backup(destination, {}, True)
                 assert not channel.notify_backup(destination, {}, True)
                 assert send.call_count == 2 and '恢复' in send.call_args.args[1]['markdown']['title']
+                due = (now - 43200) // 86400 * 86400 + 43200
+                checked = due + 1800
+                state.update(finishedAtUnix=checked)
+                state['metrics'].update(inspected=checked, timerDue=due, timerChecked=checked,
+                                        timerAt=due-86400, timerResult=3)
+                m.atomic_json(status,state)
+                assert channel.recovery_reasons(destination, checked)[0] == ['定时备份未按时触发']
+                state['metrics'].update(timerAt=due+20, timerResult=1)
+                m.atomic_json(status,state)
+                assert channel.recovery_reasons(destination, checked) == ([], True)
+                assert channel.recovery_reasons(destination, checked+7201)[1] is False
+                assert channel.timer_health(dict(state['metrics'],timerResult=2),checked) == ('定时备份执行失败',False)
+                assert channel.timer_health(dict(state['metrics'],timerResult=0),checked) == ('定时备份证据不足',False)
+                assert channel.timer_health(dict(state['metrics'],timerAt=0),checked) == ('定时备份未按时触发',False)
+                assert channel.timer_health(state['metrics'],due+86400) == (None,False)
+                assert channel.timer_health(state['metrics'],checked+86400) == ('定时备份记录过期',False)
+                del state['metrics']['timerDue']
+                assert channel.timer_health(state['metrics'],checked)[1] is False
         elif scenario == 'capacity':
             import os, time, runpy, types
             reserve = runpy.run_path(str(Path(sys.argv[1]).with_name('binlog-retention.py')))['reserve']
@@ -392,6 +410,27 @@ class ScheduledMysqlBackupPullTest {
             with patch.object(m.subprocess, 'run', side_effect=FileNotFoundError()):
                 assert m.timer_evidence(state) == {'timerRun':'UNCONFIRMED'}
             assert evidence(delay=120)['timerRun'] == 'UNCONFIRMED'
+            due = 1798459200  # 2026-12-28 20:00 Asia/Shanghai
+            def scheduled(offset, result, age=1800):
+                data = dict(timerRun=result, timerTriggeredAtUnix=due+offset)
+                return m.scheduled_metrics(data, due+age)
+            assert scheduled(-86400,'MATCHED')['timerResult'] == 3
+            assert scheduled(-86400,'MATCHED',1799)['timerResult'] == 5
+            assert scheduled(1,'MATCHED')['timerResult'] == 1
+            assert scheduled(1,'FAILED')['timerResult'] == 2
+            assert scheduled(1,'RUNNING',60)['timerResult'] == 4
+            assert scheduled(1,'UNCONFIRMED')['timerResult'] == 0
+            assert scheduled(2,'MATCHED',1)['timerResult'] == 0
+            assert m.scheduled_metrics({}, due+1800)['timerResult'] == 0
+            assert scheduled(1,'MATCHED')['timerDue'] == due
+            assert scheduled(-due,'UNCONFIRMED')['timerResult'] == 3
+            def bus(value):
+                return types.SimpleNamespace(stdout=value.encode())
+            with patch.object(m.subprocess, 'run', return_value=bus('t 0')):
+                assert m.timer_evidence(state)['timerTriggeredAtUnix'] == 0
+            with patch.object(m.subprocess, 'run', side_effect=[
+                    bus(f't {(now-610)*1000000}'),bus('s "activating"'),bus(f't {(now-605)*1000000}')]):
+                assert m.timer_evidence(dict(state,state='running'))['timerRun'] == 'RUNNING'
             assert evidence(startedAtUnix=now-900)['timerRun'] == 'UNCONFIRMED'
             assert evidence(finishedAtUnix=now-1)['timerRun'] == 'UNCONFIRMED'
             assert evidence(status='FAILED')['timerRun'] == 'UNCONFIRMED'
@@ -438,6 +477,9 @@ class ScheduledMysqlBackupPullTest {
             m.atomic_json(projection / 'status.json', dict(metrics={'at0':now-86400, 'size0':17,
                 'space0':123, 'duration0':8, 'secret':'forbidden'}))
             with patch.object(m, 'PUBLIC_STATUS_ROOT', projection):
+                with patch.object(m, 'timer_evidence', return_value={'timerTriggeredAtUnix':0}), \
+                     patch.object(m.time, 'time', return_value=due+1800):
+                    assert m.public_metrics(state, 'READY')['timerResult'] == 3
                 metrics = m.public_metrics(state, 'ARCHIVE_MISMATCH')
                 assert metrics['integrity'] == 0 and 'binlogAt' not in metrics
                 assert metrics['offsiteOk'] == 1 and 'secret' not in metrics

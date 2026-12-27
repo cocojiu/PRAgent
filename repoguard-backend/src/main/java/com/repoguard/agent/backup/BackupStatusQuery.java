@@ -52,7 +52,7 @@ public class BackupStatusQuery {
             Map<String, Long> metrics = new java.util.HashMap<>();
             for (var field : record.path("metrics").properties()) {
                 String key = field.getKey();
-                if (key.matches("sampled|free|schema|integrity|inspected|cutoff|rto|rpo|drills|met|recoverySeconds|lossSeconds|(offsite|binlog|pitr)(At|Ok)|(size|space|at|duration)[0-6]")) {
+                if (key.matches("sampled|timer(Due|At|Result|Checked)|free|schema|integrity|inspected|cutoff|rto|rpo|drills|met|recoverySeconds|lossSeconds|(offsite|binlog|pitr)(At|Ok)|(size|space|at|duration)[0-6]")) {
                     long value = number(record.path("metrics"), key);
                     if (value >= 0 && value < (1L << 53)) metrics.put(key, value);
                 }

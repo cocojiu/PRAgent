@@ -8,6 +8,7 @@
         <small>{{ item.at ? date(item.at) : '暂无核查时间' }}</small>
       </div>
     </div>
+    <p>每日北京时间 20:00 计划备份，20:30 核查。最近触发 {{ date(m.timerAt) }}，手动快照不计入定时执行。</p>
     <p v-if="alerts.length" role="alert">请核查{{ alerts.join('、') }}。未通过核查前，请保留原始备份。</p>
     <p>最近验证的回放截止时间为 {{ cutoff }}。日志归档通过仅覆盖本批次，不能证明可恢复到当前时间。</p>
     <div class="storage" aria-label="时间点演练目标">
@@ -61,6 +62,24 @@ const valid = (at?: number) => at != null && at > 0 && at <= now.value;
 const date = (at?: number) => valid(at) ? formatDateTime(new Date(Number(at) * 1000)) : "未记录";
 const size = (bytes?: number) => bytes == null ? "未记录" : bytes >= 1073741824
   ? (bytes / 1073741824).toFixed(2) + " GiB" : (bytes / 1048576).toFixed(2) + " MiB";
+const timerState = computed(() => {
+  const { timerDue, timerAt, timerChecked, timerResult } = m.value;
+  if (!valid(timerChecked) || !timerChecked || !timerDue) return "证据不足";
+  const due = Math.floor((now.value - 43200) / 86400) * 86400 + 43200;
+  const waiting = now.value < due + 1800;
+  if (timerDue !== due || timerChecked < due || now.value - timerChecked > 7200) {
+    return waiting ? "等待核查" : "记录过期";
+  }
+  if (timerAt == null || timerAt < 0 || timerAt > timerChecked) return "证据不足";
+  if (timerAt < due) {
+    if (waiting) return "等待核查";
+    return timerResult === 3 || timerResult === 5 ? "未按时触发" : "证据不足";
+  }
+  if (timerResult === 1) return "已匹配";
+  if (timerResult === 2) return "执行失败";
+  if (timerResult === 4 && now.value - timerAt <= 960) return "运行中";
+  return waiting ? "等待核查" : "证据不足";
+});
 const checks = computed(() => {
   const data = m.value;
   const check = (label: string, at: number | undefined, result: number | undefined, hours: number) => {
@@ -69,6 +88,8 @@ const checks = computed(() => {
     return { label, at, state, ok: state === "通过" };
   };
   return [
+    { label: "定时执行", at: data.timerChecked, state: timerState.value,
+      ok: ["已匹配", "等待核查", "运行中"].includes(timerState.value) },
     check("本地完整性", data.inspected, data.integrity, 2),
     check("异地主副恢复", data.offsiteAt, data.offsiteOk, 8),
     check("日志连续性", data.binlogAt, data.binlogOk, 2),

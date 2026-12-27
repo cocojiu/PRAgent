@@ -149,7 +149,26 @@ def message(active, previous, root, test=False):
     return {"msgtype": "markdown", "markdown": {"title": title, "text": "\n".join(lines)}}
 
 
-def recovery_reasons(root, now):
+def timer_health(data, now):
+    """Return a problem and whether the schedule supports a recovery notification."""
+    if not any(key.startswith('timer') for key in data):
+        return None, False  # Legacy snapshot cannot confirm timer recovery.
+    due = (int(now) - 43200) // 86400 * 86400 + 43200
+    checked, trigger, result = (data.get(key) for key in ('timerChecked', 'timerAt', 'timerResult'))
+    if (type(checked) is not int or not now - 7200 <= checked <= now
+            or data.get('timerDue') != due or checked < due):
+        return (None if now < due + 1800 else '定时备份记录过期'), False
+    if type(trigger) is int and 0 <= trigger <= checked and type(result) is int:
+        if trigger < due:
+            return (None if now < due + 1800 else '定时备份未按时触发'), False
+        if result == 1:
+            return None, True
+        if result == 2:
+            return '定时备份执行失败', False
+    return (None if now < due + 1800 else '定时备份证据不足'), False
+
+
+def recovery_reasons(root, now, require_timer=False):
     try:
         directory = root / 'backup-status'
         secure_path(directory)
@@ -172,11 +191,15 @@ def recovery_reasons(root, now):
                     and inspected >= status['finishedAtUnix'] and status.get('state') == 'success')
         if not running and (data.get('integrity') == 0 or (not waiting and not verified)):
             reasons.append('归档校验失败或过期')
+        timer_problem, matched = timer_health(data, now)
+        if timer_problem:
+            reasons.append(timer_problem)
         if os.getenv('REPOGUARD_OFFSITE_ALERTS') == 'true':
             for key, label, hours in [('offsite', '异地恢复', 8), ('binlog', '日志归档', 2), ('pitr', '时间点回放', 24)]:
                 if data.get(key + 'Ok') != 1 or not fresh(data.get(key + 'At'), hours):
                     reasons.append(label + '失败或过期')
-        return reasons, verified
+        legacy = not any(key.startswith('timer') for key in data)
+        return reasons, verified and (matched or (legacy and not require_timer))
     except (OSError, RuntimeError, ValueError, TypeError, KeyError):
         return ['备份状态不可读取'], False
 
@@ -185,8 +208,8 @@ def notify_backup(root, config, apply):
     path = root / '.deploy-state/backup-notification-state.json'
     previous = read_json(path, True) if path.exists() else {}
     now = time.time()
-    reasons, verified = recovery_reasons(root, now)
     old = previous.get('reasons', [])
+    reasons, verified = recovery_reasons(root, now, any(str(item).startswith('定时备份') for item in old))
     # Decide from one snapshot. A previous archive's check cannot resolve the alert.
     if not reasons and old and not verified:
         return False

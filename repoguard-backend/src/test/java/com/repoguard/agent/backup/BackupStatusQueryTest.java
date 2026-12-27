@@ -47,6 +47,15 @@ class BackupStatusQueryTest {
         assertThat(query(input).read().status()).isEqualTo("UNREADABLE_OR_INVALID");
     }
 
+    @Test void exposesScheduledEvidenceSeparatelyFromTheSnapshot() throws Exception {
+        var input = success();
+        var timer = Map.of("timerDue", 100L, "timerAt", 101L, "timerResult", 1L, "timerChecked", 200L);
+        input.put("metrics", timer);
+        var response = query(input).read();
+        assertThat(response.metrics()).isEqualTo(timer);
+        assertThat(response.timerEnabledChecked()).isFalse();
+    }
+
     @Test void disabledAndMissingAreExplicit() {
         assertThat(new BackupStatusQuery(json, "", 30).read().status()).isEqualTo("DISABLED");
         assertThat(new BackupStatusQuery(json, directory.resolve("missing").toString(), 30).read().status()).isEqualTo("MISSING");

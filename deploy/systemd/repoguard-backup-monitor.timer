@@ -3,6 +3,7 @@ Description=Monitor RepoGuard MySQL snapshot records every hour
 
 [Timer]
 OnCalendar=hourly
+OnCalendar=*-*-* 20:30:00 Asia/Shanghai
 Persistent=true
 
 [Install]
