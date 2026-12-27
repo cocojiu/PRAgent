@@ -25,5 +25,13 @@ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
 tables="$(query <<<"SELECT COUNT(*) FROM information_schema.tables WHERE table_type='BASE TABLE'
     AND table_schema NOT IN ('mysql','information_schema','performance_schema','sys')")"
 [[ "$tables" =~ ^[1-9][0-9]*$ ]]
-docker exec "$container" sh -ec \
-    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqlcheck --user=root --all-databases --check' >/dev/null 2>&1
+# The pinned image provides the mysql client, but may omit mysqlcheck.
+query <<'SQL' | query 2>/dev/null | awk -F '\t' -v expected="$tables" '
+    $3 == "status" && $4 == "OK" { passed++; next }
+    { bad = 1 }
+    END { if (bad || passed != expected) exit 1 }'
+SELECT CONCAT('CHECK TABLE `', REPLACE(table_schema, '`', '``'), '`.`', REPLACE(table_name, '`', '``'), '`;')
+FROM information_schema.tables WHERE table_type='BASE TABLE'
+AND table_schema NOT IN ('mysql','information_schema','performance_schema','sys')
+AND table_schema REGEXP '^[A-Za-z0-9_]+$' AND table_name REGEXP '^[A-Za-z0-9_]+$';
+SQL
