@@ -150,6 +150,25 @@ jobs:
             "cd '${DEPLOY_PATH}' && bash scripts/archive-prod-mysql-binlogs.sh --ack '${LAST_BINLOG}' '${ARCHIVE_SHA256}'"
           echo "completed=true" >>"${GITHUB_OUTPUT}"
 
+      - name: Record binlog verification and flag failures
+        if: ${{ !cancelled() && (failure() || steps.acknowledge.outputs.completed == 'true') }}
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
+          VERIFIED: ${{ steps.acknowledge.outputs.completed == 'true' }}
+        run: |
+          set -euo pipefail
+          outcome=failed
+          if [[ "$VERIFIED" == true ]]; then
+            outcome=passed
+          else
+            echo "::error::binlog verification failed. Inspect the last successful recovery point."
+          fi
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "python3 -I -B - binlog $outcome" < scripts/record-recovery-check.py
+
       - name: Summary
         if: always()
         shell: bash

@@ -144,6 +144,8 @@ jobs:
         shell: bash
         env:
           BACKUP_DIRECTORY: ${{ steps.copy.outputs.directory }}
+          REHEARSE_OFFSITE: 'true'
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.REPOGUARD_BACKUP_ENCRYPTION_PASSWORD }}
           BACKUP_NAME: ${{ steps.backup.outputs.name }}
           BACKUP_SHA256: ${{ steps.backup.outputs.sha256 }}
           REPOGUARD_BACKUP_BUCKET: ${{ secrets.REPOGUARD_BACKUP_BUCKET || vars.REPOGUARD_BACKUP_BUCKET }}
@@ -197,6 +199,25 @@ jobs:
           [[ "$(awk -F= '$1 == "RETENTION_APPLIED" {print $2}' "${result}")" == "true" ]]
           [[ "$(awk -F= '$1 == "RETENTION_COUNT" {print $2}' "${result}")" == "7" ]]
           echo "applied=true" >>"${GITHUB_OUTPUT}"
+
+      - name: Record offsite verification and flag failures
+        if: ${{ !cancelled() && (failure() || steps.object_storage.outputs.verified == 'true') }}
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
+          VERIFIED: ${{ steps.object_storage.outputs.verified == 'true' }}
+        run: |
+          set -euo pipefail
+          outcome=failed
+          if [[ "$VERIFIED" == true ]]; then
+            outcome=passed
+          else
+            echo "::error::offsite verification failed. Inspect the last successful recovery point."
+          fi
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "python3 -I -B - offsite $outcome" < scripts/record-recovery-check.py
 
       - name: Summary
         if: always()

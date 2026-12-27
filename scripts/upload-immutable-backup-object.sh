@@ -118,6 +118,19 @@ upload_and_verify() {
     <<<"${head}" >/dev/null \
     || fail "${label}_immutable_object_verification_failed"
 
+  local copy="${temporary_dir}/${label}.enc"
+  aws_for_target "$region" "$endpoint" s3api get-object --bucket "$bucket" --key "$object_key" \
+    --version-id="$version_id" --checksum-mode ENABLED --output json "$copy" \
+    | jq -e --arg version "$version_id" '.VersionId == $version' >/dev/null \
+    || fail "${label}_version_read_failed"
+  [[ "$(sha256sum -- "$copy" | awk '{print $1}')" == "$expected_sha256" ]] \
+    || fail "${label}_download_digest_mismatch"
+  if [[ "$backup_class" == mysql && "${REHEARSE_OFFSITE:-false}" == true ]]; then
+    bash "$(dirname -- "$0")/rehearse-offsite-mysql.sh" "$copy" || fail "${label}_offsite_restore_failed"
+    printf '%s_RESTORE_VERIFIED=true\n' "${label^^}"
+  fi
+  rm -- "$copy"
+
   printf '%s_OBJECT_URI=s3://%s/%s\n' "${label^^}" "${bucket}" "${object_key}"
   printf '%s_OBJECT_VERSION_BASE64=%s\n' "${label^^}" "$(printf '%s' "${version_id}" | base64 | tr -d '\r\n')"
   printf '%s_OBJECT_VERIFIED=true\n' "${label^^}"
