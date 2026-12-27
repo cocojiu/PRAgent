@@ -1,19 +1,19 @@
 package com.repoguard.agent.review;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /**
  * Applies the chunk-count and in-flight capacity limits while preserving the
@@ -47,43 +47,38 @@ final class LlmChunkReviewScheduler {
         Objects.requireNonNull(fallback, "fallback");
 
         List<T> outcomes = new ArrayList<>(Collections.nCopies(chunks.size(), null));
-        Deque<PendingChunk<T>> inFlight = new ArrayDeque<>(maxInFlightChunks);
+        Map<Integer, PendingChunk<T>> inFlight = new LinkedHashMap<>();
+        var completed = new LinkedBlockingQueue<Integer>();
         int llmChunkLimit = Math.min(chunks.size(), maxTotalChunks);
         int nextChunkIndex = 0;
-
         try {
-            nextChunkIndex = fillWindow(
-                chunks,
-                budget,
-                reviewer,
-                fallback,
-                outcomes,
-                inFlight,
-                nextChunkIndex,
-                llmChunkLimit
-            );
-            while (!inFlight.isEmpty()) {
-                PendingChunk<T> pending = inFlight.removeFirst();
-                AwaitedChunk<T> awaited = await(pending, budget, fallback);
-                outcomes.set(pending.index(), awaited.outcome());
-                if (awaited.budgetExhausted()) {
+            while (true) {
+                while (nextChunkIndex < llmChunkLimit && inFlight.size() < maxInFlightChunks && !budget.exhausted()) {
+                    int index = nextChunkIndex++;
+                    PullRequestDiffChunk chunk = chunks.get(index);
+                    FutureTask<T> future = new FutureTask<>(() -> reviewer.review(chunk)) {
+                        @Override protected void done() { completed.add(index); }
+                    };
+                    try {
+                        chunkExecutor.execute(future);
+                        inFlight.put(index, new PendingChunk<>(index, chunk, future));
+                    } catch (RejectedExecutionException ex) {
+                        outcomes.set(index, fallback.fallback(chunk, EXECUTOR_REJECTED_CATEGORY, ex));
+                    }
+                }
+                if (inFlight.isEmpty()) break;
+                Integer index = completed.poll(budget.remainingNanos(), TimeUnit.NANOSECONDS);
+                if (index == null) {
                     harvestCompletedAndCancelRemaining(inFlight, outcomes, fallback);
                     break;
                 }
-                nextChunkIndex = fillWindow(
-                    chunks,
-                    budget,
-                    reviewer,
-                    fallback,
-                    outcomes,
-                    inFlight,
-                    nextChunkIndex,
-                    llmChunkLimit
-                );
+                outcomes.set(index, completedOutcome(inFlight.remove(index), fallback));
             }
-        } catch (RuntimeException ex) {
-            cancelRemaining(inFlight);
-            throw ex;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new CompletionException(ex);
+        } finally {
+            for (PendingChunk<T> pending : inFlight.values()) pending.future().cancel(true);
         }
 
         fillFallbacks(
@@ -105,78 +100,12 @@ final class LlmChunkReviewScheduler {
         return outcomes;
     }
 
-    private <T> int fillWindow(
-        List<PullRequestDiffChunk> chunks,
-        ReviewBudget budget,
-        ChunkReviewer<T> reviewer,
-        ChunkFallback<T> fallback,
-        List<T> outcomes,
-        Deque<PendingChunk<T>> inFlight,
-        int nextChunkIndex,
-        int llmChunkLimit
-    ) {
-        int next = nextChunkIndex;
-        while (next < llmChunkLimit && inFlight.size() < maxInFlightChunks && !budget.exhausted()) {
-            PullRequestDiffChunk chunk = chunks.get(next);
-            int outcomeIndex = next;
-            FutureTask<T> future = new FutureTask<>(() -> reviewer.review(chunk));
-            try {
-                chunkExecutor.execute(future);
-                inFlight.addLast(new PendingChunk<>(outcomeIndex, chunk, future));
-            } catch (RejectedExecutionException ex) {
-                outcomes.set(outcomeIndex, fallback.fallback(chunk, EXECUTOR_REJECTED_CATEGORY, ex));
-            }
-            next++;
-        }
-        return next;
-    }
-
-    private <T> AwaitedChunk<T> await(
-        PendingChunk<T> pending,
-        ReviewBudget budget,
-        ChunkFallback<T> fallback
-    ) {
-        FutureTask<T> future = pending.future();
-        try {
-            long remainingNanos = budget.remainingNanos();
-            if (remainingNanos <= 0 && !future.isDone()) {
-                future.cancel(true);
-                return new AwaitedChunk<>(
-                    fallback.fallback(pending.chunk(), BUDGET_EXHAUSTED_CATEGORY, null),
-                    true
-                );
-            }
-            T outcome = remainingNanos <= 0
-                ? future.get()
-                : future.get(remainingNanos, TimeUnit.NANOSECONDS);
-            return new AwaitedChunk<>(outcome, budget.exhausted());
-        } catch (TimeoutException ex) {
-            future.cancel(true);
-            return new AwaitedChunk<>(
-                fallback.fallback(pending.chunk(), BUDGET_EXHAUSTED_CATEGORY, null),
-                true
-            );
-        } catch (CancellationException ex) {
-            return new AwaitedChunk<>(
-                fallback.fallback(pending.chunk(), BUDGET_EXHAUSTED_CATEGORY, null),
-                budget.exhausted()
-            );
-        } catch (ExecutionException ex) {
-            throw ex.getCause() instanceof RuntimeException cause ? cause : new CompletionException(ex.getCause());
-        } catch (InterruptedException ex) {
-            future.cancel(true);
-            Thread.currentThread().interrupt();
-            throw new CompletionException(ex);
-        }
-    }
-
     private <T> void harvestCompletedAndCancelRemaining(
-        Deque<PendingChunk<T>> inFlight,
+        Map<Integer, PendingChunk<T>> inFlight,
         List<T> outcomes,
         ChunkFallback<T> fallback
     ) {
-        while (!inFlight.isEmpty()) {
-            PendingChunk<T> pending = inFlight.removeFirst();
+        for (PendingChunk<T> pending : inFlight.values()) {
             FutureTask<T> future = pending.future();
             if (!future.isDone()) {
                 boolean cancelled = future.cancel(true);
@@ -220,13 +149,6 @@ final class LlmChunkReviewScheduler {
         }
     }
 
-    private <T> void cancelRemaining(Deque<PendingChunk<T>> inFlight) {
-        for (PendingChunk<T> pending : inFlight) {
-            pending.future().cancel(true);
-        }
-        inFlight.clear();
-    }
-
     private static int requirePositive(int value, String name) {
         if (value < 1) {
             throw new IllegalArgumentException(name + " must be positive");
@@ -245,8 +167,5 @@ final class LlmChunkReviewScheduler {
     }
 
     private record PendingChunk<T>(int index, PullRequestDiffChunk chunk, FutureTask<T> future) {
-    }
-
-    private record AwaitedChunk<T>(T outcome, boolean budgetExhausted) {
     }
 }
