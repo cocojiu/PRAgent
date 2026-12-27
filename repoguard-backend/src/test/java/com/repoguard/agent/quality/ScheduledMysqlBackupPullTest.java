@@ -15,7 +15,7 @@ class ScheduledMysqlBackupPullTest {
     @TempDir Path temporaryDirectory;
 
     @ParameterizedTest
-    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr", "inventory"})
+    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr", "inventory", "capacity", "alerts"})
     void checksArchiveIntegrityForDownloadAndDeployment(String scenario) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isRegularFile(root.resolve("scripts/scheduled-mysql-backup.py"))) {
@@ -79,7 +79,65 @@ class ScheduledMysqlBackupPullTest {
             m.ROOT = PureWindowsPath('/opt/repoguard/backups/scheduled-mysql')
         elif scenario == 'posix-path':
             m.ROOT = PurePosixPath('/opt/repoguard/backups/scheduled-mysql')
-        if scenario == 'inventory':
+        if scenario == 'alerts':
+            import types, time, os
+            alert = importlib.util.spec_from_file_location('alerts', Path(sys.argv[1]).with_name('disk-notify.py'))
+            channel = importlib.util.module_from_spec(alert)
+            with patch.dict(sys.modules, {'fcntl': types.SimpleNamespace()}):
+                alert.loader.exec_module(channel)
+            destination.mkdir()
+            (destination/'.deploy-state').mkdir()
+            (destination/'backup-status').mkdir()
+            status = destination/'backup-status/status.json'
+            now = int(time.time())
+            state = dict(scope='mysql-logical-snapshot', state='success', finishedAtUnix=now,
+                         restoreVerified=True, storageBudgetExceeded=False, metrics=dict(integrity=0, inspected=now))
+            with patch.object(channel, 'secure_path'), patch.object(channel, 'signed_url', return_value='mock'), \
+                 patch.object(channel, 'request_json', return_value={'errcode':0}) as send:
+                m.atomic_json(status,state)
+                assert channel.notify_backup(destination, {}, False) and not send.called
+                assert channel.notify_backup(destination, {}, True)
+                assert not channel.notify_backup(destination, {}, True)
+                state['metrics']['integrity'] = 1
+                state['metrics']['inspected'] = now - 1
+                m.atomic_json(status,state)
+                assert not channel.notify_backup(destination, {}, True)
+                state['metrics']['inspected'] = now
+                m.atomic_json(status,state)
+                assert channel.notify_backup(destination, {}, True)
+                assert not channel.notify_backup(destination, {}, True)
+                assert send.call_count == 2 and '恢复' in send.call_args.args[1]['markdown']['title']
+        elif scenario == 'capacity':
+            import os, time, runpy, types
+            reserve = runpy.run_path(str(Path(sys.argv[1]).with_name('binlog-retention.py')))['reserve']
+            destination.mkdir()
+            def pair(n):
+                path = destination / f'repoguard-binlog-{n:06d}-{n:06d}-20300101T000000Z.tar.gz.enc'
+                path.write_bytes(body)
+                Path(str(path)+'.sha256').write_text(entry['sha256']+'  '+path.name+'\\n')
+                ack = Path(str(path)+'.ack')
+                ack.write_text(entry['sha256']+'\\n', newline='')
+                old = time.time()-8*86400
+                os.utime(ack, (old, old))
+                return path
+            good, missing, corrupt, latest = map(pair, range(1,5))
+            linked = pair(0)
+            os.link(linked, destination/'pinned')
+            fresh = pair(5)
+            os.utime(str(fresh)+'.ack', None)
+            Path(str(missing)+'.ack').unlink()
+            corrupt.write_bytes(body[::-1])
+            with patch.object(m.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=2**34)):
+                reserve(destination, '000004', 100, 2**24, False)
+                assert good.exists()
+                reserve(destination, '000004', 100, 2**24, True)
+                assert not good.exists() and all(p.exists() for p in (missing, corrupt, latest, linked))
+                reserve(destination, '000006', 100, 2**24, True)
+                assert fresh.exists() and linked.exists()
+                try: reserve(destination, '000004', 100, 1024, False)
+                except ValueError as e: assert str(e) == 'binlog_budget_exhausted'
+                else: raise AssertionError('budget ignored')
+        elif scenario == 'inventory':
             import os
             root = destination.resolve()
             root.mkdir()
@@ -143,14 +201,20 @@ class ScheduledMysqlBackupPullTest {
             rejects('truncated_binlog_header', plan)
             (destination/second).write_bytes(log(10))
             assert plan() == [first, second]
-            def unpack(member):
+            def unpack(member, body=b''):
                 data = io.BytesIO()
                 with tarfile.open(fileobj=data, mode='w:gz') as archive:
-                    archive.addfile(tarfile.TarInfo(member))
+                    info = tarfile.TarInfo(member)
+                    info.size = len(body)
+                    archive.addfile(info, io.BytesIO(body))
                 data.seek(0)
                 helper['unpack'](destination, data)
             rejects('unexpected_binlog_member', lambda: unpack('../base.sql'))
             rejects('duplicate_binlog', lambda: unpack(first))
+            original = (destination/first).read_bytes()
+            unpack(first, original)
+            rejects('duplicate_binlog', lambda: unpack(first, original[:-1] + bytes([original[-1] ^ 1])))
+            assert (destination/first).read_bytes() == original
         elif scenario == 'tables':
             import os, subprocess
             script = Path(sys.argv[1]).with_name('backup-data-digest.py')
@@ -354,8 +418,21 @@ class ScheduledMysqlBackupPullTest {
             monitor('ARCHIVE_MISMATCH')
             archive.write_bytes(body)
             monitor('SUCCESS_RECORDED', 0)
+            import runpy
+            receipt = runpy.run_path(str(Path(sys.argv[1]).with_name('record-recovery-check.py')))['record']
             projection = m.ROOT / 'public'
             projection.mkdir(mode=0o755)
+            receipt.__globals__['ROOT'] = projection
+            original_lstat = Path.lstat
+            def public_lstat(path):
+                if path == projection and sys.platform == 'win32': return types.SimpleNamespace(st_mode=0o40755)
+                return original_lstat(path)
+            with patch.object(Path, 'lstat', autospec=True, side_effect=public_lstat):
+                receipt('pitr','failed')
+                receipt('pitr','passed',now-60,now-50,now-10,40,10)
+                try: receipt('pitr','passed',now-20,now-50,now-10,40,10)
+                except ValueError: pass
+                else: raise AssertionError('invalid cutoff accepted')
             m.atomic_json(projection / 'offsite.json', dict(checked=now-20, passed=True))
             m.atomic_json(projection / 'binlog.json', dict(checked=now+100, passed=True))
             m.atomic_json(projection / 'status.json', dict(metrics={'at0':now-86400, 'size0':17,
@@ -364,6 +441,8 @@ class ScheduledMysqlBackupPullTest {
                 metrics = m.public_metrics(state, 'ARCHIVE_MISMATCH')
                 assert metrics['integrity'] == 0 and 'binlogAt' not in metrics
                 assert metrics['offsiteOk'] == 1 and 'secret' not in metrics
+                assert metrics['met'] == 1 and metrics['drills'] == 2
+                assert metrics['recoverySeconds'] == 40 and metrics['lossSeconds'] == 10
                 assert metrics['size0'] == len(body) and metrics['size1'] == 17
             archive.unlink()
             monitor('ARCHIVE_MISMATCH')

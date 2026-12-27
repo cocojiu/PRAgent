@@ -31,6 +31,20 @@ if [[ -f "${BINLOG_ROOT}/.last-offsite-binlog" ]]; then
   validate_binlog_name "${last_offsite}"
 fi
 pending="${BINLOG_ROOT}/.pending-archive"
+# Locate the original ciphertext even for a pending receipt written by the previous release.
+pending_path() {
+  local file
+  for file in "$BINLOG_ROOT/repoguard-binlog-${first#*.}-${end#*.}-"*.tar.gz.enc; do
+    [[ -f "$file" && ! -L "$file" && -f "$file.sha256" && ! -L "$file.sha256" ]] || continue
+    [[ "${file##*/}" =~ ^repoguard-binlog-[0-9]{6}-[0-9]{6}-[0-9]{8}T[0-9]{6}Z\.tar\.gz\.enc$ ]] || continue
+    [[ "$(<"$file.sha256")" == "$digest  ${file##*/}" ]] || continue
+    [[ "$(sha256sum -- "$file" | cut -d ' ' -f 1)" == "$digest" ]] || continue
+    printf '%s\n' "$file"
+    return 0
+  done
+  return 1
+}
+
 if [[ "${1:-}" == "--ack" ]]; then
   acknowledged="${2:-}"
   validate_binlog_name "${acknowledged}"
@@ -43,6 +57,9 @@ if [[ "${1:-}" == "--ack" ]]; then
   if [[ -n "$last_offsite" ]]; then
     (( 10#${first#*.} == 10#${last_offsite#*.} + 1 )) || fail "binlog_sequence_gap"
   fi
+  verified_path="$(pending_path)" || fail "pending_archive_mismatch"
+  printf '%s\n' "$digest" >"$verified_path.ack.tmp"
+  mv -- "$verified_path.ack.tmp" "$verified_path.ack"
   printf '%s\n' "$acknowledged" >"${BINLOG_ROOT}/.last-offsite-binlog.tmp"
   mv -- "${BINLOG_ROOT}/.last-offsite-binlog.tmp" "${BINLOG_ROOT}/.last-offsite-binlog"
   echo "BINLOG_ACKNOWLEDGED=${acknowledged}"
@@ -58,7 +75,24 @@ for command_name in awk cut date docker flock mktemp openssl sha256sum tar; do
   command -v "${command_name}" >/dev/null 2>&1 || fail "missing_required_command_${command_name}"
 done
 
-
+if [[ -f "$pending" ]]; then
+  IFS=' ' read -r previous first end digest <"$pending" || fail "invalid_archive_receipt"
+  validate_binlog_name "$first"
+  validate_binlog_name "$end"
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || fail "invalid_archive_receipt"
+  if [[ "$end" != "$last_offsite" ]]; then
+    [[ "$previous" == "${last_offsite:-initial}" && ! "$first" > "$end" ]] || fail "stale_archive_receipt"
+    archive_path="$(pending_path)" || fail "pending_archive_mismatch"
+    echo "BINLOG_ARCHIVE_EMPTY=false"
+    echo "BINLOG_ARCHIVE_PATH=$archive_path"
+    echo "BINLOG_ARCHIVE_SHA256=$digest"
+    echo "BINLOG_FILE_COUNT=$((10#${end#*.} - 10#${first#*.} + 1))"
+    echo "BINLOG_FIRST_FILE=$first"
+    echo "BINLOG_LAST_FILE=$end"
+    echo "BINLOG_REUSED=true"
+    exit 0
+  fi
+fi
 
 container_status="$(docker inspect --format '{{.State.Status}}' "${MYSQL_CONTAINER}" 2>/dev/null)" \
   || fail "mysql_container_not_found"
@@ -114,6 +148,10 @@ if (( ${#archive_files[@]} == 0 )); then
   echo "BINLOG_ACTIVE_FILE=${active_binlog}"
   exit 0
 fi
+
+previous_file="${last_offsite:-mysql-bin.000000}"
+python3 -I -B "$(dirname -- "$0")/binlog-retention.py" "$BINLOG_ROOT" "${previous_file#*.}" \
+  "${archive_files[0]#*.}" "${archive_files[-1]#*.}" <<<"$listing" || fail "binlog_capacity_check_failed"
 
 temporary_dir="$(mktemp -d /tmp/repoguard-mysql-binlog.XXXXXX)"
 partial_path=""

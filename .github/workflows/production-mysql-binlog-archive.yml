@@ -58,8 +58,8 @@ jobs:
           scp_args=(-i ~/.ssh/deploy_key -P "${DEPLOY_PORT:-22}")
           ssh "${ssh_args[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "install -m 700 -d '${DEPLOY_PATH}/scripts' '/opt/repoguard/backups/mysql-binlog'"
-          scp "${scp_args[@]}" scripts/archive-prod-mysql-binlogs.sh \
-            "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/scripts/archive-prod-mysql-binlogs.sh"
+          scp "${scp_args[@]}" scripts/archive-prod-mysql-binlogs.sh scripts/binlog-retention.py \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/scripts/"
           ssh "${ssh_args[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "chmod 0700 '${DEPLOY_PATH}/scripts/archive-prod-mysql-binlogs.sh'"
 

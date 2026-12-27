@@ -17,6 +17,25 @@ import org.junit.jupiter.api.Test;
 class LlmChunkReviewSchedulerTest {
 
     @Test
+    void reusesTheSecondSlotWhileFirstChunkIsBlocked() throws Exception {
+        CountDownLatch third = new CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var scheduler = new LlmChunkReviewScheduler(pool, 3, 2);
+            var result = scheduler.schedule(chunks(3), budget(Duration.ofSeconds(5)), chunk -> {
+                if (chunk.index() == 3) third.countDown();
+                try {
+                    if (chunk.index() == 1 && !third.await(2, TimeUnit.SECONDS)) return -1;
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                return chunk.index();
+            }, (chunk, category, ex) -> 0);
+            assertThat(result).containsExactly(1, 2, 3);
+        }
+    }
+
+    @Test
     void constructorRejectsMissingExecutorAndInvalidCapacityLimits() {
         assertThatThrownBy(() -> new LlmChunkReviewScheduler(null, 4, 2))
             .isInstanceOf(NullPointerException.class)

@@ -142,6 +142,8 @@ class ReviewFindingSemanticDeduplicator {
         if (!ruleIds.isEmpty()) {
             return ruleIds.stream().sorted().findFirst().orElse("general");
         }
+        String message = normalize(finding.message());
+        if (message.codePoints().anyMatch(c -> c > 127 && Character.isLetter(c))) return "localized:" + message;
         return "general:" + stableTerms(text);
     }
 

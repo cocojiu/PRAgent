@@ -87,6 +87,17 @@ const load = async () => {
     if (!disposed && request === current) loading.value = false;
   }
 };
-onMounted(load);
-onBeforeUnmount(() => { disposed = true; request?.abort(); });
+let timer: ReturnType<typeof setInterval> | undefined;
+const refresh = () => { if (!document.hidden) void load(); };
+onMounted(() => {
+  void load();
+  timer = setInterval(refresh, 60_000);
+  document.addEventListener("visibilitychange", refresh);
+});
+onBeforeUnmount(() => {
+  disposed = true;
+  clearInterval(timer);
+  document.removeEventListener("visibilitychange", refresh);
+  request?.abort();
+});
 </script>

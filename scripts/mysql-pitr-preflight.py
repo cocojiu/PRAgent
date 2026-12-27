@@ -26,7 +26,14 @@ def unpack(directory, stream):
                 require(NAME.fullmatch(member.name) and member.isreg() and not member.sparse,
                         'unexpected_binlog_member')
                 path = directory / member.name
-                require(not path.exists(), 'duplicate_binlog')
+                if path.exists() or path.is_symlink():
+                    require(not path.is_symlink() and path.is_file() and path.stat().st_size == member.size,
+                            'duplicate_binlog')
+                    with archive.extractfile(member) as src, path.open('rb') as existing:
+                        while block := src.read(1024 * 1024):
+                            require(existing.read(len(block)) == block, 'duplicate_binlog')
+                        require(not existing.read(1), 'duplicate_binlog')
+                    continue
                 with archive.extractfile(member) as src, path.open('xb') as dst:
                     shutil.copyfileobj(src, dst)
         # Consume the gzip trailer even when tar ends before the compressed stream.
