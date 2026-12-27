@@ -201,6 +201,43 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 - `backup_timerRun=MATCHED` 表示 systemd 最近触发后 60 秒内服务启动、正常退出，且成功快照的起止时间位于该次执行内。用 `backup_timerTriggeredAtUnix` 核对计划窗口，结合 `backup_serviceExitStatus` 和归档验证判断。时间匹配无法排除同时手动触发。`FAILED` 表示匹配到失败的服务，`UNCONFIRMED` 表示证据不足。该诊断不改变 READY 判定。
 - `backup_activeBytes` 和 `backup_budgetRemainingBytes` 对应活动目录的 2 GiB 逻辑预算，`backup_filesystemFreeBytes` 为文件系统可用空间。统计不复核无标记文件的内容。目录不安全、读取失败或扫描超出 4096 项时返回 `UNAVAILABLE`，不将未知占用记为零，快照就绪结论单独报告。
 
+#### 历史备份清点与异地预算预检
+
+两个命令都只输出脱敏 JSON，不读取环境凭证，不连接云存储，不执行恢复、清理或启用工作流。
+
+**核查历史文件**。对保留了硬链接的静态副本运行 `python3 -I -B scripts/backup-plan.py history /absolute/path/to/copy`。副本根目录下应有 `backups/scheduled-mysql/` 和原有的 `backup-operations/release.*/previous/unverified/`。只信任自己准备的副本，扫描期间不要修改。部分复制或丢失硬链接关系会使估算偏离原主机。
+
+- 逐个检查未验证密文与同名摘要。输出 `EMPTY` 或 `RESTORE_REQUIRED` 时退出码为 0。后者仍需隔离恢复和业务校验，不能据此提升为已验证快照。摘要不匹配、文件不完整或输入异常时退出码为 2，请保留文件核查。
+- 只处理历史目录时，`unverifiedHistoryOnlyBytes` 仅统计没有活动链接或其他外部链接的分配块。若处理全部已知未验证链接，估计上限为 `unverifiedAllKnownBytes`。两者不可相加。`unverifiedExternalFiles` 表示仍有清点范围外链接的文件数。文件系统不提供块计数时省略两项字节数。打开的文件、文件系统快照和写时复制都可能降低实际释放量。只读 `status` 也会报告带 `backup_` 前缀的这些指标，不额外读取未验证密文。
+
+**估算双目标存储费用**。把下列模拟输入保存到本机工作区外的 `plan.json`，用 `python3 -I -B scripts/backup-plan.py offsite < plan.json` 运行。PowerShell 使用 `Get-Content -Raw plan.json | python -I -B scripts/backup-plan.py offsite`。只填写配置项名称、经核实的布尔值和用量假设，切勿填写任何凭据或实际连接信息。
+
+```json
+{
+  "secrets": ["DEPLOY_SSH_KEY", "DEPLOY_KNOWN_HOSTS", "REPOGUARD_BACKUP_ENCRYPTION_PASSWORD"],
+  "variables": [
+    "DEPLOY_HOST", "DEPLOY_USER", "DEPLOY_PATH", "REPOGUARD_BACKUP_ROLE_ARN",
+    "REPOGUARD_BACKUP_BUCKET", "REPOGUARD_BACKUP_REGION", "REPOGUARD_BACKUP_KMS_KEY_ID",
+    "REPOGUARD_BACKUP_REPLICA_BUCKET", "REPOGUARD_BACKUP_REPLICA_REGION", "REPOGUARD_BACKUP_REPLICA_KMS_KEY_ID"
+  ],
+  "independentTargets": true,
+  "kmsRegionsMatch": true,
+  "complianceLock": true,
+  "lockDays": 30,
+  "retentionDays": 31,
+  "fullBytes": 1073741824,
+  "binlogBytes": 536870912,
+  "primaryRate": "0.025",
+  "replicaRate": "0.015",
+  "currency": "USD",
+  "monthlyLimit": "19.84"
+}
+```
+
+- `secrets` 和 `variables` 列出对两个生产工作流有效的配置名称。SSH 私钥、主机信任基线、备份加密密码必须属于 Secrets。三个布尔值分别表示已确认目标独立、各自 KMS 区域匹配和合规锁定可用。未知时填 `false`。锁定天数默认按上传脚本的 30 天填写，保留天数按实际版本生命周期填写。示例仅支持 30 至 3650 天的有限保留情景。锁定期满不会自动删除对象。
+- 用每次全量和每批日志的平均密文字节数估算。每天每目标 4 份全量和 24 批日志，双目标共 56 次上传。两项单价按每 GiB 每月填写，月度存储预算使用同一币种。示例模拟稳态占用 992 GiB，其中锁定期对应 960 GiB，月存储费向上取整至 0.01 后为 19.84 USD。这是演算样例，不代表供应商报价。请求、KMS、传输、取回、重试及存量版本另计。
+- `BLOCKED` 或无效输入返回 2。`OFFLINE_ONLY` 返回 0，仅说明声明和存储预算通过静态检查。启用前仍须单独核实真实权限、版本控制、锁定策略、双目标回读、恢复演练和总费用。
+
 #### 按时间点恢复预检
 
 在独立的空白 MySQL 恢复容器中使用 `scripts/restore-prod-mysql-pitr.sh`。将 `scripts/mysql-pitr-preflight.py` 放在脚本同目录，准备 Python 3、匹配版本的 mysqlbinlog、已核对来源和校验和的全量快照及同一实例的加密日志归档。预留解密文件和回放 SQL 所需的临时空间。目标 UTC 时间应晚于全量快照完成时间。
