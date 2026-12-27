@@ -555,10 +555,14 @@ def unit_state(unit):
     return 'unrecognized'
 
 
-def inventory_unverified(root, operations):
+def inventory_unverified(root, operations, *, verify=False):
     """Count unmarked archive pairs once across active and historical hard links."""
     files = {}
     archives = set()
+    links = {}
+    active_files = set()
+    digests = {}
+    failed = set()
     entries = 0
     active_bytes = 0
 
@@ -585,6 +589,10 @@ def inventory_unverified(root, operations):
             if active:
                 active_bytes += info.st_size
             if not archive.name.endswith('.sql.gz.enc'):
+                if verify and archive.name.endswith('.sql.gz.enc.sha256'):
+                    counterpart = archive.with_suffix('')
+                    if not NAME.fullmatch(counterpart.name) or not stat.S_ISREG(counterpart.lstat().st_mode):
+                        raise ValueError('orphan_checksum')
                 continue
             if not NAME.fullmatch(archive.name):
                 raise ValueError('unexpected_name')
@@ -597,14 +605,29 @@ def inventory_unverified(root, operations):
                     if not stat.S_ISREG(marker.st_mode):
                         raise ValueError('unexpected_marker')
                     continue
-            for member in (archive, archive.with_name(archive.name + '.sha256')):
+            checksum = archive.with_name(archive.name + '.sha256')
+            archive_id = (info.st_dev, info.st_ino)
+            for member in (archive, checksum):
                 info = member.lstat()
                 if not stat.S_ISREG(info.st_mode):
                     raise ValueError('unexpected_entry')
                 identity = (info.st_dev, info.st_ino)
                 if member == archive:
                     archives.add(identity)
+                if active:
+                    active_files.add(identity)
+                links[identity] = links.get(identity, 0) + 1
+                if not info.st_ino or links[identity] > info.st_nlink:
+                    raise ValueError('unstable_inventory')
                 files[identity] = info
+            if verify:
+                if archive_id not in digests:
+                    digests[archive_id] = digest(archive)
+                expected = (digests[archive_id] + '  ' + archive.name).encode('ascii')
+                with checksum.open('rb') as stream:
+                    actual = stream.read(len(expected) + 2)
+                if actual not in (expected, expected + b'\n') or not files[archive_id].st_size:
+                    failed.add(archive_id)
 
     include(root, True)
     try:
@@ -629,8 +652,18 @@ def inventory_unverified(root, operations):
                   filesystemFreeBytes=shutil.disk_usage(root).free,
                   unverifiedPairs=len(archives), unverifiedLogicalBytes=sum(v.st_size for v in files.values()),
                   unverifiedSharedFiles=sum(v.st_nlink > 1 for v in files.values()))
+    # Only the last link can release blocks. Links outside this inventory must survive both scenarios.
+    covered = {key for key, info in files.items() if links[key] == info.st_nlink}
+    history_only = covered - active_files
+    result.update(unverifiedHistoryOnlyFiles=len(history_only), unverifiedExternalFiles=len(files) - len(covered))
+    if verify:
+        result.update(checksummedPairs=len(digests), checksumFailures=len(failed))
     if hasattr(root.stat(), 'st_blocks'):
-        result['unverifiedAllocatedBytes'] = sum(v.st_blocks * 512 for v in files.values())
+        def allocated(keys):
+            return sum(files[key].st_blocks * 512 for key in keys)
+        result.update(unverifiedAllocatedBytes=allocated(files),
+                      unverifiedHistoryOnlyBytes=allocated(history_only),
+                      unverifiedAllKnownBytes=allocated(covered))
     return result
 
 
@@ -749,7 +782,9 @@ def inspect_host(schema):
     print('backup_record=' + record['status'])
     print('backup_inventory=' + record.get('inventory', 'UNAVAILABLE'))
     for key in ('unverifiedPairs', 'unverifiedLogicalBytes', 'unverifiedAllocatedBytes',
-                'unverifiedSharedFiles', 'activeBytes', 'budgetRemainingBytes', 'filesystemFreeBytes'):
+                'unverifiedSharedFiles', 'unverifiedHistoryOnlyFiles', 'unverifiedExternalFiles',
+                'unverifiedHistoryOnlyBytes', 'unverifiedAllKnownBytes', 'activeBytes',
+                'budgetRemainingBytes', 'filesystemFreeBytes'):
         if key in record:
             print('backup_%s=%d' % (key, record[key]))
     for key in ('startedAtUnix', 'finishedAtUnix', 'ageSeconds', 'retained', 'rehearsedSchema', 'reason',

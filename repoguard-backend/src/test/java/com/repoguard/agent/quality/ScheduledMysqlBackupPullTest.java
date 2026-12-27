@@ -15,7 +15,7 @@ class ScheduledMysqlBackupPullTest {
     @TempDir Path temporaryDirectory;
 
     @ParameterizedTest
-    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr", "inventory", "capacity", "alerts"})
+    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr", "inventory", "planning", "capacity", "alerts"})
     void checksArchiveIntegrityForDownloadAndDeployment(String scenario) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isRegularFile(root.resolve("scripts/scheduled-mysql-backup.py"))) {
@@ -155,6 +155,64 @@ class ScheduledMysqlBackupPullTest {
                 try: reserve(destination, '000004', 100, 1024, False)
                 except ValueError as e: assert str(e) == 'binlog_budget_exhausted'
                 else: raise AssertionError('budget ignored')
+        elif scenario == 'planning':
+            import runpy
+            module = runpy.run_path(str(Path(sys.argv[1]).with_name('backup-plan.py')))
+            plan = module['offsite']
+            config = dict(secrets=['DEPLOY_SSH_KEY','DEPLOY_KNOWN_HOSTS','REPOGUARD_BACKUP_ENCRYPTION_PASSWORD'],
+                          variables=['DEPLOY_HOST','DEPLOY_USER','DEPLOY_PATH','REPOGUARD_BACKUP_ROLE_ARN'] +
+                            ['REPOGUARD_BACKUP_'+prefix+key for prefix in ('','REPLICA_')
+                             for key in ('BUCKET','REGION','KMS_KEY_ID')],
+                          independentTargets=True, kmsRegionsMatch=True, complianceLock=True,
+                          fullBytes=2**30, binlogBytes=2**29, lockDays=30, retentionDays=31,
+                          primaryRate='0.025', replicaRate='0.015', currency='USD', monthlyLimit='19.84')
+            result = plan(config)
+            assert result['status'] == 'OFFLINE_ONLY' and not result['blockers']
+            assert result['storageMonthly'] == '19.84' and result['twoCopyBytes'] == 992*2**30
+            assert result['dailyUploads'] == 56 and result['lockedBytes'] == 960*2**30
+            assert 'storage_over_budget' in plan(dict(config,monthlyLimit='19.83'))['blockers']
+            assert 'targets_not_confirmed' in plan(dict(config,independentTargets=False))['blockers']
+            assert 'lock_not_confirmed' in plan(dict(config,complianceLock=False))['blockers']
+            assert 'kms_region_not_confirmed' in plan(dict(config,kmsRegionsMatch=False))['blockers']
+            missing = plan(dict(config,secrets=[],variables=config['variables']+config['secrets']))
+            assert missing['status'] == 'BLOCKED' and 'DEPLOY_SSH_KEY' in missing['missing']
+            for invalid in [dict(lockDays=29),dict(lockDays=32),dict(fullBytes=True),dict(replicaRate='NaN'),
+                            dict(binlogBytes=-1),dict(primaryRate='-1'),dict(currency='secret'),
+                            dict(monthlyLimit='1e6'),dict(secrets='secret'),dict(extra='secret')]:
+                try: plan(dict(config,**invalid))
+                except ValueError: pass
+                else: raise AssertionError('invalid plan accepted')
+            assert 'secret' not in json.dumps(missing)
+            import subprocess
+            def cli(options, text=''):
+                return subprocess.run([sys.executable,'-I','-B',str(Path(sys.argv[1]).with_name('backup-plan.py')),
+                                       *options],input=text.encode(),capture_output=True,timeout=5)
+            clean = cli(['offsite'],json.dumps(config))
+            assert clean.returncode == 0 and json.loads(clean.stdout) == result
+            for invalid in ['{"extra":"private-value","extra":1}', 'private-value'*6000]:
+                error = cli(['offsite'],invalid)
+                assert error.returncode == 2 and json.loads(error.stdout)['status'] == 'INVALID_INPUT_OR_INVENTORY'
+                assert not error.stderr and b'private-value' not in error.stdout
+            base = destination.resolve()
+            snapshots = base/'backups/scheduled-mysql'
+            snapshots.mkdir(parents=True)
+            def audit():
+                report = cli(['history',str(base)])
+                assert not report.stderr and name.encode() not in report.stdout
+                return report.returncode,json.loads(report.stdout)['status']
+            assert audit() == (0,'EMPTY')
+            checksum = snapshots/(name+'.sha256')
+            checksum.write_bytes((entry['sha256']+'  '+name).encode())
+            assert audit() == (2,'INVALID_INPUT_OR_INVENTORY')
+            (snapshots/name).write_bytes(body)
+            assert audit() == (0,'RESTORE_REQUIRED')
+            (snapshots/name).write_bytes(body+b'corrupt')
+            assert audit() == (2,'CHECKSUM_FAILED')
+            assert (snapshots/name).read_bytes() == body+b'corrupt'
+            for workflow, cron in [('backup','30 */6 * * *'),('binlog-archive','12 * * * *')]:
+                content = Path('.github/workflows/production-mysql-'+workflow+'.yml').read_text(encoding='utf8')
+                assert "cron: '"+cron+"'" in content
+                assert all('secrets.'+key in content for key in config['secrets']+config['variables'])
         elif scenario == 'inventory':
             import os
             root = destination.resolve()
@@ -181,10 +239,30 @@ class ScheduledMysqlBackupPullTest {
             assert info['unverifiedPairs'] == 1 and info['unverifiedLogicalBytes'] == expected
             assert info['unverifiedSharedFiles'] == 2 and info['budgetRemainingBytes'] == m.MAX_BYTES - expected
             assert info['filesystemFreeBytes'] > 0 and name not in json.dumps(info)
+            assert info['unverifiedExternalFiles'] == 0 and info['unverifiedHistoryOnlyFiles'] == 0
+            assert m.inventory_unverified(root,operations,verify=True)['checksumFailures'] == 1
             if hasattr(archive.stat(), 'st_blocks'):
                 assert info['unverifiedAllocatedBytes'] == (archive.stat().st_blocks+checksum.stat().st_blocks)*512
+                assert info['unverifiedHistoryOnlyBytes'] == 0
+                assert info['unverifiedAllKnownBytes'] == info['unverifiedAllocatedBytes']
+            checksum.write_text(entry['sha256']+'  '+name+'\\n',encoding='ascii',newline='')
+            checked = m.inventory_unverified(root,operations,verify=True)
+            assert checked['checksumFailures'] == 0 and checked['checksummedPairs'] == 1
+            assert name not in json.dumps(checked) and entry['sha256'] not in json.dumps(checked)
+            assert archive.read_bytes() == body and marker.exists() is False
+            external = root.parent/'outside'
+            os.link(archive,external)
+            assert inventory()['unverifiedExternalFiles'] == 1
             archive.unlink()
             checksum.unlink()
+            history = inventory()
+            assert history['activeBytes'] == 0 and history['unverifiedHistoryOnlyFiles'] == 1
+            if hasattr(external.stat(), 'st_blocks'):
+                assert history['unverifiedHistoryOnlyBytes'] == (folder/checksum.name).stat().st_blocks*512
+                assert history['unverifiedAllKnownBytes'] == history['unverifiedHistoryOnlyBytes']
+            external.unlink()
+            assert inventory()['unverifiedHistoryOnlyFiles'] == 2
+            (folder/checksum.name).write_bytes(b'placeholder')
             assert inventory()['activeBytes'] == 0 and inventory()['unverifiedLogicalBytes'] == expected
             archive.touch()
             try: inventory()

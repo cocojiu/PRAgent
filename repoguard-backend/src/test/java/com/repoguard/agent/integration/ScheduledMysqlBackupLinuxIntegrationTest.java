@@ -505,7 +505,8 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         checked(List.of("sudo", "-n", "cmp", temporary.resolve("credential").toString(),
             ROOT.resolve("fixture-credentials/backup-password").toString()));
         assertThat(inspectBackupHost(true).lines().toList())
-            .contains("backup_unverifiedPairs=1", "backup_unverifiedSharedFiles=2");
+            .contains("backup_unverifiedPairs=1", "backup_unverifiedSharedFiles=2",
+                "backup_unverifiedHistoryOnlyBytes=0", "backup_unverifiedExternalFiles=0");
     }
 
     private static void verifyDeploymentRehearsal() throws Exception {
