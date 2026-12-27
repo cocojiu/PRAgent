@@ -10563,6 +10563,10 @@
           },
           "timerEnabledChecked" : {
             "type" : "boolean"
+          },
+          "metrics" : {
+            "type" : "object",
+            "x-java-type" : "Map<String,Long>"
           }
         },
         "required" : [ "maxAgeHours", "restoreVerified", "archiveIntegrityChecked", "processLivenessChecked", "timerEnabledChecked" ]

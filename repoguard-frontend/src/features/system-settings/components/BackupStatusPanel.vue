@@ -13,6 +13,7 @@
     <template v-if="status">
       <p role="status">{{ retained ? '上次查询结果：' : '' }}{{ statusLabel }}</p>
       <el-alert v-if="!retained && warning" :title="warning" type="warning" :closable="false" />
+      <RecoveryHealth v-if="!retained" :status="status" />
       <el-descriptions :column="1" border>
         <el-descriptions-item label="查询时间">{{ formatDateTime(status.checkedAt) }}</el-descriptions-item>
         <el-descriptions-item label="开始时间">{{ status.startedAt ? formatDateTime(status.startedAt) : '—' }}</el-descriptions-item>
@@ -35,6 +36,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { fetchBackupStatus } from "@/api/config";
+import RecoveryHealth from "./RecoveryHealth.vue";
 import type { BackupStatus } from "@/types";
 import { formatDateTime } from "@/utils/dateTime";
 import { getErrorMessage } from "@/utils/errors";

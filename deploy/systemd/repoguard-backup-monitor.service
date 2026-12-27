@@ -4,7 +4,9 @@ Description=Check RepoGuard snapshot freshness and restore rehearsal record
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /opt/repoguard/scripts/scheduled-mysql-backup.py monitor
-TimeoutStartSec=30s
+TimeoutStartSec=120s
+Environment=REPOGUARD_BACKUP_STATUS_PUBLISH=true
+ReadWritePaths=/opt/repoguard/backup-status
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true

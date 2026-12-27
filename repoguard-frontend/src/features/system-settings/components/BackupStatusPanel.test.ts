@@ -32,6 +32,23 @@ beforeEach(() => { vi.resetAllMocks(); host = document.createElement("div"); doc
 afterEach(() => { app?.unmount(); app = undefined; host.remove(); });
 
 describe("backup record refresh", () => {
+  it("separates dated verification evidence from storage projections and PITR coverage", async () => {
+    const now = Date.parse(result().checkedAt) / 1000;
+    api.fetch.mockResolvedValueOnce({ ...result(), metrics: {
+      sampled: now, free: 1073741824, inspected: now, integrity: 1, schema: 110,
+      binlogAt: now - 8000, binlogOk: 1, offsiteAt: now - 20, offsiteOk: 0,
+      at0: now, size0: 1024, duration0: 20, space0: 1073741824,
+      at1: now - 86400, size1: 512, duration1: 10, space1: 1342177280
+    } });
+    await mount();
+    const panel = host.querySelector('[aria-label="灾备健康"]')!;
+    expect(panel.textContent).toContain("记录过期");
+    expect(panel.textContent).toContain("失败");
+    expect(panel.textContent).toContain("未验证");
+    expect(panel.textContent).toContain("2 天");
+    expect(panel.textContent).toContain("V110");
+    expect(panel.querySelectorAll("tbody tr")).toHaveLength(2);
+  });
   it("distinguishes a legacy snapshot from a recorded rehearsal and an expired one", async () => {
     await mount();
     expect(host.textContent).toContain("缺少隔离恢复演练成功记录");

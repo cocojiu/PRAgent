@@ -104,6 +104,11 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
                 print(json.dumps(dict(ObjectLockConfiguration=dict(ObjectLockEnabled='Enabled'))))
             elif 'put-object' in args:
                 print(json.dumps(dict(VersionId='null' if mode == 'missing' else version)))
+            elif 'get-object' in args:
+                assert '--version-id=' + version in args
+                with open(args[-1], 'wb') as target:
+                    target.write(b'bad' if mode == 'corrupt' else b'test')
+                print(json.dumps(dict(VersionId=version)))
             elif 'head-object' in args:
                 assert '--version-id=' + version in args
                 digest = hashlib.sha256(b'test')
@@ -121,7 +126,7 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         Files.writeString(data, "test");
         String hash = checked(List.of("sha256sum", data.toString())).split(" ")[0];
         String kms = "arn:aws:kms:us-east-1:123456789012:key/";
-        for (String mode : List.of("ok", "missing", "wrong")) {
+        for (String mode : List.of("ok", "missing", "wrong", "corrupt")) {
             Result result = command(List.of("bash", repository.resolve("scripts/upload-immutable-backup-object.sh").toString(),
                 data.toString(), "repoguard/mysql/2026/12/27/" + data.getFileName(), hash), null, Map.of(
                     "PATH", temporary + ":/usr/bin:/bin", "FIXTURE", mode,
@@ -137,7 +142,11 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
             } else {
                 assertThat(result.exit()).isNotZero();
                 assertThat(output).doesNotContain("IMMUTABLE_REPLICATION_VERIFIED=true")
-                    .contains(mode.equals("missing") ? "replica_upload_version_missing" : "replica_immutable_object_verification_failed");
+                    .contains(switch (mode) {
+                        case "missing" -> "replica_upload_version_missing";
+                        case "corrupt" -> "replica_download_digest_mismatch";
+                        default -> "replica_immutable_object_verification_failed";
+                    });
             }
         }
     }
@@ -158,6 +167,16 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         sql(source, "INSERT INTO review_fixture VALUES (3,'source after snapshot');");
         assertThat(sql(restore, "SELECT COUNT(*) FROM review_fixture;")).isEqualTo("2");
         assertThat(sql(source, "SELECT COUNT(*) FROM review_fixture;")).isEqualTo("3");
+        command(List.of("sudo", "-n", "bash", "-ec",
+            "read -r BACKUP_ENCRYPTION_PASSWORD; export BACKUP_ENCRYPTION_PASSWORD; bash \"$1\" \"$2\"",
+            "fixture", repository.resolve("scripts/rehearse-offsite-mysql.sh").toString(), BACKUPS.resolve(firstName).toString()),
+            (HexFormat.of().formatHex(KEY) + "\n").getBytes(StandardCharsets.US_ASCII), Map.of(), Duration.ofMinutes(3)).successful();
+        for (String kind : List.of("offsite", "binlog")) {
+            checked(List.of("sudo", "-n", "python3", "-I", "-B", repository.resolve("scripts/record-recovery-check.py").toString(),
+                kind, "passed"));
+            assertThat(json(List.of("sudo", "-n", "cat", ROOT.resolve("backup-status/" + kind + ".json").toString()))
+                .path("passed").asBoolean()).isTrue();
+        }
         verifyPointInTimeRestore(restore, firstName);
         JsonNode publicStatus = json(List.of("sudo", "-n", "cat", "--", ROOT.resolve("backup-status/status.json").toString()));
         assertThat(publicStatus.path("state").asText()).isEqualTo("success");
@@ -242,9 +261,23 @@ class ScheduledMysqlBackupLinuxIntegrationTest {
         sql(source, "INSERT INTO review_fixture VALUES (5,'excluded');");
         byte[] password = (HexFormat.of().formatHex(KEY) + "\n").getBytes(StandardCharsets.US_ASCII);
         Path scripts = repository.resolve("scripts");
-        command(List.of("sudo", "-n", "env", "MYSQL_CONTAINER=" + source, "bash",
-            scripts.resolve("archive-prod-mysql-binlogs.sh").toString(), "--password-stdin"),
-            password, Map.of(), Duration.ofMinutes(2)).successful();
+        String archiver = scripts.resolve("archive-prod-mysql-binlogs.sh").toString();
+        String receipt = new String(command(List.of("sudo", "-n", "env", "MYSQL_CONTAINER=" + source, "bash",
+            archiver, "--password-stdin"), password, Map.of(), Duration.ofMinutes(2)).successful(), StandardCharsets.UTF_8);
+        String end = receipt.lines().filter(s -> s.startsWith("BINLOG_LAST_FILE=")).findFirst().orElseThrow().split("=")[1];
+        String hash = receipt.lines().filter(s -> s.startsWith("BINLOG_ARCHIVE_SHA256=")).findFirst().orElseThrow().split("=")[1];
+        List<String> ack = List.of("sudo", "-n", "bash", archiver, "--ack", end, hash);
+        assertThat(command(List.of("sudo", "-n", "bash", archiver, "--ack", end, "0".repeat(64)),
+            null, Map.of(), Duration.ofSeconds(10)).exit()).isNotZero();
+        assertThat(checked(ack)).contains("BINLOG_ACKNOWLEDGED=" + end);
+        assertThat(command(ack, null, Map.of(), Duration.ofSeconds(10)).exit()).isNotZero();
+        String gap = Files.readString(Path.of(archiver));
+        String selection = gap.substring(gap.indexOf("active_binlog="), gap.indexOf("temporary_dir="));
+        String fixture = "set -eu; fail() { echo \"$1\"; exit 1; }; validate_binlog_name() { return 0; }; "
+            + "last_offsite=mysql-bin.000010; binlogs=(mysql-bin.000013 mysql-bin.000014); " + selection;
+        Result missing = command(List.of("bash", "-c", fixture), null, Map.of(), Duration.ofSeconds(5));
+        assertThat(missing.exit()).isNotZero();
+        assertThat(new String(missing.output(), StandardCharsets.UTF_8)).contains("binlog_sequence_gap");
 
         // Exercise the host mysqlbinlog invocation used by operators on a disposable Ubuntu runner.
         assertThat(checked(List.of("mysqlbinlog", "--no-defaults", "--version"))).contains("8.0.");

@@ -38,6 +38,15 @@ class BackupStatusQueryTest {
         return new BackupStatusQuery(json, file.toString(), 30);
     }
 
+    @Test void exposesOnlyBoundedNumericRecoveryEvidence() throws Exception {
+        var input = success();
+        input.put("metrics", Map.of("free", 123, "offsiteAt", 456, "size0", 789,
+            "private", "secret", "size7", 1, "duration2", -1, "at3", Long.MAX_VALUE));
+        assertThat(query(input).read().metrics()).isEqualTo(Map.of("free", 123L, "offsiteAt", 456L, "size0", 789L));
+        input.put("metrics", Map.of("binlogOk", "yes"));
+        assertThat(query(input).read().status()).isEqualTo("UNREADABLE_OR_INVALID");
+    }
+
     @Test void disabledAndMissingAreExplicit() {
         assertThat(new BackupStatusQuery(json, "", 30).read().status()).isEqualTo("DISABLED");
         assertThat(new BackupStatusQuery(json, directory.resolve("missing").toString(), 30).read().status()).isEqualTo("MISSING");

@@ -8,6 +8,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -47,8 +48,14 @@ public class BackupStatusQuery {
             }
             if (raw.length > MAX_BYTES) return empty("UNREADABLE_OR_INVALID", now);
             JsonNode record = json.readTree(raw);
-            if (record == null || !"mysql-logical-snapshot".equals(record.path("scope").asText())) {
-                return empty("UNREADABLE_OR_INVALID", now);
+            if (!"mysql-logical-snapshot".equals(record.path("scope").asText())) return empty("UNREADABLE_OR_INVALID", now);
+            Map<String, Long> metrics = new java.util.HashMap<>();
+            for (var field : record.path("metrics").properties()) {
+                String key = field.getKey();
+                if (key.matches("sampled|free|schema|integrity|inspected|cutoff|(offsite|binlog|pitr)(At|Ok)|(size|space|at|duration)[0-6]")) {
+                    long value = number(record.path("metrics"), key);
+                    if (value >= 0 && value < (1L << 53)) metrics.put(key, value);
+                }
             }
             long started = number(record, "startedAtUnix");
             long epoch = now.getEpochSecond();
@@ -56,7 +63,7 @@ public class BackupStatusQuery {
             String phase = record.path("state").asText();
             if ("running".equals(phase)) {
                 return result(epoch - started > 960 ? "RUN_OVERRUN" : "RUNNING_RECORDED", now,
-                    started, null, epoch - started, null, null, null, false);
+                    started, null, epoch - started, null, null, null, false, metrics);
             }
             long finished = number(record, "finishedAtUnix");
             if (finished < started || finished > epoch) return empty("UNREADABLE_OR_INVALID", now);
@@ -64,7 +71,7 @@ public class BackupStatusQuery {
             if ("failed".equals(phase)) {
                 String reason = record.path("reason").asText();
                 return result("FAILED", now, started, finished, age, null, null,
-                    REASONS.contains(reason) ? reason : "unspecified_failure", false);
+                    REASONS.contains(reason) ? reason : "unspecified_failure", false, metrics);
             }
             if (!"success".equals(phase)) return empty("UNREADABLE_OR_INVALID", now);
             long retained = number(record, "retained"), bytes = number(record.path("archive"), "bytes");
@@ -74,7 +81,7 @@ public class BackupStatusQuery {
             String state = record.path("storageBudgetExceeded").booleanValue() ? "STORAGE_LIMIT"
                 : age > maxAgeHours * 3600L ? "STALE" : "SUCCESS_RECORDED";
             return result(state, now, started, finished, age, (int) retained, bytes, null,
-                record.path("restoreVerified").isBoolean() && record.path("restoreVerified").booleanValue());
+                record.path("restoreVerified").isBoolean() && record.path("restoreVerified").booleanValue(), metrics);
         } catch (NoSuchFileException failure) {
             return empty("MISSING", now);
         } catch (Exception failure) {
@@ -89,13 +96,14 @@ public class BackupStatusQuery {
     }
 
     private BackupStatusResponse empty(String status, Instant now) {
-        return result(status, now, null, null, null, null, null, null, false);
+        return result(status, now, null, null, null, null, null, null, false, Map.of());
     }
 
     private BackupStatusResponse result(String status, Instant now, Long started, Long finished,
-                                        Long age, Integer retained, Long bytes, String reason, boolean restoreVerified) {
+                                        Long age, Integer retained, Long bytes, String reason, boolean restoreVerified,
+                                        Map<String, Long> metrics) {
         return new BackupStatusResponse(status, now, started == null ? null : Instant.ofEpochSecond(started),
             finished == null ? null : Instant.ofEpochSecond(finished), age, maxAgeHours, retained, bytes,
-            reason, restoreVerified, false, false, false);
+            reason, restoreVerified, false, false, false, Map.copyOf(metrics));
     }
 }
