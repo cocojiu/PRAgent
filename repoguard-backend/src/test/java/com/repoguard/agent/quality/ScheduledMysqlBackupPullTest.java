@@ -15,7 +15,7 @@ class ScheduledMysqlBackupPullTest {
     @TempDir Path temporaryDirectory;
 
     @ParameterizedTest
-    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr", "inventory"})
+    @ValueSource(strings = {"native", "windows-path", "posix-path", "integrity", "unsafe-catalog", "release", "diagnostics", "tables", "pitr", "inventory", "capacity"})
     void checksArchiveIntegrityForDownloadAndDeployment(String scenario) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isRegularFile(root.resolve("scripts/scheduled-mysql-backup.py"))) {
@@ -79,7 +79,37 @@ class ScheduledMysqlBackupPullTest {
             m.ROOT = PureWindowsPath('/opt/repoguard/backups/scheduled-mysql')
         elif scenario == 'posix-path':
             m.ROOT = PurePosixPath('/opt/repoguard/backups/scheduled-mysql')
-        if scenario == 'inventory':
+        if scenario == 'capacity':
+            import os, time, runpy, types
+            reserve = runpy.run_path(str(Path(sys.argv[1]).with_name('binlog-retention.py')))['reserve']
+            destination.mkdir()
+            def pair(n):
+                path = destination / f'repoguard-binlog-{n:06d}-{n:06d}-20300101T000000Z.tar.gz.enc'
+                path.write_bytes(body)
+                Path(str(path)+'.sha256').write_text(entry['sha256']+'  '+path.name+'\\n')
+                ack = Path(str(path)+'.ack')
+                ack.write_text(entry['sha256']+'\\n', newline='')
+                old = time.time()-8*86400
+                os.utime(ack, (old, old))
+                return path
+            good, missing, corrupt, latest = map(pair, range(1,5))
+            linked = pair(0)
+            os.link(linked, destination/'pinned')
+            fresh = pair(5)
+            os.utime(str(fresh)+'.ack', None)
+            Path(str(missing)+'.ack').unlink()
+            corrupt.write_bytes(body[::-1])
+            with patch.object(m.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=2**34)):
+                reserve(destination, '000004', 100, 2**24, False)
+                assert good.exists()
+                reserve(destination, '000004', 100, 2**24, True)
+                assert not good.exists() and all(p.exists() for p in (missing, corrupt, latest, linked))
+                reserve(destination, '000006', 100, 2**24, True)
+                assert fresh.exists() and linked.exists()
+                try: reserve(destination, '000004', 100, 1024, False)
+                except ValueError as e: assert str(e) == 'binlog_budget_exhausted'
+                else: raise AssertionError('budget ignored')
+        elif scenario == 'inventory':
             import os
             root = destination.resolve()
             root.mkdir()

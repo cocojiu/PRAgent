@@ -149,6 +149,10 @@ if (( ${#archive_files[@]} == 0 )); then
   exit 0
 fi
 
+previous_file="${last_offsite:-mysql-bin.000000}"
+python3 -I -B "$(dirname -- "$0")/binlog-retention.py" "$BINLOG_ROOT" "${previous_file#*.}" \
+  "${archive_files[0]#*.}" "${archive_files[-1]#*.}" <<<"$listing" || fail "binlog_capacity_check_failed"
+
 temporary_dir="$(mktemp -d /tmp/repoguard-mysql-binlog.XXXXXX)"
 partial_path=""
 cleanup() {
