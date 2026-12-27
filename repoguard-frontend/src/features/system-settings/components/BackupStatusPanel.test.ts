@@ -36,6 +36,7 @@ describe("backup record refresh", () => {
     const now = Date.parse(result().checkedAt) / 1000;
     api.fetch.mockResolvedValueOnce({ ...result(), metrics: {
       sampled: now, free: 1073741824, inspected: now, integrity: 1, schema: 110,
+      recoverySeconds: 61, rto: 60, lossSeconds: 0, rpo: 0, drills: 4, met: 3,
       binlogAt: now - 8000, binlogOk: 1, offsiteAt: now - 20, offsiteOk: 0,
       at0: now, size0: 1024, duration0: 20, space0: 1073741824,
       at1: now - 86400, size1: 512, duration1: 10, space1: 1342177280
@@ -47,6 +48,8 @@ describe("backup record refresh", () => {
     expect(panel.textContent).toContain("未验证");
     expect(panel.textContent).toContain("2 天");
     expect(panel.textContent).toContain("V110");
+    expect(panel.textContent).toContain("75.0%");
+    expect(panel.textContent).toContain("超出恢复目标");
     expect(panel.querySelectorAll("tbody tr")).toHaveLength(2);
   });
   it("distinguishes a legacy snapshot from a recorded rehearsal and an expired one", async () => {

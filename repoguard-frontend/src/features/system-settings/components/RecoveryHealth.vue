@@ -10,6 +10,14 @@
     </div>
     <p v-if="alerts.length" role="alert">请核查{{ alerts.join('、') }}。未通过核查前，请保留原始备份。</p>
     <p>最近验证的回放截止时间为 {{ cutoff }}。日志归档通过仅覆盖本批次，不能证明可恢复到当前时间。</p>
+    <div class="storage" aria-label="时间点演练目标">
+      <span>恢复耗时 / RTO <strong>{{ goal(m.recoverySeconds, m.rto) }}</strong></span>
+      <span>数据损失窗口 / RPO <strong>{{ goal(m.lossSeconds, m.rpo) }}</strong></span>
+      <span>近 {{ m.drills ?? 0 }} 次可评估演练达标率
+        <strong>{{ m.drills && m.met != null ? (100 * m.met / m.drills).toFixed(1) + '%' : '未测量' }}</strong>
+      </span>
+    </div>
+    <p v-if="exceeded" role="alert">最近一次演练超出恢复目标，请核查耗时及日志缺口。</p>
     <div class="storage">
       <span>文件系统剩余 <strong>{{ size(m.free) }}</strong></span>
       <span>预计可用 <strong>{{ estimate }}</strong></span>
@@ -43,6 +51,12 @@ import { formatDateTime } from "@/utils/dateTime";
 const props = defineProps<{ status: BackupStatus }>();
 const m = computed<Record<string, number>>(() => props.status.metrics ?? {});
 const now = computed(() => Date.parse(props.status.checkedAt) / 1000);
+const goal = (actual?: number, target?: number) => actual == null || target == null ? "未测量" : `${actual} 秒 / ${target} 秒`;
+const exceeded = computed(() => {
+  const { recoverySeconds, lossSeconds, rto, rpo } = m.value;
+  return (recoverySeconds != null && rto != null && recoverySeconds > rto)
+    || (lossSeconds != null && rpo != null && lossSeconds > rpo);
+});
 const valid = (at?: number) => at != null && at > 0 && at <= now.value;
 const date = (at?: number) => valid(at) ? formatDateTime(new Date(Number(at) * 1000)) : "未记录";
 const size = (bytes?: number) => bytes == null ? "未记录" : bytes >= 1073741824

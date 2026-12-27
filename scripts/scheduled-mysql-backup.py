@@ -54,6 +54,13 @@ def public_metrics(state, verdict):
         if type(checked) is int and 0 < checked <= now and type(passed) is bool:
             metrics[kind + 'At'] = checked
             metrics[kind + 'Ok'] = int(passed)
+            if kind == 'pitr':
+                history = receipt.get('history')
+                if isinstance(history, list) and 0 < len(history) <= 30 and all(type(v) is bool for v in history):
+                    metrics.update(drills=len(history), met=sum(history))
+                fields = ('recoverySeconds', 'lossSeconds', 'rto', 'rpo')
+                if passed and all(type(receipt.get(k)) is int and 0 <= receipt[k] < 2**53 for k in fields):
+                    metrics.update({k: receipt[k] for k in fields})
             cutoff = receipt.get('cutoff')
             if kind == 'pitr' and passed and type(cutoff) is int and 0 < cutoff <= checked:
                 metrics['cutoff'] = cutoff

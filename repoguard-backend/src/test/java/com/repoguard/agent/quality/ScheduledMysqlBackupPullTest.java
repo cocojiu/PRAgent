@@ -418,8 +418,21 @@ class ScheduledMysqlBackupPullTest {
             monitor('ARCHIVE_MISMATCH')
             archive.write_bytes(body)
             monitor('SUCCESS_RECORDED', 0)
+            import runpy
+            receipt = runpy.run_path(str(Path(sys.argv[1]).with_name('record-recovery-check.py')))['record']
             projection = m.ROOT / 'public'
             projection.mkdir(mode=0o755)
+            receipt.__globals__['ROOT'] = projection
+            original_lstat = Path.lstat
+            def public_lstat(path):
+                if path == projection and sys.platform == 'win32': return types.SimpleNamespace(st_mode=0o40755)
+                return original_lstat(path)
+            with patch.object(Path, 'lstat', autospec=True, side_effect=public_lstat):
+                receipt('pitr','failed')
+                receipt('pitr','passed',now-60,now-50,now-10,40,10)
+                try: receipt('pitr','passed',now-20,now-50,now-10,40,10)
+                except ValueError: pass
+                else: raise AssertionError('invalid cutoff accepted')
             m.atomic_json(projection / 'offsite.json', dict(checked=now-20, passed=True))
             m.atomic_json(projection / 'binlog.json', dict(checked=now+100, passed=True))
             m.atomic_json(projection / 'status.json', dict(metrics={'at0':now-86400, 'size0':17,
@@ -428,6 +441,8 @@ class ScheduledMysqlBackupPullTest {
                 metrics = m.public_metrics(state, 'ARCHIVE_MISMATCH')
                 assert metrics['integrity'] == 0 and 'binlogAt' not in metrics
                 assert metrics['offsiteOk'] == 1 and 'secret' not in metrics
+                assert metrics['met'] == 1 and metrics['drills'] == 2
+                assert metrics['recoverySeconds'] == 40 and metrics['lossSeconds'] == 10
                 assert metrics['size0'] == len(body) and metrics['size1'] == 17
             archive.unlink()
             monitor('ARCHIVE_MISMATCH')
