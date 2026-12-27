@@ -198,6 +198,7 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 - V105 回填的历史用量记录有一个限定的比较规则。仅当唯一差异表为 `llm_usage_call`，且记录符合原有列布局、历史调用类型、状态和 JSON 结构时，允许 `usage_json.legacyEstimatedCost` 的数字文本按精确十进制值比较。例如 `1.25000000` 与 `1.25` 相等。保留原始全库摘要，另算该表的比较摘要。没有浮点容差，金额精度损失、其他字段变化及不识别的结构仍按严格校验处理。此规则不保证恢复后 JSON 数值的 MySQL 内部类型相同。
 - 演练中断可能留下缺少验证标记的加密文件和摘要。升级时仅在文件名和摘要匹配时为这类文件建立 `previous/unverified/` 硬链接，保留原文件，不计入已验证备份。原目录中的文件仍占用备份空间。缺少摘要、摘要不符或没有带验证标记的旧归档均会阻止升级。
 - 只读 `status` 在共享锁内统计未验证归档及其摘要，按设备号和文件编号合并硬链接，覆盖活动目录和各版 `previous/unverified/`。仅当 `backup_inventory=OK` 时使用统计。无标记归档组数、逻辑字节、Linux 分配字节和多链接文件数分别为 `backup_unverifiedPairs`、`backup_unverifiedLogicalBytes`、`backup_unverifiedAllocatedBytes`、`backup_unverifiedSharedFiles`。共享文件占用不等于删除一个链接能释放的空间。
+- `backup_timerRun=MATCHED` 表示 systemd 最近触发后 60 秒内服务启动、正常退出，且成功快照的起止时间位于该次执行内。用 `backup_timerTriggeredAtUnix` 核对计划窗口，结合 `backup_serviceExitStatus` 和归档验证判断。时间匹配无法排除同时手动触发。`FAILED` 表示匹配到失败的服务，`UNCONFIRMED` 表示证据不足。该诊断不改变 READY 判定。
 - `backup_activeBytes` 和 `backup_budgetRemainingBytes` 对应活动目录的 2 GiB 逻辑预算，`backup_filesystemFreeBytes` 为文件系统可用空间。统计不复核无标记文件的内容。目录不安全、读取失败或扫描超出 4096 项时返回 `UNAVAILABLE`，不将未知占用记为零，快照就绪结论单独报告。
 
 #### 按时间点恢复预检
@@ -205,6 +206,10 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 在独立的空白 MySQL 恢复容器中使用 `scripts/restore-prod-mysql-pitr.sh`。将 `scripts/mysql-pitr-preflight.py` 放在脚本同目录，准备 Python 3、匹配版本的 mysqlbinlog、已核对来源和校验和的全量快照及同一实例的加密日志归档。预留解密文件和回放 SQL 所需的临时空间。目标 UTC 时间应晚于全量快照完成时间。
 
 预检按 MySQL 8 源日志的事件边界核对起点，从起始日志到首次覆盖目标时间的文件必须连续。重复文件、缺段、非法成员、截断或时间未覆盖会在写库前阻断。所有选中日志通过一次 mysqlbinlog 解码和校验，再用同一会话回放，截止时间对应的事件不包含在内。回放失败需废弃该恢复实例。成功后仍应核对目标时刻前后的业务记录，脚本不验证异地副本来源或业务完整性。
+
+异地全量和 binlog 上传使用 `scripts/upload-immutable-backup-object.sh`。两个目标都需允许读取指定版本的对象元数据。上传后按各自的 VersionId 核对对象长度、KMS 密钥、SHA-256 和合规锁定期。版本缺失或不匹配时中止，不能据此推进归档位点或清理本地快照。
+
+保留上传日志中的对象键、SHA-256 和 `PRIMARY_OBJECT_VERSION_BASE64`、`REPLICA_OBJECT_VERSION_BASE64`。恢复时分别做 Base64 解码，按对应目标的原始版本号读取并复核摘要。同名对象可能存在多个版本。上传成功仍需通过独立的下载、解密和恢复演练。
 
 #### 手工配置与发布检查
 
