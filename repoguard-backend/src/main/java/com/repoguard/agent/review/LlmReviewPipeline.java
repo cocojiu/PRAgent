@@ -84,7 +84,7 @@ class LlmReviewPipeline {
         var chunkReviewAggregator = new LlmChunkReviewAggregator(
             promptBuilder, reviewMerger, qualityScorer, costEstimator, metrics, llmChunkExecutor,
             pipelineProperties.getMaxTotalChunks(), pipelineProperties.getMaxInFlightChunks(),
-            verificationService
+            verificationService, pipelineProperties.isIncrementalEnabled()
         );
         this.stages = List.of(
             new LlmReadinessStage(fallbackPolicy),

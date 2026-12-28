@@ -28,6 +28,7 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
     private final LlmReviewPipeline reviewPipeline;
     private final LlmChatCompletionResponseExtractor responseExtractor;
     private final LlmChatTransport chatTransport;
+    private final LlmUsageBudgetLedger ledger;
     private final OutboundEndpointPolicy endpointPolicy;
     private final LlmModelReleaseService modelReleaseService;
     private final RepositoryPolicyRuntime repositoryPolicyRuntime;
@@ -86,11 +87,17 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
         this.promptBuilder = Objects.requireNonNull(promptBuilder, "promptBuilder");
         this.reviewPipeline = Objects.requireNonNull(reviewPipeline, "reviewPipeline");
         this.responseExtractor = Objects.requireNonNull(responseExtractor, "responseExtractor");
+        this.ledger = ledger;
         this.chatTransport = new LlmChatTransport(restClientBuilder, responseReader, responseExtractor, ledger);
         this.endpointPolicy = endpointPolicy;
         this.modelReleaseService = modelReleaseService;
         this.repositoryPolicyRuntime = repositoryPolicyRuntime;
     }
+    @Override
+    public java.util.function.Consumer<ReviewTask> incrementalReleaseCheck() {
+        return ledger == null ? null : ledger::requireReleaseAllowed;
+    }
+
     @Override
     public ReviewResult review(ReviewTask task, PullRequestDiff diff) {
         return review(task, diff, null);

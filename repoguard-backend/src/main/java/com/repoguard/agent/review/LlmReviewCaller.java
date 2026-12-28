@@ -5,6 +5,8 @@ import com.repoguard.agent.entity.ReviewTask;
 
 interface LlmReviewCaller {
 
+    default java.util.function.Consumer<ReviewTask> incrementalReleaseCheck() { return null; }
+
     default ReviewResult parseReview(LlmReviewResultParser parser, String content) { return parser.parse(content); }
 
     default void removed(ReviewFindingResult row, LlmHighRiskVerificationDecision decision) { }

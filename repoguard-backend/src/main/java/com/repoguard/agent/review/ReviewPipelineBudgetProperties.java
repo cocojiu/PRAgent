@@ -17,27 +17,14 @@ public class ReviewPipelineBudgetProperties {
     private int maxTotalChunks = 64;
     private int maxInFlightChunks = 3;
 
-    public long getBudgetMs() {
-        return budgetMs;
-    }
+    private boolean incrementalEnabled;
 
-    public void setBudgetMs(long budgetMs) {
-        this.budgetMs = budgetMs;
-    }
-
-    public int getMaxTotalChunks() {
-        return maxTotalChunks;
-    }
-
-    public void setMaxTotalChunks(int maxTotalChunks) {
-        this.maxTotalChunks = maxTotalChunks;
-    }
-
-    public int getMaxInFlightChunks() {
-        return maxInFlightChunks;
-    }
-
-    public void setMaxInFlightChunks(int maxInFlightChunks) {
-        this.maxInFlightChunks = maxInFlightChunks;
-    }
+    public boolean isIncrementalEnabled() { return incrementalEnabled; }
+    public void setIncrementalEnabled(boolean enabled) { this.incrementalEnabled = enabled; }
+    public long getBudgetMs() { return budgetMs; }
+    public void setBudgetMs(long budgetMs) { this.budgetMs = budgetMs; }
+    public int getMaxTotalChunks() { return maxTotalChunks; }
+    public void setMaxTotalChunks(int maxTotalChunks) { this.maxTotalChunks = maxTotalChunks; }
+    public int getMaxInFlightChunks() { return maxInFlightChunks; }
+    public void setMaxInFlightChunks(int maxInFlightChunks) { this.maxInFlightChunks = maxInFlightChunks; }
 }
