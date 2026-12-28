@@ -43,7 +43,7 @@ class LlmIncrementalReviewTest {
             assertThat(next.findings()).isEqualTo(baseline.findings());
             assertThat(next.findings()).extracting(ReviewFindingResult::verificationStatus).containsOnly("VERIFIED");
             assertThat(next.riskLevel()).isEqualTo(baseline.riskLevel());
-            assertThat(next.llmPromptSummary()).contains("reusedChunks=1");
+            assertThat(next.llmPromptSummary()).startsWith("reuseV1=1,2,0,0,120,").contains("reusedChunks=1");
             assertThat(cold.calls).isEqualTo(3);
             assertThat(warm.calls).isEqualTo(5);
             assertThat(warm.verifications).isEqualTo(4);

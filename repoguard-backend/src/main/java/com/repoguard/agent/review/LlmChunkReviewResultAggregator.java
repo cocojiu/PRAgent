@@ -29,7 +29,7 @@ final class LlmChunkReviewResultAggregator {
         List<PullRequestDiffChunk> chunks,
         List<LlmChunkReviewOutcome> outcomes
     ) {
-        return aggregate(settings, fullDiff, chunks, outcomes, LlmReviewContext.legacy(), 0);
+        return aggregate(settings, fullDiff, chunks, outcomes, LlmReviewContext.legacy(), "");
     }
 
     ReviewResult aggregate(
@@ -38,7 +38,7 @@ final class LlmChunkReviewResultAggregator {
         List<PullRequestDiffChunk> chunks,
         List<LlmChunkReviewOutcome> outcomes,
         LlmReviewContext promptContext,
-        long reusedChunks
+        String reuseSummary
     ) {
         var aggregation = ChunkAggregation.from(outcomes);
         ReviewResult finalized = reviewMerger.mergeWithRuleReview(
@@ -54,7 +54,7 @@ final class LlmChunkReviewResultAggregator {
             null,
             null,
             !aggregation.failureCategories.isEmpty() ? LlmParseStatus.PARTIAL_FALLBACK.code() : null,
-            promptBuilder.chunkedPromptSummary(
+            reuseSummary + promptBuilder.chunkedPromptSummary(
                 fullDiff,
                 chunks,
                 finalized.findings().size(),
@@ -62,7 +62,7 @@ final class LlmChunkReviewResultAggregator {
                 aggregation.failureCategories.size(),
                 promptContext,
                 aggregation.verificationSummary
-            ) + (reusedChunks == 0 ? "" : "; reusedChunks=" + reusedChunks),
+            ),
             aggregation.usage == null ? null : aggregation.usage.promptTokens(),
             aggregation.usage == null ? null : aggregation.usage.completionTokens(),
             aggregation.usage == null ? null : aggregation.usage.totalTokens(),

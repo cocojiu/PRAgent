@@ -62,6 +62,8 @@ export const useDashboardOverview = () => {
   const llmQualityByModel = computed(() => overview.value.llmQualityByModel ?? []);
   const llmQualityByRepository = computed(() => overview.value.llmQualityByRepository ?? []);
   const llmQualityTrend = computed(() => overview.value.llmQualityTrend ?? []);
+  const efficiency = computed(() => overview.value.efficiency ?? []);
+  const efficiencyLimited = computed(() => overview.value.efficiencyLimited ?? false);
   const overviewMetricItems = computed<MetricGridItem[]>(() => overviewMetrics.value.map(metric => ({
     label: metric.label === "本周审查" ? "审查数量" : metric.label, value: metric.value, color: metric.color,
     note: metric.trendType === "period" ? `统计区间 ${metric.trend}`
@@ -139,6 +141,8 @@ export const useDashboardOverview = () => {
       overview.value.llmQualityByModel = result.byModel;
       overview.value.llmQualityByRepository = result.byRepository;
       overview.value.llmQualityTrend = result.trend;
+      overview.value.efficiency = result.efficiency ?? [];
+      overview.value.efficiencyLimited = result.efficiencyLimited ?? false;
     }, "LLM 质量数据加载失败", `${days} 天窗口`);
   };
   const loadDeferredModules = async (overviewSeq = overviewRequestSeq) => {
@@ -170,7 +174,7 @@ export const useDashboardOverview = () => {
     loading, moduleLoading, deferredLoading, llmQualityLoading, healthLoading, errorMessage,
     moduleStates, lastHealthCheckAt, llmTrendDays, llmTrendWindowOptions, overviewMetricItems, overviewMetrics,
     reviewTrend, riskDistribution, ruleHits, totalRuleHits, highRiskReviews, failedRules, systemHealth,
-    llmQualityByModel, llmQualityByRepository, llmQualityTrend, loadOverview, loadDashboardModules,
+    llmQualityByModel, llmQualityByRepository, llmQualityTrend, efficiency, efficiencyLimited, loadOverview, loadDashboardModules,
     loadDeferredModules, loadLlmQuality, loadSystemHealth, updateLlmTrendDays
   };
 };

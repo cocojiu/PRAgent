@@ -39,6 +39,13 @@ class LlmRuleReviewMergerTest {
     }
 
     @Test
+    void boundedHybridSummaryPreservesReuseAndRuleCounters() {
+        var summary = merger.hybridPromptSummary("reuseV1=1,2,0,0,120,unknown; " + "x".repeat(1100), null, null);
+        assertThat(summary).hasSize(1024).startsWith("reuseV1=1,2,0,0,120,unknown; ")
+            .endsWith("; rulesApplied=true; ruleFindings=0; mergedFindings=0");
+    }
+
+    @Test
     void hybridPromptSummaryIncludesRuleAndMergedFindingCounts() {
         ReviewResult ruleReview = ReviewResult.completed(
             "MEDIUM",

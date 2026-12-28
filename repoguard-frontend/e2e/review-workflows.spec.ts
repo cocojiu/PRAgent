@@ -468,6 +468,35 @@ const logout = async (page: Page) => {
   await expect(page).toHaveURL(/\/login$/);
 };
 
+test("dashboard shows measured costs and switches to repository breakdown", async ({ page }) => {
+  await installWorkflowSeedApi(page);
+  const row = { tasks: 5, pullRequests: 2, calls: 8, uncertain: 0, missing: 0, accountedCost: "0.4",
+    p50Seconds: 6, p95Seconds: 42, reused: 1, missed: 3, sameHead: 1, bypassed: 2, savedTokens: 120, savedCost: "0.05" };
+  await page.route("**/api/v1/dashboard/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/llm-quality")) return fulfillJson(route, {
+      byModel: [], byRepository: [], trend: [], efficiencyLimited: false,
+      efficiency: [
+        { ...row, dimension: "total", label: "all" },
+        { ...row, dimension: "day", label: "2026-12-28" },
+        { ...row, dimension: "model", label: "offline-model" },
+        { ...row, dimension: "repository", label: "alpha/demo" }
+      ]
+    });
+    return fulfillJson(route, path.endsWith("/rules") ? { ruleHits: [], failedRules: [] } : []);
+  });
+  await login(page);
+  const panel = page.locator("article.efficiency");
+  await expect(panel).toContainText("offline-model", { timeout: 15000 });
+  await expect(panel.locator("dl")).toContainText("¥0.20");
+  await expect(panel.locator("dl")).toContainText("25.0%");
+  await panel.getByText("按仓库", { exact: true }).click();
+  await expect(panel).toContainText("alpha/demo");
+  await expect(panel).not.toContainText("offline-model");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
 test("repository policy hides prior proposals on switch and disables expired activation", async ({ page }) => {
   await installWorkflowSeedApi(page);
   const writes: string[] = [];

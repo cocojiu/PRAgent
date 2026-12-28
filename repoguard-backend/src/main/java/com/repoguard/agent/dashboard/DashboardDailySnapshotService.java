@@ -42,6 +42,11 @@ public class DashboardDailySnapshotService {
             Objects.requireNonNull(llmQualityTrendBuilder, "llmQualityTrendBuilder must not be null");
     }
 
+    List<DashboardMapper.ReviewUsage> usage(DashboardLlmQualityTrendBuilder.Window window) {
+        var start = window.startDate();
+        return dashboardMapper.selectReviewUsage(start, start.plusDays(window.days()), start.withDayOfMonth(1).minusMonths(1));
+    }
+
     public LocalDate latestReviewDate() {
         return dashboardMapper.selectLatestReviewTaskDate();
     }

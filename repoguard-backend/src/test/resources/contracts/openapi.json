@@ -11126,6 +11126,15 @@
             "items" : {
               "$ref" : "#/components/schemas/LlmQualityTrendPointDto"
             }
+          },
+          "efficiency" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ReviewEfficiency"
+            }
+          },
+          "efficiencyLimited" : {
+            "type" : "boolean"
           }
         }
       },
@@ -16043,6 +16052,73 @@
           }
         },
         "required" : [ "escalated", "skipped" ]
+      },
+      "ReviewEfficiency" : {
+        "type" : "object",
+        "x-java-type" : "ReviewEfficiency",
+        "properties" : {
+          "dimension" : {
+            "type" : "string"
+          },
+          "label" : {
+            "type" : "string"
+          },
+          "tasks" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "pullRequests" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "calls" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "uncertain" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "missing" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "accountedCost" : {
+            "type" : "string"
+          },
+          "p50Seconds" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "p95Seconds" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "reused" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "missed" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "sameHead" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "bypassed" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "savedTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "savedCost" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "tasks", "pullRequests", "calls", "uncertain", "missing", "reused", "missed", "sameHead", "bypassed", "savedTokens" ]
       },
       "ReviewExecutionAttemptDto" : {
         "type" : "object",

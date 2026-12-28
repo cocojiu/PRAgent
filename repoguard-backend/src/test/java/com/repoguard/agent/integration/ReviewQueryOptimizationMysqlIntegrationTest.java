@@ -57,7 +57,7 @@ class ReviewQueryOptimizationMysqlIntegrationTest {
             .locations("classpath:db/migration").load().migrate();
         var configuration = new MybatisConfiguration(); configuration.setMapUnderscoreToCamelCase(true);
         for (Class<?> mapper : List.of(ChangedFileMapper.class, ReviewFindingMapper.class,
-            ReviewTaskMapper.class, ReviewTimelineMapper.class,
+            ReviewTaskMapper.class, ReviewTimelineMapper.class, com.repoguard.agent.mapper.DashboardMapper.class,
             com.repoguard.agent.mapper.ReviewExecutionAttemptMapper.class)) configuration.addMapper(mapper);
         var tenancy = new TenantProperties(); tenancy.setEnabled(true);
         var factory = new MybatisSqlSessionFactoryBean(); factory.setDataSource(data);
@@ -79,9 +79,40 @@ class ReviewQueryOptimizationMysqlIntegrationTest {
         for (long id : new long[] {tenant, otherTenant}) {
             if (id == 0) continue;
             for (String table : new String[] {"review_finding", "changed_file", "review_timeline", "sarif_import_batch",
-                "review_execution_attempt", "review_task", "tenant"}) {
+                "llm_usage_call", "llm_usage_month", "review_execution_attempt", "review_task", "tenant"}) {
                 jdbc.update("delete from " + table + " where " + (table.equals("tenant") ? "id" : "tenant_id") + "=?", id);
             }
+        }
+    }
+
+    @Test
+    void dashboardCountsOnlyThisTenantsCallsAndKeepsUnsettledCostsSeparate() {
+        jdbc.update("""
+            update review_task set created_at='2026-10-02 10:00:00',finished_at='2026-10-02 10:00:30',
+              llm_status='COMPLETED',llm_prompt_summary='reuseV1=1,1,0,0,120,0.002000; reusedChunks=1'
+            where id in (?,?)
+            """, task, foreignTask);
+        for (long owner : new long[]{tenant, otherTenant}) {
+            jdbc.update("insert into llm_usage_month(tenant_id,usage_month) values(?,'2026-10-01')", owner);
+            for (String status : List.of("SETTLED", "UNKNOWN")) {
+                jdbc.update("""
+                    insert into llm_usage_call(tenant_id,call_key,usage_month,task_id,operation,provider,model_name,
+                        request_fingerprint,status,accounted_tokens,accounted_cost,started_at)
+                    values(?,?,'2026-10-01',?,'review','offline','fixture',?,?,100,?,utc_timestamp())
+                    """, owner, status, task, "a".repeat(64), status,
+                    owner == tenant && status.equals("SETTLED") ? 1 : 99);
+            }
+        }
+        try (var _ = TenantContext.withTenant(tenant)) {
+            var start = java.time.LocalDate.of(2026, 10, 1);
+            var mapper = session.getMapper(com.repoguard.agent.mapper.DashboardMapper.class);
+            assertThat(mapper.selectReviewUsage(start, start.plusMonths(1), start)).singleElement().satisfies(row -> {
+                assertThat(row.calls()).isEqualTo(2L);
+                assertThat(row.uncertain()).isOne();
+                assertThat(row.cost()).isEqualByComparingTo("1");
+                assertThat(row.reuse()).isEqualTo("reuseV1=1,1,0,0,120,0.002000");
+            });
+            assertThat(mapper.selectReviewUsage(start, start.plusDays(1), start)).isEmpty();
         }
     }
 

@@ -72,7 +72,28 @@ export interface LlmQualityTrendPoint {
   partialFallbackRate: string;
 }
 
+export interface ReviewEfficiency {
+  dimension: "total" | "day" | "model" | "repository";
+  label: string;
+  tasks: number;
+  pullRequests: number;
+  calls: number;
+  uncertain: number;
+  missing: number;
+  accountedCost?: string | null;
+  p50Seconds?: number | null;
+  p95Seconds?: number | null;
+  reused: number;
+  missed: number;
+  sameHead: number;
+  bypassed: number;
+  savedTokens: number;
+  savedCost?: string | null;
+}
+
 export interface DashboardOverview {
+  efficiency?: ReviewEfficiency[];
+  efficiencyLimited?: boolean;
   overviewMetrics: DashboardMetric[];
   reviewTrend: ReviewTrendPoint[];
   riskDistribution: ChartSlice[];
@@ -91,6 +112,8 @@ export interface DashboardRules {
 }
 
 export interface DashboardLlmQuality {
+  efficiency?: ReviewEfficiency[];
+  efficiencyLimited?: boolean;
   byModel: LlmQualityByModel[];
   byRepository: LlmQualityByRepository[];
   trend: LlmQualityTrendPoint[];
