@@ -1,0 +1,176 @@
+package com.repoguard.agent.review;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.repoguard.agent.entity.ReviewTask;
+import com.repoguard.agent.observability.RepoGuardMetrics;
+import com.repoguard.agent.review.quality.LlmEvaluationObservation;
+import com.repoguard.agent.review.quality.LlmEvaluationVersion;
+import com.repoguard.agent.review.quality.LlmQualityEvaluator;
+import com.repoguard.agent.tenancy.TenantContext;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+/** Fixed provider responses exercise the review pipeline, never model promotion or billing. */
+class IncrementalQualityGateTest {
+    private record Pair(String id, String category, String before, String after,
+                        String helperBefore, String helperAfter, String provider, String truth) {}
+    private record Snapshot(ReviewResult review, int calls, int checks) {}
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final LlmReviewPromptBuilder prompts = new LlmReviewPromptBuilder();
+    private final LlmReviewResultParser parser = new LlmReviewResultParser(mapper, new LlmReviewJsonExtractor(),
+        new LlmReviewSchemaRepairer(mapper), new LlmReviewFindingMapper(), new LlmReviewParseFailureSummarizer());
+
+    @Test
+    void compareTwoRevisionsAgainstBothLabelsAndFullReview() throws IOException {
+        Pair[] pairs;
+        try (var input = getClass().getResourceAsStream("/review-quality/incremental-replay.json")) {
+            pairs = mapper.readValue(input, Pair[].class);
+        }
+        assertThat(pairs).hasSizeGreaterThanOrEqualTo(16).extracting(Pair::id).doesNotHaveDuplicates();
+        assertThat(pairs).extracting(Pair::category).contains("FIX", "REGRESSION", "ACCESS", "CLEAN", "PERSIST");
+        var cold = new ArrayList<LlmEvaluationObservation>();
+        var warm = new ArrayList<LlmEvaluationObservation>();
+        int saved = 0;
+        try (var _ = TenantContext.withTenant(91L)) {
+            for (var pair : pairs) {
+                assertThat(pair.truth()).matches("[01]{2}");
+                assertThat(pair.provider()).matches("[-VR]{2}");
+                var incremental = aggregator(true);
+                for (int revision = 0; revision < 2; revision++) {
+                    var baseline = run(aggregator(false), pair, revision);
+                    var candidate = run(incremental, pair, revision);
+                    assertThat(baseline.calls()).as(pair.id()).isEqualTo(2);
+                    assertThat(candidate.review().findings()).as(pair.id()).isEqualTo(baseline.review().findings());
+                    assertThat(candidate.review().riskLevel()).as(pair.id()).isEqualTo(baseline.review().riskLevel());
+                    assertThat(candidate.checks()).isEqualTo(baseline.checks())
+                        .isEqualTo(pair.provider().charAt(revision) == '-' ? 0 : 1);
+                    int hits = baseline.calls() - candidate.calls();
+                    if (revision == 0 || "ACCESS".equals(pair.category())) assertThat(hits).isZero();
+                    assertThat(candidate.review().llmTotalTokens()).isEqualTo(baseline.review().llmTotalTokens() - hits * 120);
+                    saved += hits;
+                    cold.add(observation(pair, revision, baseline.review()));
+                    warm.add(observation(pair, revision, candidate.review()));
+                }
+            }
+        }
+        var version = new LlmEvaluationVersion("offline", "fixture", LlmReviewVersions.PROMPT,
+            LlmReviewVersions.CONTEXT, LlmReviewVersions.SCHEMA, "two-files");
+        var baseline = LlmQualityEvaluator.evaluate(version, cold);
+        var actual = LlmQualityEvaluator.evaluate(version, warm);
+        assertThat(actual.sampleFingerprint()).isEqualTo(baseline.sampleFingerprint());
+        assertThat(actual.blockers()).isEmpty();
+        assertThat(actual.falseNegatives()).isZero();
+        assertThat(actual.falsePositives()).isZero();
+        assertThat(actual.precision()).isEqualByComparingTo(BigDecimal.ONE);
+        assertThat(actual.recall()).isEqualByComparingTo(BigDecimal.ONE);
+        assertThat(saved).isGreaterThanOrEqualTo(14);
+        assertThat(actual.totalTokens()).isLessThan(baseline.totalTokens());
+        System.out.printf("OFFLINE_REPLAY samples=%d precision=%s recall=%s FP=%d FN=%d savedCalls=%d tokens=%d->%d%n",
+            actual.totalSamples(), actual.precision(), actual.recall(), actual.falsePositives(), actual.falseNegatives(),
+            saved, baseline.totalTokens(), actual.totalTokens());
+    }
+
+    private LlmEvaluationObservation observation(Pair pair, int revision, ReviewResult result) {
+        boolean expected = pair.truth().charAt(revision) == '1';
+        var findings = result.findings();
+        assertThat(findings).as("%s rev %s", pair.id(), revision).hasSize(expected ? 1 : 0);
+        assertThat(findings).allSatisfy(row -> {
+            assertThat(row.filePath()).isEqualTo("Service.java");
+            assertThat(row.lineNumber()).isEqualTo(1);
+            assertThat(row.verificationStatus()).isEqualTo("VERIFIED");
+        });
+        String id = pair.id() + "-" + revision;
+        return new LlmEvaluationObservation(id, pair.category(), expected, expected ? "HIGH" : "NONE",
+            !findings.isEmpty(), findings.isEmpty() ? "NONE" : findings.getFirst().severity(),
+            !findings.isEmpty(), findings.isEmpty() ? "" : id, result.llmParseStatus() == null,
+            0, result.llmTotalTokens(), result.llmEstimatedCost());
+    }
+
+    private LlmChunkReviewAggregator aggregator(boolean enabled) {
+        return new LlmChunkReviewAggregator(prompts, new LlmRuleReviewMerger(new RiskLevelRanker()),
+            new LlmReviewQualityScorer(), new LlmReviewCostEstimator(), org.mockito.Mockito.mock(RepoGuardMetrics.class),
+            Runnable::run, 64, 2, new LlmHighRiskVerificationService(
+                new com.repoguard.agent.config.LlmVerificationProperties(),
+                new LlmHighRiskVerificationParser(mapper, new LlmReviewJsonExtractor()),
+                new FindingPolicyResolver(), new ServerRiskAggregator()), enabled);
+    }
+
+    private Snapshot run(LlmChunkReviewAggregator aggregator, Pair pair, int revision) {
+        String sha = (revision == 0 ? "a" : "b").repeat(40);
+        var task = new ReviewTask();
+        task.setOrganization("example");
+        task.setRepository("fixture");
+        task.setPrNumber(42);
+        task.setCommitSha(sha);
+        task.setTriggerSource("GITHUB_WEBHOOK");
+        var primary = file("Service.java", sha, revision == 0 ? pair.before() : pair.after());
+        var gate = file("Gate.java", sha, revision == 0 ? pair.helperBefore() : pair.helperAfter());
+        var diff = new PullRequestDiff("example", "fixture", 42, sha, List.of(primary, gate));
+        var chunks = new ArrayList<PullRequestDiffChunk>();
+        for (var file : diff.files()) {
+            chunks.add(new PullRequestDiffChunk(chunks.size() + 1, 2,
+                new PullRequestDiff("example", "fixture", 42, sha, List.of(file)), 1, 1, 0, List.of()));
+        }
+        var slices = diff.files().stream().map(file -> new LlmContextSlice(file.filename(), 1, 1,
+            LlmContextSlice.Role.SOURCE, "1 " + file.context().content(),
+            "ACCESS".equals(pair.category()) ? Set.of("gate") : Set.of(), 1)).toList();
+        var prompt = new LlmReviewContext(slices, "", List.of(), false, 24000, 8);
+        var caller = new RecordedCaller(pair.provider().charAt(revision));
+        var pending = new PullRequestReviewer.PendingReuse();
+        var result = pending.collect(() -> aggregator.aggregate(new ReviewPipelineContext(task, diff,
+            LlmUsageBudgetMathTest.settings(), "offline", System.nanoTime(), caller, prompt), diff, chunks,
+            parser, ReviewBudget.startingAt(System.nanoTime(), Duration.ofSeconds(30))));
+        assertThat(result.llmParseStatus()).as(pair.id()).isNull();
+        pending.persisted(ReviewResult.completed(result.riskLevel(), result.findings(), null, null, null, "parsed", ""));
+        return new Snapshot(result, caller.calls, caller.checks);
+    }
+
+    private PullRequestChangedFile file(String path, String sha, String source) {
+        return new PullRequestChangedFile(path, "modified", 1, 0, "@@ -0,0 +1 @@\n+" + source,
+            ChangedFileContext.available(path, sha, source));
+    }
+
+    private static final class RecordedCaller implements LlmReviewCaller {
+        private final char response;
+        private int calls;
+        private int checks;
+
+        RecordedCaller(char response) { this.response = response; }
+
+        @Override public java.util.function.Consumer<ReviewTask> incrementalReleaseCheck() { return task -> {}; }
+        @Override public boolean supportsHighRiskVerification() { return true; }
+
+        @Override public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff) {
+            calls++;
+            var file = diff.files().getFirst();
+            boolean candidate = response != '-' && file.filename().equals("Service.java");
+            return new LlmCallResult(candidate ? """
+                {"schemaVersion":"review-schema-v2","riskLevel":"HIGH","findings":[{"severity":"HIGH",
+                "filePath":"Service.java","lineNumber":1,"relatedFiles":[],"confidence":"HIGH",
+                "message":"Missing precondition before service operation","recommendation":"Validate inputs before use",
+                "evidence":"%s","issueType":"PRECONDITION","impact":"Unprotected operation fails",
+                "preconditions":"Caller invokes service","reviewDimension":"CORRECTNESS"}]}
+                """.formatted(file.context().content()) : """
+                {"schemaVersion":"review-schema-v2","riskLevel":"INFO","findings":[]}
+                """, 100, 20, 120);
+        }
+
+        @Override public LlmCallResult verifyHighRisk(ReviewPolicySettings settings, ReviewTask task,
+            PullRequestDiff diff, ReviewFindingResult finding, LlmReviewContext context) {
+            checks++;
+            boolean verified = response == 'V';
+            return new LlmCallResult("""
+                {"schemaVersion":"finding-verifier-v2","verdict":"%s","evidenceSupported":%s,
+                "preconditionsSatisfied":%s,"addedLineValid":true,"protectionPresent":false,
+                "existingProtection":"none","confidence":"HIGH","reason":"Recorded offline decision"}
+                """.formatted(verified ? "VERIFIED" : "REJECTED", verified, verified), 20, 10, 30);
+        }
+    }
+}

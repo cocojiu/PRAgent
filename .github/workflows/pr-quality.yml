@@ -161,6 +161,19 @@ jobs:
       - name: Run backend tests
         working-directory: repoguard-backend
         run: ./mvnw -B verify
+      - name: Require offline incremental review comparison
+        shell: pwsh
+        working-directory: repoguard-backend
+        run: |
+          [xml]$report = Get-Content -Raw -LiteralPath target/surefire-reports/TEST-com.repoguard.agent.review.IncrementalQualityGateTest.xml
+          $suite = $report.testsuite
+          if ([int]$suite.tests -lt 1 -or [int]$suite.skipped -ne 0 -or [int]$suite.failures -ne 0 -or [int]$suite.errors -ne 0) {
+            throw "Offline review comparison did not pass"
+          }
+          $line = [regex]::Match($suite.InnerText, 'OFFLINE_REPLAY samples=\d+ precision=[\d.]+ recall=[\d.]+ FP=\d+ FN=\d+ savedCalls=\d+ tokens=\d+->\d+')
+          if (!$line.Success) { throw "Missing offline review comparison metrics" }
+          "### Offline replay with fixed responses" >> $env:GITHUB_STEP_SUMMARY
+          $line.Value >> $env:GITHUB_STEP_SUMMARY
       - name: Scan backend libraries for high and critical CVEs
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
