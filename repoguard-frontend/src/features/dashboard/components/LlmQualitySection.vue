@@ -60,11 +60,14 @@
         </template>
       </el-table>
     </article>
+    <ReviewEfficiencyPanel v-if="efficiency?.length" :rows="efficiency" :limited="efficiencyLimited" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
+import ReviewEfficiencyPanel from "./ReviewEfficiencyPanel.vue";
+import type { ReviewEfficiency } from "@/types";
 import type { EChartsOption } from "echarts";
 import DeferredEChartPanel from "@/components/DeferredEChartPanel.vue";
 import DashboardModuleNotice from "./DashboardModuleNotice.vue";
@@ -78,6 +81,8 @@ interface TrendWindowOption {
 
 const props = defineProps<{
   loading: boolean;
+  efficiency?: ReviewEfficiency[];
+  efficiencyLimited?: boolean;
   state?: DashboardModuleState;
   trendDays: number;
   trendWindowOptions: TrendWindowOption[];

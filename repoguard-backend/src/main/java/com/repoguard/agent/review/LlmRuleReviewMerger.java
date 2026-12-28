@@ -42,10 +42,13 @@ class LlmRuleReviewMerger {
     String hybridPromptSummary(String promptSummary, ReviewResult ruleReview, ReviewResult merged) {
         int ruleFindings = ruleReview == null || ruleReview.findings() == null ? 0 : ruleReview.findings().size();
         int mergedFindings = merged == null || merged.findings() == null ? 0 : merged.findings().size();
-        return promptSummary
-            + "; rulesApplied=true"
+        String suffix = "; rulesApplied=true"
             + "; ruleFindings=" + ruleFindings
             + "; mergedFindings=" + mergedFindings;
+        String prefix = java.util.Objects.toString(promptSummary, "");
+        int end = Math.min(1024 - suffix.length(), prefix.length());
+        if (end > 0 && Character.isHighSurrogate(prefix.charAt(end - 1))) end--;
+        return prefix.substring(0, end) + suffix;
     }
 
     String maxRisk(String current, String candidate) {

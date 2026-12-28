@@ -35,6 +35,8 @@
         :trend-days="llmTrendDays"
         :trend-window-options="llmTrendWindowOptions"
         :quality-trend="llmQualityTrend"
+        :efficiency="efficiency"
+        :efficiency-limited="efficiencyLimited"
         :quality-trend-option="llmQualityTrendOption"
         :quality-by-model="llmQualityByModel"
         :quality-by-repository="llmQualityByRepository"
@@ -108,6 +110,8 @@ const {
   llmQualityByModel,
   llmQualityByRepository,
   llmQualityTrend,
+  efficiency,
+  efficiencyLimited,
   loadOverview,
   loadDashboardModules,
   loadDeferredModules,

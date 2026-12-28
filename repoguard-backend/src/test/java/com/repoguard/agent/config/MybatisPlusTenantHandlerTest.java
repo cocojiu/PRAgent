@@ -16,6 +16,21 @@ class MybatisPlusTenantHandlerTest {
     private final MybatisPlusConfig.TenantHandler handler =
         new MybatisPlusConfig.TenantHandler(properties);
 
+    @Test
+    void efficiencyCannotJoinOtherTenantsUsage() throws ReflectiveOperationException {
+        properties.setEnabled(true);
+        var method = com.repoguard.agent.mapper.DashboardMapper.class.getMethod("selectReviewUsage",
+            java.time.LocalDate.class, java.time.LocalDate.class, java.time.LocalDate.class);
+        var sql = String.join(" ", method.getAnnotation(org.apache.ibatis.annotations.Select.class).value())
+            .replaceAll("#\\{[a-z]+}", "?");
+        var interceptor = new com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor(handler);
+        assertThatThrownBy(() -> interceptor.parserSingle(sql, null)).isInstanceOf(IllegalStateException.class);
+        try (var _ = TenantContext.withTenant(37L)) {
+            assertThat(interceptor.parserSingle(sql, null)).contains("t.tenant_id = 37", "u.tenant_id = 37",
+                "c.tenant_id = t.tenant_id", "LIMIT 2001");
+        }
+    }
+
     @AfterEach
     void contextsAreAlwaysCleared() {
         assertThat(TenantContext.currentTenantId()).isNull();

@@ -80,22 +80,16 @@ class LlmChunkReviewAggregator {
     ) {
         ReviewPolicySettings settings = context.settings();
         String traceId = LogContext.currentTraceId();
+        var stats = new ReuseStats();
         List<ScoredChunk> scored = chunkReviewScheduler.schedule(
             chunks,
             budget,
-            chunk -> reviewChunk(context, settings, chunk, reviewResultParser, traceId, budget),
+            chunk -> reviewChunk(context, settings, chunk, reviewResultParser, traceId, budget, stats),
             this::fallback
         );
         List<LlmChunkReviewOutcome> outcomes = verifyChunks(context, fullDiff, scored, budget);
-        return resultAggregator.aggregate(
-            settings,
-            fullDiff,
-            chunks,
-            outcomes,
-            context.promptContext(),
-            scored.stream().map(ScoredChunk::outcome).map(LlmChunkReviewOutcome::callResult)
-                .filter(Objects::nonNull).filter(call -> "INCREMENTAL_REUSE".equals(call.usageSource())).count()
-        );
+        return resultAggregator.aggregate(settings, fullDiff, chunks, outcomes, context.promptContext(),
+            stats.summary());
     }
 
     private record ScoredChunk(LlmChunkReviewOutcome outcome, int parsedCount) {}
@@ -131,7 +125,7 @@ class LlmChunkReviewAggregator {
         PullRequestDiffChunk chunk,
         LlmReviewResultParser reviewResultParser,
         String traceId,
-        ReviewBudget budget
+        ReviewBudget budget, ReuseStats stats
     ) {
         try (LogContext.Scope _ = LogContext.withReviewTask(context.task(), traceId)) {
             // A queued chunk may only reach a worker after its deadline.
@@ -148,7 +142,7 @@ class LlmChunkReviewAggregator {
                     callResult = request.get();
                     raw = caller.parseReview(reviewResultParser, callResult.content());
                 } else {
-                    var initial = reuse.initial(context, chunk.diff(), reviewResultParser, request);
+                    var initial = reuse.initial(context, chunk.diff(), reviewResultParser, request, stats);
                     callResult = initial.callResult();
                     raw = initial.review();
                 }
@@ -164,12 +158,31 @@ class LlmChunkReviewAggregator {
         }
     }
 
-    /** Worker-local parsed first-pass candidates only. Never cache enforcement, usage or verification. */
+    private static final class ReuseStats {
+        private int hits, misses, sameHead, bypass;
+        private long savedTokens;
+        private java.math.BigDecimal savedCost = java.math.BigDecimal.ZERO;
+
+        synchronized void hit(LlmCallResult avoided, ReviewPolicySettings settings) {
+            hits++;
+            savedTokens += (long) avoided.promptTokens() + avoided.completionTokens();
+            var amount = new LlmReviewCostEstimator().snapshot(settings, avoided, false).estimatedAmount();
+            savedCost = amount == null || savedCost == null ? null : savedCost.add(amount);
+        }
+
+        synchronized String summary() {
+            if (hits + misses + sameHead + bypass == 0) return "";
+            return "reuseV1=" + hits + "," + misses + "," + sameHead + "," + bypass + "," + savedTokens + ","
+                + (savedCost == null ? "unknown" : savedCost.toPlainString()) + "; reusedChunks=" + hits + "; ";
+        }
+    }
+
+    /** Candidate and numeric token counts only. Reprice avoided usage without charging it. */
     static final class LlmIncrementalReview {
         private final Cache<String, Entry> entries;
         private final LlmReviewPromptBuilder prompts;
 
-        private record Entry(String head, ReviewResult draft) {}
+        private record Entry(String head, ReviewResult draft, LlmCallResult avoided) {}
 
         LlmIncrementalReview(LlmReviewPromptBuilder prompts, Ticker ticker) {
             this.prompts = prompts;
@@ -179,13 +192,24 @@ class LlmChunkReviewAggregator {
 
         LlmChunkReviewOutcome initial(ReviewPipelineContext context, PullRequestDiff slice,
                                      LlmReviewResultParser parser, Supplier<LlmCallResult> request) {
+            return initial(context, slice, parser, request, new ReuseStats());
+        }
+
+        private LlmChunkReviewOutcome initial(ReviewPipelineContext context, PullRequestDiff slice,
+            LlmReviewResultParser parser, Supplier<LlmCallResult> request, ReuseStats stats) {
             var checkRelease = context.llmReviewCaller().incrementalReleaseCheck();
             String key = checkRelease == null || context.pending() == null ? null : key(context, slice);
             Entry existing = key == null ? null : entries.getIfPresent(key);
             if (existing != null && !existing.head().equals(slice.headSha())) {
                 checkRelease.accept(context.task());
+                stats.hit(existing.avoided(), context.settings());
                 return LlmChunkReviewOutcome.llm(existing.draft(),
                     new LlmCallResult("", 0, 0, 0, LlmStructuredOutputStatus.NOT_REQUESTED, 0, "INCREMENTAL_REUSE"));
+            }
+            synchronized (stats) {
+                if (key == null) stats.bypass++;
+                else if (existing == null) stats.misses++;
+                else stats.sameHead++;
             }
             LlmCallResult call = request.get();
             if (key == null || Thread.currentThread().isInterrupted() || call.content() == null
@@ -199,7 +223,8 @@ class LlmChunkReviewAggregator {
                 && call.structuredOutputStatus() != LlmStructuredOutputStatus.FAILED
                 && call.structuredOutputStatus() != LlmStructuredOutputStatus.FALLBACK
                 && LlmUsageBudgetMath.complete(call)) {
-                var entry = new Entry(slice.headSha(), review);
+                var entry = new Entry(slice.headSha(), review, new LlmCallResult("", call.promptTokens(),
+                    call.completionTokens(), call.totalTokens(), null, call.cachedInputTokens(), "AVOIDED"));
                 context.pending().stage(() -> entries.put(key, entry));
             }
             return LlmChunkReviewOutcome.llm(review, call);
