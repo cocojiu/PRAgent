@@ -23,6 +23,18 @@ it("compares aggregate accuracy, time and usage without retaining operator data"
   expect(JSON.stringify(result)).not.toContain("not-for-display");
 });
 
+it("compares same-model runs explicitly and flags quality loss even with lower cost", () => {
+  const changed = report("a", { truePositives: 3, falseNegatives: 2, predictedFindings: 4, precision: 0.75,
+    recall: 0.6, totalTokens: 400, totalCost: 0.005 });
+  const result = compareModels(first, changed, true);
+  expect(result.regressions).toEqual(["漏报增加", "召回率下降", "精确率下降"]);
+  expect(result.costChange).toBe("-50.0%");
+  expect(result.tokenChange).toBe("-20.0%");
+  expect(compareModels(first, second).costChange).toBe("无法比较");
+  expect(() => compareModels(first, second, true)).toThrow();
+  expect(() => compareModels(first, report("b", { precision: 0.7 }))).toThrow();
+});
+
 it("rejects incompatible, invalid or unauthorized pairs", () => {
   for (const changes of [{ model: "a" }, { sampleFingerprint: "a".repeat(64) }, { lifecycleStatus: "FROZEN" },
     { expiresAt: "2001-01-01" }, { sampleCount: 11 }, { datasetVersion: "old" }, { authorized: false },
@@ -35,8 +47,9 @@ it("rejects incompatible, invalid or unauthorized pairs", () => {
 it("clears the previous result and ignores late reads after clearing", async () => {
   const host = document.createElement("div");
   const app = createApp(Comparison);
+  document.body.append(host);
   app.mount(host);
-  const input = host.querySelector("input")!;
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
   const select = (files: unknown[]) => {
     Object.defineProperty(input, "files", { configurable: true, value: files });
     input.dispatchEvent(new Event("change"));
@@ -45,6 +58,19 @@ it("clears the previous result and ignores late reads after clearing", async () 
   try {
     select([file, { size: 500, text: async () => second }]);
     await vi.waitFor(() => expect(host.textContent).toContain("90.0%"));
+    const mode = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    mode.click();
+    await nextTick();
+    expect(host.querySelector("table")).toBeNull();
+    select([{ ...file, name: "baseline.json" }, { size: 500, name: "candidate.json",
+      text: async () => report("a", { anchorRate: 0.5 }) }]);
+    await vi.waitFor(() => expect(host.textContent).toContain("锚点命中率下降"));
+    expect(host.textContent).toContain("基准组「baseline.json」");
+    host.querySelector<HTMLButtonElement>("p button")!.click();
+    await nextTick();
+    expect(host.textContent).toContain("基准组「candidate.json」");
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    mode.click();
     select([file, { size: 1024 ** 2 + 1 }]);
     await nextTick();
     expect(host.querySelector("table")).toBeNull();
@@ -59,5 +85,6 @@ it("clears the previous result and ignores late reads after clearing", async () 
     expect(host.querySelector("table")).toBeNull();
   } finally {
     app.unmount();
+    host.remove();
   }
 });

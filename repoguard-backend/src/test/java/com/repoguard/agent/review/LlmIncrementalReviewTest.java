@@ -26,7 +26,54 @@ class LlmIncrementalReviewTest {
     private final LlmReviewPromptBuilder prompts = new LlmReviewPromptBuilder();
     private final AtomicLong clock = new AtomicLong();
     private boolean revoked;
-    private final LlmIncrementalReview cache = new LlmIncrementalReview(prompts, clock::get);
+    private final ReviewPipelineBudgetProperties policy = policy(true);
+    private final LlmIncrementalReview cache = new LlmIncrementalReview(prompts, clock::get, policy);
+
+    private static ReviewPipelineBudgetProperties policy(boolean enabled) {
+        var properties = new ReviewPipelineBudgetProperties();
+        properties.setIncrementalEnabled(enabled);
+        properties.setIncrementalRollout("7/Acme/Demo=100,8/acme/demo=100");
+        return properties;
+    }
+
+    @Test
+    void rolloutIsExplicitStableAndTenantScoped() {
+        var properties = new ReviewPipelineBudgetProperties();
+        var slice = context(FIRST).diff();
+        properties.setIncrementalEnabled(true);
+        assertThat(properties.allows(7L, slice)).isFalse();
+        properties.setIncrementalRollout("7/acme/demo=25,8/acme/demo=0");
+        assertThat(properties.allows(8L, slice)).isFalse();
+        assertThat(properties.allows(9L, slice)).isFalse();
+        assertThat(properties.allows(7L, new PullRequestDiff("acme", "other", 7, FIRST, slice.files()))).isFalse();
+        assertThat(IntStream.rangeClosed(1, 100).filter(pr -> {
+            boolean selected = properties.allows(7L, new PullRequestDiff("acme", "demo", pr, FIRST, slice.files()));
+            assertThat(properties.allows(7L, new PullRequestDiff("ACME", "Demo", pr, NEXT, slice.files())))
+                .isEqualTo(selected);
+            return selected;
+        }).count()).isEqualTo(25);
+        for (String invalid : List.of("7/acme/demo=101", "acme/demo=10", "7/acme/demo=1,7/ACME/demo=2")) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> properties.setIncrementalRollout(invalid))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
+    void removingPermitBypassesWarmCacheAndStopsPublication(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+        throws java.io.IOException {
+        try (var _ = TenantContext.withTenant(7L)) {
+            var permit = dir.resolve("enabled");
+            policy.setIncrementalPermitFile(permit);
+            assertThat(reused(context(FIRST))).isFalse();
+            java.nio.file.Files.createFile(permit);
+            assertThat(reused(context(NEXT))).isFalse();
+            assertThat(reused(context(FIRST))).isTrue();
+            java.nio.file.Files.delete(permit);
+            assertThat(reused(context(FIRST))).isFalse();
+            java.nio.file.Files.createDirectory(permit);
+            assertThat(reused(context(FIRST))).isFalse();
+        }
+    }
 
     @Test
     void replayMatchesColdReviewAfterFixAndNewRegressionAndReverifiesUnchangedCandidate() {
@@ -284,7 +331,7 @@ class LlmIncrementalReviewTest {
                 Runnable::run, 64, 2, new LlmHighRiskVerificationService(
                 new com.repoguard.agent.config.LlmVerificationProperties(),
                 new LlmHighRiskVerificationParser(mapper, new LlmReviewJsonExtractor()),
-                new FindingPolicyResolver(), new ServerRiskAggregator()), cache != null);
+                new FindingPolicyResolver(), new ServerRiskAggregator()), policy(cache != null));
         }
 
         @Override public java.util.function.Consumer<ReviewTask> incrementalReleaseCheck() {

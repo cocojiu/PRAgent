@@ -40,16 +40,17 @@ class LlmChunkReviewAggregator {
     ) {
         this(
             promptBuilder, reviewMerger, qualityScorer, costEstimator, metrics, chunkExecutor, maxTotalChunks,
-            maxInFlightChunks, LlmHighRiskVerificationService.defaults(), false
+            maxInFlightChunks, LlmHighRiskVerificationService.defaults(), new ReviewPipelineBudgetProperties()
         );
     }
 
     LlmChunkReviewAggregator(LlmReviewPromptBuilder promptBuilder, LlmRuleReviewMerger reviewMerger,
         LlmReviewQualityScorer qualityScorer, LlmReviewCostEstimator costEstimator, RepoGuardMetrics metrics,
         Executor chunkExecutor, int maxTotalChunks, int maxInFlightChunks,
-        LlmHighRiskVerificationService verificationService, boolean incrementalEnabled
+        LlmHighRiskVerificationService verificationService, ReviewPipelineBudgetProperties policy
     ) {
-        this.reuse = incrementalEnabled ? new LlmIncrementalReview(promptBuilder, Ticker.systemTicker()) : null;
+        this.reuse = policy.isIncrementalEnabled()
+            ? new LlmIncrementalReview(promptBuilder, Ticker.systemTicker(), policy) : null;
         LlmReviewPromptBuilder requiredPromptBuilder = Objects.requireNonNull(promptBuilder, "promptBuilder");
         LlmRuleReviewMerger requiredReviewMerger = Objects.requireNonNull(reviewMerger, "reviewMerger");
         this.qualityScorer = Objects.requireNonNull(qualityScorer, "qualityScorer");
@@ -184,7 +185,10 @@ class LlmChunkReviewAggregator {
 
         private record Entry(String head, ReviewResult draft, LlmCallResult avoided) {}
 
-        LlmIncrementalReview(LlmReviewPromptBuilder prompts, Ticker ticker) {
+        private final ReviewPipelineBudgetProperties policy;
+
+        LlmIncrementalReview(LlmReviewPromptBuilder prompts, Ticker ticker, ReviewPipelineBudgetProperties policy) {
+            this.policy = policy;
             this.prompts = prompts;
             entries = Caffeine.newBuilder().maximumSize(128).expireAfterWrite(Duration.ofMinutes(10))
                 .ticker(ticker).build();
@@ -225,7 +229,10 @@ class LlmChunkReviewAggregator {
                 && LlmUsageBudgetMath.complete(call)) {
                 var entry = new Entry(slice.headSha(), review, new LlmCallResult("", call.promptTokens(),
                     call.completionTokens(), call.totalTokens(), null, call.cachedInputTokens(), "AVOIDED"));
-                context.pending().stage(() -> entries.put(key, entry));
+                Long tenant = TenantContext.currentTenantId();
+                context.pending().stage(() -> {
+                    if (policy.allows(tenant, slice)) entries.put(key, entry);
+                });
             }
             return LlmChunkReviewOutcome.llm(review, call);
         }
@@ -272,7 +279,7 @@ class LlmChunkReviewAggregator {
             var full = context.diff();
             var prompt = context.promptContext();
             Long tenant = TenantContext.currentTenantId();
-            if (tenant == null || task == null || !ReviewTaskSource.GITHUB_WEBHOOK.code().equals(task.getTriggerSource())
+            if (!policy.allows(tenant, slice) || task == null || !ReviewTaskSource.GITHUB_WEBHOOK.code().equals(task.getTriggerSource())
                 || full == null || full.truncated() || slice.truncated() || slice.files().isEmpty()
                 || prompt.budgetTruncated() || !prompt.limitations().isEmpty()
                 || slice.headSha() == null || !slice.headSha().matches("[a-f0-9]{40}")

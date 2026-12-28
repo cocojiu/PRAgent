@@ -12,6 +12,7 @@
         />
       </div>
       <DashboardModuleNotice :state="state" />
+      <p v-if="warning && !loading" role="status">{{ warning }}</p>
       <ul v-if="qualityTrend.length" class="chart-inline-legend" aria-label="LLM 质量趋势图例">
         <li><span class="legend-swatch legend-swatch--task"></span>任务数</li>
         <li><span class="legend-swatch legend-swatch--parse"></span>解析率</li>
@@ -65,6 +66,7 @@
 </template>
 
 <script setup lang="ts">
+import { qualityWarning } from "../reviewEfficiency";
 import { computed } from "vue";
 import ReviewEfficiencyPanel from "./ReviewEfficiencyPanel.vue";
 import type { ReviewEfficiency } from "@/types";
@@ -92,6 +94,7 @@ const props = defineProps<{
   qualityByRepository: LlmQualityByRepository[];
 }>();
 
+const warning = computed(() => qualityWarning(props.qualityTrend));
 const qualityTrendSummary = computed(() =>
   props.qualityTrend
     .map((item) =>

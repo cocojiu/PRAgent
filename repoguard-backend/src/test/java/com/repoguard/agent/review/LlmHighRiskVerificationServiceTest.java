@@ -216,7 +216,7 @@ class LlmHighRiskVerificationServiceTest {
         var aggregator = new LlmChunkReviewAggregator(new LlmReviewPromptBuilder(),
             new LlmRuleReviewMerger(new RiskLevelRanker()), scorer, new LlmReviewCostEstimator(),
             org.mockito.Mockito.mock(com.repoguard.agent.observability.RepoGuardMetrics.class),
-            executor, 2, 2, service(properties), false);
+            executor, 2, 2, service(properties), new ReviewPipelineBudgetProperties());
         var chunks = List.of(new PullRequestDiffChunk(1, 2, first, 1, 1, 0, List.of()),
             new PullRequestDiffChunk(2, 2, diff(), 1, 1, 0, List.of()));
         var result = aggregator.aggregate(context(caller), diff(), chunks, null, activeBudget());

@@ -39,9 +39,14 @@ function readReport(text: string) {
     || !count(totalTokens) || !count(totalLatencyMs) || typeof totalCost !== "number" || !Number.isFinite(totalCost)
     || totalCost < 0 || typeof precision !== "number" || typeof recall !== "number" || typeof anchorRate !== "number"
     || [precision, recall, anchorRate].some(rate => rate < 0 || rate > 1)) throw new Error(invalid);
+  if (Math.abs(precision - (predictedFindings ? row.truePositives / predictedFindings : 0)) > 0.000050001
+    || Math.abs(recall - (expectedFindings ? row.truePositives / expectedFindings : 0)) > 0.000050001) {
+    throw new Error(invalid);
+  }
   const p95 = metrics && typeof metrics === "object" && "p95LatencyMs" in metrics ? metrics.p95LatencyMs : null;
   return {
     provider, model, datasetId, datasetVersion, sampleFingerprint, sampleCount, status, expectedFindings,
+    falsePositives, falseNegatives, precision, recall, anchorRate, predictedFindings, totalTokens, totalCost,
     versions: settings.map(key => row[key]),
     values: [
       evaluationRate(1 - (falsePositives + falseNegatives) / sampleCount, sampleCount),
@@ -53,16 +58,34 @@ function readReport(text: string) {
   };
 }
 
-export function compareModels(first: string, second: string) {
+export function compareModels(first: string, second: string, sameModel = false) {
   const a = readReport(first);
   const b = readReport(second);
   if (dimensions.some(key => a[key] !== b[key])) {
     throw new Error("数据集、版本、样本指纹、数量、预期发现数或评估状态不一致。");
   }
-  if (a.provider === b.provider && a.model === b.model) throw new Error("请选择两个不同模型的报告。");
+  if ((a.provider === b.provider && a.model === b.model) !== sameModel) {
+    throw new Error(sameModel ? "请选择同一模型的两份报告。" : "请选择两个不同模型的报告。");
+  }
+  const regressions = [];
+  if (b.falsePositives > a.falsePositives) regressions.push("误报增加");
+  if (b.falseNegatives > a.falseNegatives) regressions.push("漏报增加");
+  if (b.recall < a.recall) regressions.push("召回率下降");
+  if (a.predictedFindings && b.predictedFindings) {
+    if (b.precision < a.precision) regressions.push("精确率下降");
+    if (b.anchorRate < a.anchorRate) regressions.push("锚点命中率下降");
+  }
+  const change = (before: number, after: number) => {
+    if (!before || !after) return "无法比较";
+    const percent = (after / before - 1) * 100;
+    return Number.isFinite(percent) ? percent.toFixed(1) + "%" : "无法比较";
+  };
   return {
+    regressions,
+    tokenChange: change(a.totalTokens, b.totalTokens),
+    costChange: change(a.totalCost, b.totalCost),
     dataset: [a.datasetId, a.datasetVersion, a.sampleCount + " 个样本", a.status].join(" · "),
-    models: [a, b].map(row => row.provider + " / " + row.model),
+    models: [a, b].map((row, i) => (sameModel ? (i ? "候选组 " : "基准组 ") : "") + row.provider + " / " + row.model),
     warning: a.versions.some((value, i) => value == null || value === "" || value !== b.versions[i]),
     rows: ["准确率", "精确率", "召回率", "锚点命中率", "误报", "漏报", "P95 耗时", "累计耗时", "总 Token", "总估算费用"]
       .map((metric, i) => [metric, a.values[i], b.values[i]] as const)
