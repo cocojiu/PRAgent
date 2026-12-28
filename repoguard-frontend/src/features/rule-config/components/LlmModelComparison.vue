@@ -2,13 +2,20 @@
   <details class="comparison">
     <summary>离线对比两个模型</summary>
     <p>同时选择同一批样本的两份脱敏 JSON 报告，每份最多 1 MiB。仅在本页读取，不上传、不调用模型。</p>
+    <label><input v-model="sameModel" type="checkbox" @change="clear">同模型前后对比</label>
+    <p>第一份为基准组，第二份为候选组。请核对下方文件顺序和计价口径。</p>
     <input type="file" accept=".json,application/json" multiple aria-label="选择两份模型报告" @change="load">
     <button v-if="result || error || busy" type="button" @click="clear">清除</button>
     <p v-if="busy" role="status">正在读取报告…</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="result">
       <p role="status">{{ result.dataset }}</p>
+      <p>基准组「{{ names[0] }}」，候选组「{{ names[1] }}」。
+        <button type="button" @click="swap">交换基准组与候选组</button>
+      </p>
       <p v-if="result.warning">评估配置或代码版本不同或缺失，差异可能来自模型以外的因素。</p>
+      <p v-if="result.regressions.length" role="alert">候选组质量退化，{{ result.regressions.join("，") }}。</p>
+      <p>相对第一份报告，Token 变化 {{ result.tokenChange }}，估算费用变化 {{ result.costChange }}。</p>
       <table>
         <caption>本地文件中的聚合指标</caption>
         <thead><tr><th scope="col">指标</th><th v-for="(name, i) in result.models" :key="i" scope="col">{{ name }}</th></tr></thead>
@@ -27,7 +34,15 @@
 import { ref } from "vue";
 import { compareModels } from "../modelComparison";
 
+const sameModel = ref(false);
 const result = ref<ReturnType<typeof compareModels>>();
+const reverse = ref<ReturnType<typeof compareModels>>();
+const names = ref<string[]>([]);
+function swap() {
+  [result.value, reverse.value] = [reverse.value, result.value];
+  names.value.reverse();
+}
+
 const error = ref("");
 const busy = ref(false);
 let generation = 0;
@@ -35,6 +50,8 @@ let generation = 0;
 function clear() {
   generation++;
   result.value = undefined;
+  reverse.value = undefined;
+  names.value = [];
   error.value = "";
   busy.value = false;
 }
@@ -53,7 +70,10 @@ async function load(event: Event) {
   busy.value = true;
   try {
     const [a, b] = await Promise.all([first.text(), second.text()]);
-    if (current === generation) result.value = compareModels(a, b);
+    if (current !== generation) return;
+    reverse.value = compareModels(b, a, sameModel.value);
+    result.value = compareModels(a, b, sameModel.value);
+    names.value = [first.name, second.name];
   } catch (reason) {
     if (current === generation) error.value = reason instanceof Error && !(reason instanceof DOMException)
       ? reason.message : "文件读取失败，请重新选择。";

@@ -56,12 +56,23 @@ def offsite(config):
     with localcontext() as ctx:
         ctx.prec = 64
         rates = money(config['primaryRate']) + money(config['replicaRate'])
-        monthly = (daily * retention * rates / 2**30).quantize(Decimal('0.01'), rounding=ROUND_CEILING)
-        if monthly > money(config['monthlyLimit']):
+        limit = money(config['monthlyLimit'])
+
+        def scenario(growth):
+            size = (daily * (100 + growth) + 99) // 100
+            cost = (size * retention * rates / 2**30).quantize(Decimal('0.01'), rounding=ROUND_CEILING)
+            return dict(growthPercent=growth, twoCopyBytes=2 * size * retention,
+                        storageMonthly=str(cost), overBudget=cost > limit)
+
+        baseline = scenario(0)
+        scenarios = [scenario(growth) for growth in (10, 25, 50)]
+        if baseline['overBudget']:
             blockers.append('storage_over_budget')
+        warning = (not baseline['overBudget'] and scenarios[0]['overBudget'])
     return dict(status='BLOCKED' if blockers else 'OFFLINE_ONLY', missing=missing, blockers=blockers,
                 dailyUploads=56, lockedBytes=2 * daily * lock, twoCopyBytes=2 * daily * retention,
-                storageMonthly=str(monthly), currency=config['currency'],
+                storageMonthly=baseline['storageMonthly'], currency=config['currency'],
+                growthScenarios=scenarios, budgetWarning=warning,
                 excludes=['requests', 'kms', 'transfer', 'retrieval', 'retries', 'existing_versions'])
 
 

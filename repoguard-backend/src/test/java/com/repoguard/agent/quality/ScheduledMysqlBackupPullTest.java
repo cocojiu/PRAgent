@@ -170,6 +170,12 @@ class ScheduledMysqlBackupPullTest {
             assert result['status'] == 'OFFLINE_ONLY' and not result['blockers']
             assert result['storageMonthly'] == '19.84' and result['twoCopyBytes'] == 992*2**30
             assert result['dailyUploads'] == 56 and result['lockedBytes'] == 960*2**30
+            assert result['budgetWarning'] and all(s['overBudget'] for s in result['growthScenarios'])
+            assert [s['storageMonthly'] for s in result['growthScenarios']] == ['21.83','24.80','29.76']
+            assert result['growthScenarios'][1]['twoCopyBytes'] == 1240*2**30
+            edge = plan(dict(config,monthlyLimit='21.83'))
+            assert not edge['budgetWarning'] and not edge['growthScenarios'][0]['overBudget']
+            assert edge['growthScenarios'][1]['overBudget']
             assert 'storage_over_budget' in plan(dict(config,monthlyLimit='19.83'))['blockers']
             assert 'targets_not_confirmed' in plan(dict(config,independentTargets=False))['blockers']
             assert 'lock_not_confirmed' in plan(dict(config,complianceLock=False))['blockers']

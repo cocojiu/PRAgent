@@ -179,7 +179,7 @@ class LlmChunkReviewAggregatorTest {
             Runnable::run,
             64,
             1,
-            verificationService, false
+            verificationService, new ReviewPipelineBudgetProperties()
         );
         ReviewPipelineContext context = new ReviewPipelineContext(
             new ReviewTask(), fullDiff, settings(), "promptSummary", System.nanoTime(),

@@ -72,6 +72,8 @@ class IncrementalQualityGateTest {
         assertThat(actual.recall()).isEqualByComparingTo(BigDecimal.ONE);
         assertThat(saved).isGreaterThanOrEqualTo(14);
         assertThat(actual.totalTokens()).isLessThan(baseline.totalTokens());
+        assertThat(actual.totalCost()).isPositive().isLessThan(baseline.totalCost());
+        System.out.printf("OFFLINE_COST baseline=%s candidate=%s%n", baseline.totalCost(), actual.totalCost());
         System.out.printf("OFFLINE_REPLAY samples=%d precision=%s recall=%s FP=%d FN=%d savedCalls=%d tokens=%d->%d%n",
             actual.totalSamples(), actual.precision(), actual.recall(), actual.falsePositives(), actual.falseNegatives(),
             saved, baseline.totalTokens(), actual.totalTokens());
@@ -94,12 +96,15 @@ class IncrementalQualityGateTest {
     }
 
     private LlmChunkReviewAggregator aggregator(boolean enabled) {
+        var policy = new ReviewPipelineBudgetProperties();
+        policy.setIncrementalEnabled(enabled);
+        policy.setIncrementalRollout("91/example/fixture=100");
         return new LlmChunkReviewAggregator(prompts, new LlmRuleReviewMerger(new RiskLevelRanker()),
             new LlmReviewQualityScorer(), new LlmReviewCostEstimator(), org.mockito.Mockito.mock(RepoGuardMetrics.class),
             Runnable::run, 64, 2, new LlmHighRiskVerificationService(
                 new com.repoguard.agent.config.LlmVerificationProperties(),
                 new LlmHighRiskVerificationParser(mapper, new LlmReviewJsonExtractor()),
-                new FindingPolicyResolver(), new ServerRiskAggregator()), enabled);
+                new FindingPolicyResolver(), new ServerRiskAggregator()), policy);
     }
 
     private Snapshot run(LlmChunkReviewAggregator aggregator, Pair pair, int revision) {

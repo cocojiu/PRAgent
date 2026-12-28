@@ -475,7 +475,8 @@ test("dashboard shows measured costs and switches to repository breakdown", asyn
   await page.route("**/api/v1/dashboard/**", route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/llm-quality")) return fulfillJson(route, {
-      byModel: [], byRepository: [], trend: [], efficiencyLimited: false,
+      byModel: [], byRepository: [], trend: [1, 2].map(day => ({ date: "12-0" + day, taskCount: 30, parseSuccessRate: "90%",
+        fallbackRate: day === 1 ? "1%" : "9%", partialFallbackRate: "0%" })), efficiencyLimited: false,
       efficiency: [
         { ...row, dimension: "total", label: "all" },
         { ...row, dimension: "day", label: "2026-12-28" },
@@ -488,6 +489,7 @@ test("dashboard shows measured costs and switches to repository breakdown", asyn
   await login(page);
   const panel = page.locator("article.efficiency");
   await expect(panel).toContainText("offline-model", { timeout: 15000 });
+  await expect(page.getByText(/兜底率上升 8.0 个百分点/)).toBeVisible();
   await expect(panel.locator("dl")).toContainText("¥0.20");
   await expect(panel.locator("dl")).toContainText("25.0%");
   await panel.getByText("按仓库", { exact: true }).click();
