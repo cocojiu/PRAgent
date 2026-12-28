@@ -114,106 +114,41 @@ public class ReviewContextProperties {
         "summary"
     ));
 
-    public int getMaxFiles() {
-        return maxFiles;
-    }
-
-    public void setMaxFiles(int maxFiles) {
-        this.maxFiles = maxFiles;
-    }
-
-    public int getMaxFileBytes() {
-        return maxFileBytes;
-    }
-
-    public void setMaxFileBytes(int maxFileBytes) {
-        this.maxFileBytes = maxFileBytes;
-    }
-
-    public int getMaxTotalBytes() {
-        return maxTotalBytes;
-    }
-
-    public void setMaxTotalBytes(int maxTotalBytes) {
-        this.maxTotalBytes = maxTotalBytes;
-    }
-
-    public long getTotalTimeoutMs() {
-        return totalTimeoutMs;
-    }
-
-    public void setTotalTimeoutMs(long totalTimeoutMs) {
-        this.totalTimeoutMs = totalTimeoutMs;
-    }
-
-    public long getCacheMaximumSize() {
-        return cacheMaximumSize;
-    }
-
-    public void setCacheMaximumSize(long cacheMaximumSize) {
-        this.cacheMaximumSize = cacheMaximumSize;
-    }
-
-    public long getCacheTtlSeconds() {
-        return cacheTtlSeconds;
-    }
-
-    public long getCacheMaximumBytes() {
-        return cacheMaximumBytes;
-    }
-
-    public void setCacheMaximumBytes(long cacheMaximumBytes) {
-        this.cacheMaximumBytes = cacheMaximumBytes;
-    }
-
-    public void setCacheTtlSeconds(long cacheTtlSeconds) {
-        this.cacheTtlSeconds = cacheTtlSeconds;
-    }
-
-    public List<String> getExcludedPathPatterns() {
-        return excludedPathPatterns;
-    }
-
+    public int getMaxFiles() { return maxFiles; }
+    public void setMaxFiles(int maxFiles) { this.maxFiles = maxFiles; }
+    public int getMaxFileBytes() { return maxFileBytes; }
+    public void setMaxFileBytes(int maxFileBytes) { this.maxFileBytes = maxFileBytes; }
+    public int getMaxTotalBytes() { return maxTotalBytes; }
+    public void setMaxTotalBytes(int maxTotalBytes) { this.maxTotalBytes = maxTotalBytes; }
+    public long getTotalTimeoutMs() { return totalTimeoutMs; }
+    public void setTotalTimeoutMs(long totalTimeoutMs) { this.totalTimeoutMs = totalTimeoutMs; }
+    public long getCacheMaximumSize() { return cacheMaximumSize; }
+    public void setCacheMaximumSize(long cacheMaximumSize) { this.cacheMaximumSize = cacheMaximumSize; }
+    public long getCacheTtlSeconds() { return cacheTtlSeconds; }
+    public long getCacheMaximumBytes() { return cacheMaximumBytes; }
+    public void setCacheMaximumBytes(long cacheMaximumBytes) { this.cacheMaximumBytes = cacheMaximumBytes; }
+    public void setCacheTtlSeconds(long cacheTtlSeconds) { this.cacheTtlSeconds = cacheTtlSeconds; }
+    public List<String> getExcludedPathPatterns() { return excludedPathPatterns; }
     public void setExcludedPathPatterns(List<String> excludedPathPatterns) {
         this.excludedPathPatterns = mutableCopy(excludedPathPatterns);
     }
-
-    public List<String> getNonProductionPathPatterns() {
-        return nonProductionPathPatterns;
-    }
-
+    public List<String> getNonProductionPathPatterns() { return nonProductionPathPatterns; }
     public void setNonProductionPathPatterns(List<String> nonProductionPathPatterns) {
         this.nonProductionPathPatterns = mutableCopy(nonProductionPathPatterns);
     }
-
-    public List<String> getApprovedMessagePublisherPatterns() {
-        return approvedMessagePublisherPatterns;
-    }
-
+    public List<String> getApprovedMessagePublisherPatterns() { return approvedMessagePublisherPatterns; }
     public void setApprovedMessagePublisherPatterns(List<String> approvedMessagePublisherPatterns) {
         this.approvedMessagePublisherPatterns = mutableCopy(approvedMessagePublisherPatterns);
     }
-
-    public List<String> getApprovedGithubPublisherPatterns() {
-        return approvedGithubPublisherPatterns;
-    }
-
+    public List<String> getApprovedGithubPublisherPatterns() { return approvedGithubPublisherPatterns; }
     public void setApprovedGithubPublisherPatterns(List<String> approvedGithubPublisherPatterns) {
         this.approvedGithubPublisherPatterns = mutableCopy(approvedGithubPublisherPatterns);
     }
-
-    public List<String> getApprovedAuthorizationBoundaryPatterns() {
-        return approvedAuthorizationBoundaryPatterns;
-    }
-
+    public List<String> getApprovedAuthorizationBoundaryPatterns() { return approvedAuthorizationBoundaryPatterns; }
     public void setApprovedAuthorizationBoundaryPatterns(List<String> approvedAuthorizationBoundaryPatterns) {
         this.approvedAuthorizationBoundaryPatterns = mutableCopy(approvedAuthorizationBoundaryPatterns);
     }
-
-    public List<String> getApprovedRedactionMethods() {
-        return approvedRedactionMethods;
-    }
-
+    public List<String> getApprovedRedactionMethods() { return approvedRedactionMethods; }
     public void setApprovedRedactionMethods(List<String> approvedRedactionMethods) {
         this.approvedRedactionMethods = mutableCopy(approvedRedactionMethods);
     }
