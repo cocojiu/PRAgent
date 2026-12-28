@@ -34,15 +34,9 @@ class LlmChunkReviewAggregator {
     private final LlmChunkReviewResultAggregator resultAggregator;
     private final LlmHighRiskVerificationService verificationService;
 
-    LlmChunkReviewAggregator(
-        LlmReviewPromptBuilder promptBuilder,
-        LlmRuleReviewMerger reviewMerger,
-        LlmReviewQualityScorer qualityScorer,
-        LlmReviewCostEstimator costEstimator,
-        RepoGuardMetrics metrics,
-        Executor chunkExecutor,
-        int maxTotalChunks,
-        int maxInFlightChunks
+    LlmChunkReviewAggregator(LlmReviewPromptBuilder promptBuilder, LlmRuleReviewMerger reviewMerger,
+        LlmReviewQualityScorer qualityScorer, LlmReviewCostEstimator costEstimator, RepoGuardMetrics metrics,
+        Executor chunkExecutor, int maxTotalChunks, int maxInFlightChunks
     ) {
         this(
             promptBuilder, reviewMerger, qualityScorer, costEstimator, metrics, chunkExecutor, maxTotalChunks,
@@ -50,15 +44,9 @@ class LlmChunkReviewAggregator {
         );
     }
 
-    LlmChunkReviewAggregator(
-        LlmReviewPromptBuilder promptBuilder,
-        LlmRuleReviewMerger reviewMerger,
-        LlmReviewQualityScorer qualityScorer,
-        LlmReviewCostEstimator costEstimator,
-        RepoGuardMetrics metrics,
-        Executor chunkExecutor,
-        int maxTotalChunks,
-        int maxInFlightChunks,
+    LlmChunkReviewAggregator(LlmReviewPromptBuilder promptBuilder, LlmRuleReviewMerger reviewMerger,
+        LlmReviewQualityScorer qualityScorer, LlmReviewCostEstimator costEstimator, RepoGuardMetrics metrics,
+        Executor chunkExecutor, int maxTotalChunks, int maxInFlightChunks,
         LlmHighRiskVerificationService verificationService, boolean incrementalEnabled
     ) {
         this.reuse = incrementalEnabled ? new LlmIncrementalReview(promptBuilder, Ticker.systemTicker()) : null;
@@ -68,17 +56,10 @@ class LlmChunkReviewAggregator {
         this.verificationService = Objects.requireNonNull(verificationService, "verificationService");
         LlmReviewCostEstimator requiredCostEstimator = Objects.requireNonNull(costEstimator, "costEstimator");
         RepoGuardMetrics requiredMetrics = Objects.requireNonNull(metrics, "metrics");
-        this.chunkReviewScheduler = new LlmChunkReviewScheduler(
-            chunkExecutor,
-            maxTotalChunks,
-            maxInFlightChunks
-        );
+        this.chunkReviewScheduler = new LlmChunkReviewScheduler(chunkExecutor, maxTotalChunks, maxInFlightChunks);
         this.fallbackHandler = new LlmChunkReviewFallbackHandler(requiredMetrics);
         this.resultAggregator = new LlmChunkReviewResultAggregator(
-            requiredPromptBuilder,
-            requiredReviewMerger,
-            requiredCostEstimator
-        );
+            requiredPromptBuilder, requiredReviewMerger, requiredCostEstimator);
     }
 
     LlmHighRiskVerificationOutcome scoreAndVerify(ReviewPipelineContext context, PullRequestDiff slice,
@@ -199,7 +180,7 @@ class LlmChunkReviewAggregator {
         LlmChunkReviewOutcome initial(ReviewPipelineContext context, PullRequestDiff slice,
                                      LlmReviewResultParser parser, Supplier<LlmCallResult> request) {
             var checkRelease = context.llmReviewCaller().incrementalReleaseCheck();
-            String key = checkRelease == null ? null : key(context, slice);
+            String key = checkRelease == null || context.pending() == null ? null : key(context, slice);
             Entry existing = key == null ? null : entries.getIfPresent(key);
             if (existing != null && !existing.head().equals(slice.headSha())) {
                 checkRelease.accept(context.task());
@@ -218,7 +199,8 @@ class LlmChunkReviewAggregator {
                 && call.structuredOutputStatus() != LlmStructuredOutputStatus.FAILED
                 && call.structuredOutputStatus() != LlmStructuredOutputStatus.FALLBACK
                 && LlmUsageBudgetMath.complete(call)) {
-                entries.put(key, new Entry(slice.headSha(), review));
+                var entry = new Entry(slice.headSha(), review);
+                context.pending().stage(() -> entries.put(key, entry));
             }
             return LlmChunkReviewOutcome.llm(review, call);
         }
@@ -238,9 +220,14 @@ class LlmChunkReviewAggregator {
                     complete = "INFO".equals(root.path("riskLevel").asText());
                     return;
                 }
+                if (!LlmReviewSchemaRepairer.RISK_LEVELS.contains(root.path("riskLevel").asText())) return;
+                var lines = LlmReviewQualityScorer.DiffLineIndex.from(slice).addedLinesByFile();
                 for (var row : findings) {
-                    if (slice.files().stream().noneMatch(file -> file.filename().equals(row.path("filePath").asText()))
-                        || row.path("lineNumber").asInt() <= 0
+                    var line = row.path("lineNumber");
+                    var added = lines.get(row.path("filePath").asText());
+                    if (added == null || !line.isIntegralNumber() || !line.canConvertToInt() || !added.containsKey(line.intValue())
+                        || !LlmReviewSchemaRepairer.SEVERITY_LEVELS.contains(row.path("severity").asText())
+                        || !LlmReviewSchemaRepairer.CONFIDENCE_LEVELS.contains(row.path("confidence").asText())
                         || !row.path("relatedFiles").isArray() || !row.path("relatedFiles").isEmpty()) return;
                     for (var field : List.of("severity", "message", "recommendation", "confidence", "evidence",
                         "issueType", "impact", "preconditions", "reviewDimension")) {
@@ -286,7 +273,20 @@ class LlmChunkReviewAggregator {
             }
             // Normalize only the metadata field. Identical strings in titles, patches and evidence stay significant.
             var normalized = new PullRequestDiff(slice.owner(), slice.repository(), slice.prNumber(), "HEAD", slice.files());
-            fingerprint.add(prompt.renderFor(slice), prompts.buildPrompt(task, normalized, prompt));
+            // Include related slices even when they fall beyond the rendering budget.
+            var dependencies = new java.util.HashSet<String>();
+            String rendered = prompt.renderFor(slice, related -> {
+                dependencies.add(related.filePath());
+                fingerprint.add(related.filePath(), related.role(), related.startLine(), related.endLine(), related.numberedContent());
+            });
+            for (var file : full.files()) {
+                if (!dependencies.contains(file.filename())) continue;
+                var source = file.context();
+                if (!source.available() || !slice.headSha().equals(source.headSha())
+                    || !file.filename().equals(source.filePath()) || source.content().isBlank()) return null;
+                fingerprint.add(file.filename(), file.status(), file.patch(), source.content());
+            }
+            fingerprint.add(rendered, prompts.buildPrompt(task, normalized, prompt));
             return fingerprint.finish();
         }
 

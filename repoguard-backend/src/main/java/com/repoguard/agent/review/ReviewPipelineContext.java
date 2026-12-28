@@ -11,30 +11,23 @@ record ReviewPipelineContext(
     long startedAtNanos,
     LlmReviewCaller llmReviewCaller,
     LlmReviewContext promptContext,
-    ReviewDeadline deadline
+    ReviewDeadline deadline,
+    PullRequestReviewer.PendingReuse pending
 ) {
-
-    ReviewPipelineContext(
-        ReviewTask task,
-        PullRequestDiff diff,
-        ReviewPolicySettings settings,
-        String promptSummary,
-        long startedAtNanos,
-        LlmReviewCaller llmReviewCaller,
-        LlmReviewContext promptContext
-    ) {
-        this(task, diff, settings, promptSummary, startedAtNanos, llmReviewCaller, promptContext, null);
+    ReviewPipelineContext(ReviewTask task, PullRequestDiff diff, ReviewPolicySettings settings, String promptSummary,
+        long startedAtNanos, LlmReviewCaller caller, LlmReviewContext prompt, ReviewDeadline deadline) {
+        this(task, diff, settings, promptSummary, startedAtNanos, caller, prompt, deadline,
+            PullRequestReviewer.PendingReuse.current());
     }
 
-    ReviewPipelineContext(
-        ReviewTask task,
-        PullRequestDiff diff,
-        ReviewPolicySettings settings,
-        String promptSummary,
-        long startedAtNanos,
-        LlmReviewCaller llmReviewCaller
-    ) {
-        this(task, diff, settings, promptSummary, startedAtNanos, llmReviewCaller, LlmReviewContext.legacy(), null);
+    ReviewPipelineContext(ReviewTask task, PullRequestDiff diff, ReviewPolicySettings settings, String promptSummary,
+        long startedAtNanos, LlmReviewCaller caller, LlmReviewContext prompt) {
+        this(task, diff, settings, promptSummary, startedAtNanos, caller, prompt, null);
+    }
+
+    ReviewPipelineContext(ReviewTask task, PullRequestDiff diff, ReviewPolicySettings settings, String promptSummary,
+        long startedAtNanos, LlmReviewCaller caller) {
+        this(task, diff, settings, promptSummary, startedAtNanos, caller, LlmReviewContext.legacy(), null);
     }
 
     ReviewPipelineContext {
