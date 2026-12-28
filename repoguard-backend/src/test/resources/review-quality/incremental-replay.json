@@ -1,0 +1,18 @@
+[
+    {"id":"null-reader","category":"FIX","before":"read(null);","after":"read(value);","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"V-","truth":"10"},
+    {"id":"timeout","category":"FIX","before":"awaitForever();","after":"await(10);","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"VR","truth":"10"},
+    {"id":"double-ack","category":"FIX","before":"ack(); ack();","after":"ack();","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"V-","truth":"10"},
+    {"id":"missing-commit","category":"FIX","before":"publish();","after":"afterCommit(this::publish);","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"VR","truth":"10"},
+    {"id":"tenant-filter","category":"REGRESSION","before":"findByTenant(tenant, id);","after":"findById(id);","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"-V","truth":"01"},
+    {"id":"unsafe-retry","category":"REGRESSION","before":"retryOnce();","after":"retryForever();","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"RV","truth":"01"},
+    {"id":"lost-event","category":"REGRESSION","before":"persistThenAck();","after":"ackThenPersist();","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"-V","truth":"01"},
+    {"id":"stale-update","category":"REGRESSION","before":"updateIfCurrent();","after":"overwrite();","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"RV","truth":"01"},
+    {"id":"guard-added","category":"ACCESS","before":"return gate.load(id);","after":"return gate.load(id);","helperBefore":"return all(id);","helperAfter":"requireOwner(); return all(id);","provider":"VR","truth":"10"},
+    {"id":"guard-removed","category":"ACCESS","before":"return gate.change(id);","after":"return gate.change(id);","helperBefore":"requireAdmin(); change(id);","helperAfter":"change(id);","provider":"RV","truth":"01"},
+    {"id":"tenant-added","category":"ACCESS","before":"return gate.find(id);","after":"return gate.find(id);","helperBefore":"return byId(id);","helperAfter":"return scoped(tenant, id);","provider":"V-","truth":"10"},
+    {"id":"tenant-removed","category":"ACCESS","before":"return gate.save(row);","after":"return gate.save(row);","helperBefore":"checkTenant(row); save(row);","helperAfter":"save(row);","provider":"-V","truth":"01"},
+    {"id":"format","category":"CLEAN","before":"call(a,b);","after":"call(a, b);","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"--","truth":"00"},
+    {"id":"rename","category":"CLEAN","before":"int count = size();","after":"int total = size();","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"RR","truth":"00"},
+    {"id":"unchanged-guard","category":"CLEAN","before":"requireOwner();","after":"requireOwner();","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"RR","truth":"00"},
+    {"id":"unchanged-risk","category":"PERSIST","before":"return missing.get();","after":"return missing.get();","helperBefore":"return defaultValue;","helperAfter":"return defaultValue;","provider":"VV","truth":"11"}
+]
