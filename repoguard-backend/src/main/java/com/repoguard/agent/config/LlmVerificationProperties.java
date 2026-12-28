@@ -20,30 +20,12 @@ public class LlmVerificationProperties {
 
     private String enforcementMode = EnforcementMode.COMMENT.name();
 
-    public boolean isEnabled() {
-        return enabled;
-    }
-
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
-    }
-
-    public int getMaxCandidates() {
-        return maxCandidates;
-    }
-
-    public void setMaxCandidates(int maxCandidates) {
-        this.maxCandidates = maxCandidates;
-    }
-
-    public String getEnforcementMode() {
-        return enforcementMode;
-    }
-
-    public void setEnforcementMode(String enforcementMode) {
-        this.enforcementMode = EnforcementMode.from(enforcementMode).name();
-    }
-
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public int getMaxCandidates() { return maxCandidates; }
+    public void setMaxCandidates(int maxCandidates) { this.maxCandidates = maxCandidates; }
+    public String getEnforcementMode() { return enforcementMode; }
+    public void setEnforcementMode(String enforcementMode) { this.enforcementMode = EnforcementMode.from(enforcementMode).name(); }
     public EnforcementMode enforcementMode() {
         return EnforcementMode.from(enforcementMode);
     }

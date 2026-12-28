@@ -31,14 +31,10 @@ class LlmReviewPipeline {
         new ReviewStrategyEnforcementGate();
 
     LlmReviewPipeline(
-        RuleBasedPullRequestReviewer ruleBasedReviewer,
-        LlmReviewPromptBuilder promptBuilder,
-        LlmRuleReviewMerger reviewMerger,
-        LlmReviewQualityScorer qualityScorer,
-        LlmReviewCostEstimator costEstimator,
-        LlmReviewResultParser reviewResultParser,
-        RepoGuardMetrics metrics,
-        LlmFallbackReasonClassifier fallbackReasonClassifier,
+        RuleBasedPullRequestReviewer ruleBasedReviewer, LlmReviewPromptBuilder promptBuilder,
+        LlmRuleReviewMerger reviewMerger, LlmReviewQualityScorer qualityScorer,
+        LlmReviewCostEstimator costEstimator, LlmReviewResultParser reviewResultParser,
+        RepoGuardMetrics metrics, LlmFallbackReasonClassifier fallbackReasonClassifier,
         PullRequestDiffChunker diffChunker,
         @Qualifier(LlmChunkReviewExecutorConfig.LLM_CHUNK_REVIEW_EXECUTOR) Executor llmChunkExecutor,
         ReviewPipelineBudgetProperties budgetProperties
@@ -52,23 +48,16 @@ class LlmReviewPipeline {
 
     @Autowired
     LlmReviewPipeline(
-        RuleBasedPullRequestReviewer ruleBasedReviewer,
-        LlmReviewPromptBuilder promptBuilder,
-        LlmRuleReviewMerger reviewMerger,
-        LlmReviewQualityScorer qualityScorer,
-        LlmReviewCostEstimator costEstimator,
-        LlmReviewResultParser reviewResultParser,
-        RepoGuardMetrics metrics,
-        LlmFallbackReasonClassifier fallbackReasonClassifier,
+        RuleBasedPullRequestReviewer ruleBasedReviewer, LlmReviewPromptBuilder promptBuilder,
+        LlmRuleReviewMerger reviewMerger, LlmReviewQualityScorer qualityScorer,
+        LlmReviewCostEstimator costEstimator, LlmReviewResultParser reviewResultParser,
+        RepoGuardMetrics metrics, LlmFallbackReasonClassifier fallbackReasonClassifier,
         PullRequestDiffChunker diffChunker,
         @Qualifier(LlmChunkReviewExecutorConfig.LLM_CHUNK_REVIEW_EXECUTOR) Executor llmChunkExecutor,
         ReviewPipelineBudgetProperties budgetProperties,
         LlmHighRiskVerificationService verificationService
     ) {
-        ReviewPipelineBudgetProperties pipelineProperties = Objects.requireNonNull(
-            budgetProperties,
-            "budgetProperties"
-        );
+        ReviewPipelineBudgetProperties pipelineProperties = Objects.requireNonNull(budgetProperties, "budgetProperties");
         Duration pipelineBudget = Duration.ofMillis(pipelineProperties.getBudgetMs());
         Objects.requireNonNull(ruleBasedReviewer, "ruleBasedReviewer");
         Objects.requireNonNull(promptBuilder, "promptBuilder");
