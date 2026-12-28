@@ -14,9 +14,9 @@ import org.springframework.util.StringUtils;
 @Component
 public class LlmReviewSchemaRepairer {
 
-    private static final Set<String> RISK_LEVELS = Set.of("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL");
-    private static final Set<String> SEVERITY_LEVELS = Set.of("LOW", "MEDIUM", "HIGH", "CRITICAL");
-    private static final Set<String> CONFIDENCE_LEVELS = Set.of("LOW", "MEDIUM", "HIGH");
+    static final Set<String> RISK_LEVELS = Set.of("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL");
+    static final Set<String> SEVERITY_LEVELS = Set.of("LOW", "MEDIUM", "HIGH", "CRITICAL");
+    static final Set<String> CONFIDENCE_LEVELS = Set.of("LOW", "MEDIUM", "HIGH");
     private static final String DEFAULT_MESSAGE = "LLM review reported a potential issue.";
     private static final String DEFAULT_RECOMMENDATION = "Review the surrounding context and apply a targeted fix.";
 

@@ -41,6 +41,7 @@ class LlmIncrementalReviewTest {
             assertThat(next.findings()).extracting(ReviewFindingResult::filePath)
                 .containsExactlyInAnyOrder("A.java", "C.java");
             assertThat(next.findings()).isEqualTo(baseline.findings());
+            assertThat(next.findings()).extracting(ReviewFindingResult::verificationStatus).containsOnly("VERIFIED");
             assertThat(next.riskLevel()).isEqualTo(baseline.riskLevel());
             assertThat(next.llmPromptSummary()).contains("reusedChunks=1");
             assertThat(cold.calls).isEqualTo(3);
@@ -94,14 +95,13 @@ class LlmIncrementalReviewTest {
     void bypassesRepairedAndCrossFileResponses() {
         try (var _ = TenantContext.withTenant(7L)) {
             var first = context(FIRST);
-            cache.initial(first, first.diff(), parser, () -> new LlmCallResult("{\"findings\":[]}", 100, 20, 120));
+            publish(first, new LlmCallResult("{\"findings\":[]}", 100, 20, 120));
             assertThat(reused(context(NEXT))).isFalse();
             var diff = diff(FIRST, List.of(file("A.java", FIRST, "read(null)")));
             var caller = new OfflineCaller(null);
             var call = caller.callLlm(first.settings(), first.task(), diff);
             String related = call.content().replace("[]", "[\"B.java\"]");
-            cache.initial(context(diff, first.settings(), first.promptContext()), diff, parser,
-                () -> new LlmCallResult(related, 100, 20, 120));
+            publish(context(diff, first.settings(), first.promptContext()), new LlmCallResult(related, 100, 20, 120));
             var next = diff(NEXT, List.of(file("A.java", NEXT, "read(null)")));
             assertThat(reused(context(next, first.settings(), first.promptContext()))).isFalse();
         }
@@ -111,18 +111,121 @@ class LlmIncrementalReviewTest {
     void bypassesUnknownUsageAndStructuredFallback() {
         try (var _ = TenantContext.withTenant(7L)) {
             var first = context(FIRST);
-            cache.initial(first, first.diff(), parser, () -> new LlmCallResult(CLEAN, null, null, null));
+            publish(first, new LlmCallResult(CLEAN, null, null, null));
             assertThat(reused(context(NEXT))).isFalse();
             clock.addAndGet(Duration.ofMinutes(11).toNanos());
-            cache.initial(first, first.diff(), parser, () -> new LlmCallResult(CLEAN, 100, 20, 120,
+            publish(first, new LlmCallResult(CLEAN, 100, 20, 120,
                 LlmStructuredOutputStatus.FALLBACK));
             assertThat(reused(context(NEXT))).isFalse();
         }
     }
 
+    private static ReviewResult completed() {
+        return ReviewResult.completed("INFO", List.of(), null, null, null, "parsed", "complete");
+    }
+
     private boolean reused(ReviewPipelineContext context) {
-        return cache.initial(context, context.diff(), parser, () -> new LlmCallResult(CLEAN, 100, 20, 120))
-            .callResult().totalTokens() == 0;
+        return publish(context, new LlmCallResult(CLEAN, 100, 20, 120));
+    }
+
+    private boolean publish(ReviewPipelineContext context, LlmCallResult call) {
+        var pending = new PullRequestReviewer.PendingReuse();
+        var result = pending.collect(() -> initial(context, context.diff(), call));
+        pending.persisted(completed());
+        return result;
+    }
+
+    private boolean initial(ReviewPipelineContext context, PullRequestDiff slice, LlmCallResult call) {
+        var captured = new ReviewPipelineContext(context.task(), context.diff(), context.settings(), "summary",
+            System.nanoTime(), context.llmReviewCaller(), context.promptContext());
+        var result = cache.initial(captured, slice, parser, () -> call);
+        return "INCREMENTAL_REUSE".equals(result.callResult().usageSource());
+    }
+
+    @Test
+    void failedOrIncompleteAttemptCannotPublishCandidates() {
+        try (var _ = TenantContext.withTenant(7L)) {
+            var first = context(FIRST);
+            var call = new LlmCallResult(CLEAN, 100, 20, 120);
+            var pending = new PullRequestReviewer.PendingReuse();
+            pending.collect(() -> initial(first, first.diff(), call));
+            var next = context(NEXT);
+            var probe = new PullRequestReviewer.PendingReuse();
+            assertThat(probe.collect(() -> initial(next, next.diff(), call))).isFalse();
+            pending.persisted(ReviewResult.fallback("INFO", "failed", List.of()));
+            assertThat(reused(next)).isFalse();
+        }
+    }
+
+    @Test
+    void rejectsBadLineAndUnknownSeverityOrConfidence() {
+        try (var _ = TenantContext.withTenant(7L)) {
+            var before = context(FIRST);
+            var diff = diff(FIRST, List.of(file("A.java", FIRST, "read(null)")));
+            var raw = new OfflineCaller(null).callLlm(before.settings(), before.task(), diff).content();
+            for (String invalid : List.of(raw.replace("\"lineNumber\":1", "\"lineNumber\":2"),
+                raw.replace("\"severity\":\"HIGH\"", "\"severity\":\"OTHER\""),
+                raw.replace("\"confidence\":\"HIGH\"", "\"confidence\":\"UNKNOWN\""))) {
+                assertThat(invalid).isNotEqualTo(raw);
+                publish(context(diff, before.settings(), before.promptContext()), new LlmCallResult(invalid, 100, 20, 120));
+                var next = diff(NEXT, List.of(file("A.java", NEXT, "read(null)")));
+                assertThat(reused(context(next, before.settings(), before.promptContext()))).isFalse();
+                clock.addAndGet(Duration.ofMinutes(11).toNanos());
+            }
+        }
+    }
+
+    @Test
+    void invalidatesOnHiddenDependencyChangeBeyondRelatedFileLimit() {
+        try (var _ = TenantContext.withTenant(7L)) {
+            assertThat(dependent(FIRST, "mode=allow")).isFalse();
+            assertThat(dependent(NEXT, "mode=allow")).isTrue();
+            assertThat(dependent(NEXT, "mode=deny")).isFalse();
+        }
+    }
+
+    private boolean dependent(String head, String config) {
+        var a = file("A.java", head, "read(value)");
+        var full = diff(head, List.of(a, file("settings", head, config)));
+        var related = new LlmContextSlice("settings", 1, 1, LlmContextSlice.Role.CONFIG,
+            "unchanged slice", java.util.Set.of(), 1);
+        var prompt = new LlmReviewContext(List.of(related), "", List.of(), false, 24000, 0);
+        var current = context(full, LlmUsageBudgetMathTest.settings(), prompt);
+        var pending = new PullRequestReviewer.PendingReuse();
+        boolean reused = pending.collect(() -> initial(current, diff(head, List.of(a)), new LlmCallResult(CLEAN, 100, 20, 120)));
+        pending.persisted(completed());
+        return reused;
+    }
+
+    @Test
+    void partialAndUnboundReviewsNeverSeedOrReadTheCache() {
+        try (var _ = TenantContext.withTenant(7L)) {
+            var first = context(FIRST);
+            var next = context(NEXT);
+            var call = new LlmCallResult(CLEAN, 100, 20, 120);
+            assertThat(initial(first, first.diff(), call)).isFalse();
+            var partial = new PullRequestReviewer.PendingReuse();
+            assertThat(partial.collect(() -> initial(first, first.diff(), call))).isFalse();
+            partial.persisted(completed().withIncompleteInput("budget", "truncated"));
+            assertThat(reused(next)).isFalse();
+            assertThat(initial(first, first.diff(), call)).isFalse();
+            assertThat(reused(first)).isTrue();
+        }
+    }
+
+    @Test
+    void concurrentStagesPublishOnceAndLateWorkersAreIgnored() {
+        var pending = new PullRequestReviewer.PendingReuse();
+        var writes = new java.util.concurrent.atomic.AtomicInteger();
+        pending.collect(() -> {
+            IntStream.range(0, 64).parallel().forEach(i -> pending.stage(writes::incrementAndGet));
+            return true;
+        });
+        pending.stage(writes::incrementAndGet);
+        assertThat(writes.get()).isZero();
+        pending.persisted(completed());
+        pending.persisted(completed());
+        assertThat(writes.get()).isEqualTo(64);
     }
 
     private ReviewResult replay(OfflineCaller caller, String head, String b, String c) {
@@ -130,10 +233,15 @@ class LlmIncrementalReviewTest {
             file("C.java", head, c)));
         var chunks = IntStream.range(0, 3).mapToObj(i -> new PullRequestDiffChunk(i + 1, 3,
             diff(head, List.of(full.files().get(i))), 1, 1, 0, List.of())).toList();
-        var context = new ReviewPipelineContext(task(head), full, LlmUsageBudgetMathTest.settings(), "summary",
-            System.nanoTime(), caller, prompts.buildContext(full));
-        return caller.aggregator.aggregate(context, full, chunks, parser,
+        var pending = new PullRequestReviewer.PendingReuse();
+        var result = pending.collect(() -> {
+            var context = new ReviewPipelineContext(task(head), full, LlmUsageBudgetMathTest.settings(), "summary",
+                System.nanoTime(), caller, prompts.buildContext(full));
+            return caller.aggregator.aggregate(context, full, chunks, parser,
                 ReviewBudget.startingAt(System.nanoTime(), Duration.ofSeconds(30)));
+        });
+        pending.persisted(completed());
+        return result;
     }
 
     private ReviewPipelineContext context(String head) {
@@ -173,7 +281,10 @@ class LlmIncrementalReviewTest {
         OfflineCaller(LlmIncrementalReview cache) {
             aggregator = new LlmChunkReviewAggregator(prompts, new LlmRuleReviewMerger(new RiskLevelRanker()),
                 new LlmReviewQualityScorer(), new LlmReviewCostEstimator(), org.mockito.Mockito.mock(RepoGuardMetrics.class),
-                Runnable::run, 64, 2, LlmHighRiskVerificationService.defaults(), cache != null);
+                Runnable::run, 64, 2, new LlmHighRiskVerificationService(
+                new com.repoguard.agent.config.LlmVerificationProperties(),
+                new LlmHighRiskVerificationParser(mapper, new LlmReviewJsonExtractor()),
+                new FindingPolicyResolver(), new ServerRiskAggregator()), cache != null);
         }
 
         @Override public java.util.function.Consumer<ReviewTask> incrementalReleaseCheck() {

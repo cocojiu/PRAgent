@@ -79,26 +79,11 @@ class ReviewExecutionWorkflow {
         ReviewExecutionClock clock,
         ReviewExecutionStageTimer stageTimer
     ) {
-        this.reviewProcessor = new ReviewExecutionReviewProcessor(pullRequestReviewer);
-        this.terminalCoordinator = new ReviewExecutionTerminalCoordinator(
-            transactionRunner,
-            timelineRecorder,
-            claimService,
-            failureHandler,
-            supersededHandler,
-            resultWriter,
-            notifier,
-            stageTimer
-        );
-        this.diffFetcher = Objects.requireNonNull(diffFetcher, "diffFetcher");
-        this.reviewTaskStateMachine = Objects.requireNonNull(reviewTaskStateMachine, "reviewTaskStateMachine");
-        this.diffStats = Objects.requireNonNull(diffStats, "diffStats");
-        this.executionLog = Objects.requireNonNull(executionLog, "executionLog");
-        this.clock = Objects.requireNonNull(clock, "clock");
-        this.stageTimer = Objects.requireNonNull(stageTimer, "stageTimer");
-        this.executionBudgetMs = 600_000L;
-        this.persistenceReserveMs = 30_000L;
-        this.terminalPersistenceGraceMs = 5_000L;
+        this(new ReviewExecutionReviewProcessor(pullRequestReviewer),
+            new ReviewExecutionTerminalCoordinator(transactionRunner, timelineRecorder, claimService,
+                failureHandler, supersededHandler, resultWriter, notifier, stageTimer),
+            diffFetcher, reviewTaskStateMachine, diffStats, executionLog, clock, stageTimer,
+            new ReviewExecutionBudgetProperties());
     }
 
     void execute(ReviewTaskMessage message, ReviewTask task) {
@@ -140,10 +125,11 @@ class ReviewExecutionWorkflow {
                 reviewProcessor.ensureDiffMatchesTask(task, diff);
                 executionLog.diffFetched(task, diff, diffStats);
                 PullRequestDiff fetchedDiff = diff;
+                var pending = new PullRequestReviewer.PendingReuse();
                 ReviewResult reviewResult = stageTimer.record(
                     "review",
                     stages,
-                    () -> reviewProcessor.review(task, fetchedDiff, workDeadline)
+                    () -> pending.collect(() -> reviewProcessor.review(task, fetchedDiff, workDeadline))
                 );
                 reviewResult = reviewProcessor.applyDiffBudgetOutcome(diff, reviewResult);
                 String budgetStage = reviewProcessor.budgetStage(reviewResult);
@@ -165,6 +151,7 @@ class ReviewExecutionWorkflow {
                     budgetStage,
                     terminalDeadline
                 );
+                if (budgetStage == null && !executionDeadline.exhausted()) pending.persisted(reviewResult);
                 executionLog.completed(task, reviewResult, writeResult, startedAt);
             } catch (GithubPullRequestHeadChangedException ex) {
                 if (!terminalCoordinator.supersede(task, startedAt, claimId, attempt, stages, ex, terminalDeadline)) {

@@ -240,7 +240,7 @@ class LlmReviewQualityScorer {
         return lines;
     }
 
-    private record DiffLineIndex(Map<String, Map<Integer, String>> addedLinesByFile) {
+    record DiffLineIndex(Map<String, Map<Integer, String>> addedLinesByFile) {
         static DiffLineIndex from(PullRequestDiff diff) {
             Map<String, Map<Integer, String>> files = new LinkedHashMap<>();
             if (diff == null) return new DiffLineIndex(files);

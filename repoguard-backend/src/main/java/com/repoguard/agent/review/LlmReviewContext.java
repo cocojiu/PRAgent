@@ -48,7 +48,9 @@ record LlmReviewContext(
         return new LlmReviewContext(List.of(), "", List.of(), false, 24_000, 8, "");
     }
 
-    String renderFor(PullRequestDiff diff) {
+    String renderFor(PullRequestDiff diff) { return renderFor(diff, null); }
+
+    String renderFor(PullRequestDiff diff, java.util.function.Consumer<LlmContextSlice> dependency) {
         Set<String> primaryPaths = diff == null || diff.files() == null
             ? Set.of()
             : diff.files().stream()
@@ -77,8 +79,9 @@ record LlmReviewContext(
                 .comparingInt((LlmContextSlice slice) -> citesPin.test(slice) ? -1 : relatedRank(slice.role()))
                 .thenComparingInt(LlmContextSlice::riskPriority)
                 .thenComparing(LlmContextSlice::filePath))
-            .limit(maxRelatedFiles)
             .toList();
+        if (dependency != null) related.forEach(dependency);
+        related = related.subList(0, Math.min(maxRelatedFiles, related.size()));
 
         StringBuilder rendered = new StringBuilder();
         append(rendered, "Context version: " + LlmReviewVersions.CONTEXT);
