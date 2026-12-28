@@ -63,80 +63,29 @@ public class LlmReviewContextProperties {
     private long semanticIndexCacheTtlSeconds = 900;
 
     public int getMaxTotalChars() { return maxTotalChars; }
-
-    public void setMaxTotalChars(int maxTotalChars) {
-        this.maxTotalChars = maxTotalChars;
-    }
-
+    public void setMaxTotalChars(int maxTotalChars) { this.maxTotalChars = maxTotalChars; }
     public int getMaxReadmeChars() { return maxReadmeChars; }
-
-    public void setMaxReadmeChars(int maxReadmeChars) {
-        this.maxReadmeChars = maxReadmeChars;
-    }
-
+    public void setMaxReadmeChars(int maxReadmeChars) { this.maxReadmeChars = maxReadmeChars; }
     public int getMaxSliceChars() { return maxSliceChars; }
-
-    public void setMaxSliceChars(int maxSliceChars) {
-        this.maxSliceChars = maxSliceChars;
-    }
-
+    public void setMaxSliceChars(int maxSliceChars) { this.maxSliceChars = maxSliceChars; }
     public int getMaxRelatedFiles() { return maxRelatedFiles; }
-
-    public void setMaxRelatedFiles(int maxRelatedFiles) {
-        this.maxRelatedFiles = maxRelatedFiles;
-    }
-
+    public void setMaxRelatedFiles(int maxRelatedFiles) { this.maxRelatedFiles = maxRelatedFiles; }
     public int getMaxRulePolicies() { return maxRulePolicies; }
-
-    public void setMaxRulePolicies(int maxRulePolicies) {
-        this.maxRulePolicies = maxRulePolicies;
-    }
-
+    public void setMaxRulePolicies(int maxRulePolicies) { this.maxRulePolicies = maxRulePolicies; }
     public int getMaxRuleTextChars() { return maxRuleTextChars; }
-
-    public void setMaxRuleTextChars(int maxRuleTextChars) {
-        this.maxRuleTextChars = maxRuleTextChars;
-    }
-
+    public void setMaxRuleTextChars(int maxRuleTextChars) { this.maxRuleTextChars = maxRuleTextChars; }
     public boolean isSemanticIndexEnabled() { return semanticIndexEnabled; }
-
-    public void setSemanticIndexEnabled(boolean semanticIndexEnabled) {
-        this.semanticIndexEnabled = semanticIndexEnabled;
-    }
-
+    public void setSemanticIndexEnabled(boolean semanticIndexEnabled) { this.semanticIndexEnabled = semanticIndexEnabled; }
     public int getSemanticIndexMaxFiles() { return semanticIndexMaxFiles; }
-
-    public void setSemanticIndexMaxFiles(int semanticIndexMaxFiles) {
-        this.semanticIndexMaxFiles = semanticIndexMaxFiles;
-    }
-
+    public void setSemanticIndexMaxFiles(int semanticIndexMaxFiles) { this.semanticIndexMaxFiles = semanticIndexMaxFiles; }
     public int getSemanticIndexMaxFileBytes() { return semanticIndexMaxFileBytes; }
-
-    public void setSemanticIndexMaxFileBytes(int semanticIndexMaxFileBytes) {
-        this.semanticIndexMaxFileBytes = semanticIndexMaxFileBytes;
-    }
-
+    public void setSemanticIndexMaxFileBytes(int semanticIndexMaxFileBytes) { this.semanticIndexMaxFileBytes = semanticIndexMaxFileBytes; }
     public int getSemanticIndexMaxTotalBytes() { return semanticIndexMaxTotalBytes; }
-
-    public void setSemanticIndexMaxTotalBytes(int semanticIndexMaxTotalBytes) {
-        this.semanticIndexMaxTotalBytes = semanticIndexMaxTotalBytes;
-    }
-
+    public void setSemanticIndexMaxTotalBytes(int semanticIndexMaxTotalBytes) { this.semanticIndexMaxTotalBytes = semanticIndexMaxTotalBytes; }
     public long getSemanticIndexTimeoutMs() { return semanticIndexTimeoutMs; }
-
-    public void setSemanticIndexTimeoutMs(long semanticIndexTimeoutMs) {
-        this.semanticIndexTimeoutMs = semanticIndexTimeoutMs;
-    }
-
+    public void setSemanticIndexTimeoutMs(long semanticIndexTimeoutMs) { this.semanticIndexTimeoutMs = semanticIndexTimeoutMs; }
     public long getSemanticIndexCacheMaximumSize() { return semanticIndexCacheMaximumSize; }
-
-    public void setSemanticIndexCacheMaximumSize(long semanticIndexCacheMaximumSize) {
-        this.semanticIndexCacheMaximumSize = semanticIndexCacheMaximumSize;
-    }
-
+    public void setSemanticIndexCacheMaximumSize(long semanticIndexCacheMaximumSize) { this.semanticIndexCacheMaximumSize = semanticIndexCacheMaximumSize; }
     public long getSemanticIndexCacheTtlSeconds() { return semanticIndexCacheTtlSeconds; }
-
-    public void setSemanticIndexCacheTtlSeconds(long semanticIndexCacheTtlSeconds) {
-        this.semanticIndexCacheTtlSeconds = semanticIndexCacheTtlSeconds;
-    }
+    public void setSemanticIndexCacheTtlSeconds(long semanticIndexCacheTtlSeconds) { this.semanticIndexCacheTtlSeconds = semanticIndexCacheTtlSeconds; }
 }

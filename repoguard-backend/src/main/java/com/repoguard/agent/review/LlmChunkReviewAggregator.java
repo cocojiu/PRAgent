@@ -1,12 +1,23 @@
 package com.repoguard.agent.review;
 
-import com.repoguard.agent.review.ReviewPolicySettings;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Ticker;
 import com.repoguard.agent.observability.LogContext;
 import com.repoguard.agent.observability.RepoGuardMetrics;
+import com.repoguard.agent.tenancy.TenantContext;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.concurrent.Executor;
+import java.util.function.Supplier;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.Executor;
 
 class LlmChunkReviewAggregator {
 
@@ -16,6 +27,7 @@ class LlmChunkReviewAggregator {
     static final String CHUNK_LIMIT_EXCEEDED_CATEGORY = LlmChunkReviewScheduler.CHUNK_LIMIT_EXCEEDED_CATEGORY;
     static final String EXECUTOR_REJECTED_CATEGORY = LlmChunkReviewScheduler.EXECUTOR_REJECTED_CATEGORY;
 
+    private final LlmIncrementalReview reuse;
     private final LlmReviewQualityScorer qualityScorer;
     private final LlmChunkReviewScheduler chunkReviewScheduler;
     private final LlmChunkReviewFallbackHandler fallbackHandler;
@@ -34,7 +46,7 @@ class LlmChunkReviewAggregator {
     ) {
         this(
             promptBuilder, reviewMerger, qualityScorer, costEstimator, metrics, chunkExecutor, maxTotalChunks,
-            maxInFlightChunks, LlmHighRiskVerificationService.defaults()
+            maxInFlightChunks, LlmHighRiskVerificationService.defaults(), false
         );
     }
 
@@ -47,8 +59,9 @@ class LlmChunkReviewAggregator {
         Executor chunkExecutor,
         int maxTotalChunks,
         int maxInFlightChunks,
-        LlmHighRiskVerificationService verificationService
+        LlmHighRiskVerificationService verificationService, boolean incrementalEnabled
     ) {
+        this.reuse = incrementalEnabled ? new LlmIncrementalReview(promptBuilder, Ticker.systemTicker()) : null;
         LlmReviewPromptBuilder requiredPromptBuilder = Objects.requireNonNull(promptBuilder, "promptBuilder");
         LlmRuleReviewMerger requiredReviewMerger = Objects.requireNonNull(reviewMerger, "reviewMerger");
         this.qualityScorer = Objects.requireNonNull(qualityScorer, "qualityScorer");
@@ -98,7 +111,9 @@ class LlmChunkReviewAggregator {
             fullDiff,
             chunks,
             outcomes,
-            context.promptContext()
+            context.promptContext(),
+            scored.stream().map(ScoredChunk::outcome).map(LlmChunkReviewOutcome::callResult)
+                .filter(Objects::nonNull).filter(call -> "INCREMENTAL_REUSE".equals(call.usageSource())).count()
         );
     }
 
@@ -143,14 +158,19 @@ class LlmChunkReviewAggregator {
                 return fallback(chunk, BUDGET_EXHAUSTED_CATEGORY, null);
             }
             try {
-                LlmCallResult callResult = context.llmReviewCaller().callChunk(
-                    settings,
-                    context.task(),
-                    chunk,
-                    context.promptContext(),
-                    budget::remainingNanos
-                );
-                var raw = context.llmReviewCaller().parseReview(reviewResultParser, callResult.content());
+                var caller = context.llmReviewCaller();
+                Supplier<LlmCallResult> request = () -> caller.callChunk(
+                    settings, context.task(), chunk, context.promptContext(), budget::remainingNanos);
+                LlmCallResult callResult;
+                ReviewResult raw;
+                if (reuse == null) {
+                    callResult = request.get();
+                    raw = caller.parseReview(reviewResultParser, callResult.content());
+                } else {
+                    var initial = reuse.initial(context, chunk.diff(), reviewResultParser, request);
+                    callResult = initial.callResult();
+                    raw = initial.review();
+                }
                 var scored = qualityScorer.score(raw, chunk.diff(), context.promptContext());
                 return new ScoredChunk(LlmChunkReviewOutcome.llm(scored, callResult),
                     raw.findings() == null ? 0 : raw.findings().size());
@@ -160,6 +180,133 @@ class LlmChunkReviewAggregator {
                 }
                 return fallback(chunk, fallbackHandler.category(ex), ex);
             }
+        }
+    }
+
+    /** Worker-local parsed first-pass candidates only. Never cache enforcement, usage or verification. */
+    static final class LlmIncrementalReview {
+        private final Cache<String, Entry> entries;
+        private final LlmReviewPromptBuilder prompts;
+
+        private record Entry(String head, ReviewResult draft) {}
+
+        LlmIncrementalReview(LlmReviewPromptBuilder prompts, Ticker ticker) {
+            this.prompts = prompts;
+            entries = Caffeine.newBuilder().maximumSize(128).expireAfterWrite(Duration.ofMinutes(10))
+                .ticker(ticker).build();
+        }
+
+        LlmChunkReviewOutcome initial(ReviewPipelineContext context, PullRequestDiff slice,
+                                     LlmReviewResultParser parser, Supplier<LlmCallResult> request) {
+            var checkRelease = context.llmReviewCaller().incrementalReleaseCheck();
+            String key = checkRelease == null ? null : key(context, slice);
+            Entry existing = key == null ? null : entries.getIfPresent(key);
+            if (existing != null && !existing.head().equals(slice.headSha())) {
+                checkRelease.accept(context.task());
+                return LlmChunkReviewOutcome.llm(existing.draft(),
+                    new LlmCallResult("", 0, 0, 0, LlmStructuredOutputStatus.NOT_REQUESTED, 0, "INCREMENTAL_REUSE"));
+            }
+            LlmCallResult call = request.get();
+            if (key == null || Thread.currentThread().isInterrupted() || call.content() == null
+                || call.content().length() > 65_536) {
+                return LlmChunkReviewOutcome.llm(context.llmReviewCaller().parseReview(parser, call.content()), call);
+            }
+            var input = new Input(slice);
+            var review = parser.parse(call.content(), input);
+            if (input.complete
+                && !call.content().contains(slice.headSha().substring(0, 7))
+                && call.structuredOutputStatus() != LlmStructuredOutputStatus.FAILED
+                && call.structuredOutputStatus() != LlmStructuredOutputStatus.FALLBACK
+                && LlmUsageBudgetMath.complete(call)) {
+                entries.put(key, new Entry(slice.headSha(), review));
+            }
+            return LlmChunkReviewOutcome.llm(review, call);
+        }
+
+        private static final class Input implements LlmReviewResultParser.InputObserver {
+            private final PullRequestDiff slice;
+            private boolean complete;
+
+            Input(PullRequestDiff slice) { this.slice = slice; }
+
+            @Override
+            public void original(JsonNode root) {
+                if (!LlmReviewVersions.SCHEMA.equals(root.path("schemaVersion").asText())) return;
+                var findings = root.path("findings");
+                if (!findings.isArray()) return;
+                if (findings.isEmpty()) {
+                    complete = "INFO".equals(root.path("riskLevel").asText());
+                    return;
+                }
+                for (var row : findings) {
+                    if (slice.files().stream().noneMatch(file -> file.filename().equals(row.path("filePath").asText()))
+                        || row.path("lineNumber").asInt() <= 0
+                        || !row.path("relatedFiles").isArray() || !row.path("relatedFiles").isEmpty()) return;
+                    for (var field : List.of("severity", "message", "recommendation", "confidence", "evidence",
+                        "issueType", "impact", "preconditions", "reviewDimension")) {
+                        if (!row.path(field).isTextual() || row.path(field).asText().isBlank()) return;
+                    }
+                }
+                complete = true;
+            }
+
+            @Override public void input(String shape, int raw, int discarded) {
+                complete &= discarded == 0 && ("ARRAY".equals(shape) || "EMPTY".equals(shape));
+            }
+        }
+
+        private String key(ReviewPipelineContext context, PullRequestDiff slice) {
+            var task = context.task();
+            var full = context.diff();
+            var prompt = context.promptContext();
+            Long tenant = TenantContext.currentTenantId();
+            if (tenant == null || task == null || !ReviewTaskSource.GITHUB_WEBHOOK.code().equals(task.getTriggerSource())
+                || full == null || full.truncated() || slice.truncated() || slice.files().isEmpty()
+                || prompt.budgetTruncated() || !prompt.limitations().isEmpty()
+                || slice.headSha() == null || !slice.headSha().matches("[a-f0-9]{40}")
+                || !slice.headSha().equals(task.getCommitSha()) || !slice.headSha().equals(full.headSha())
+                || slice.owner() == null || slice.owner().isBlank() || !slice.owner().equals(task.getOrganization())
+                || slice.repository() == null || slice.repository().isBlank() || !slice.repository().equals(task.getRepository())
+                || slice.prNumber() == null || slice.prNumber() <= 0 || !slice.prNumber().equals(task.getPrNumber())
+                || !slice.owner().equals(full.owner()) || !slice.repository().equals(full.repository())
+                || !slice.prNumber().equals(full.prNumber())) return null;
+
+            var fingerprint = new Fingerprint();
+            var settings = context.settings();
+            fingerprint.add(tenant, slice.owner(), slice.repository(), slice.prNumber(), task.getBranchName(),
+                task.getTitle(), task.getLlmReleaseKey(), settings.llmProvider(), settings.baseUrl(), settings.apiKey(),
+                settings.modelName(), settings.generation(), settings.strategyRelease(), prompt.rulePolicyContext(),
+                prompt.repositoryContextSummary(), prompts.systemPrompt());
+            for (var file : slice.files()) {
+                var source = file.context();
+                if (file.patch() == null || file.patch().isBlank() || file.filename() == null
+                    || source.status() != ChangedFileContext.Status.AVAILABLE || source.content().isBlank()
+                    || !slice.headSha().equals(source.headSha()) || !file.filename().equals(source.filePath())) return null;
+                fingerprint.add(file.filename(), file.status(), file.additions(), file.deletions(), file.patch(), source.content());
+            }
+            // Normalize only the metadata field. Identical strings in titles, patches and evidence stay significant.
+            var normalized = new PullRequestDiff(slice.owner(), slice.repository(), slice.prNumber(), "HEAD", slice.files());
+            fingerprint.add(prompt.renderFor(slice), prompts.buildPrompt(task, normalized, prompt));
+            return fingerprint.finish();
+        }
+
+        private static final class Fingerprint {
+            private final MessageDigest hash;
+            Fingerprint() {
+                try {
+                    hash = MessageDigest.getInstance("SHA-256");
+                } catch (NoSuchAlgorithmException unavailable) {
+                    throw new IllegalStateException(unavailable);
+                }
+            }
+            void add(Object... fields) {
+                for (Object field : fields) {
+                    byte[] bytes = Objects.toString(field, "").getBytes(StandardCharsets.UTF_8);
+                    hash.update(ByteBuffer.allocate(4).putInt(field == null ? -1 : bytes.length).array());
+                    hash.update(bytes);
+                }
+            }
+            String finish() { return HexFormat.of().formatHex(hash.digest()); }
         }
     }
 }
