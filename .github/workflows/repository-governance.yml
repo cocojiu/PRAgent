@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       released_image_probe:
-        description: Verify the pinned released backend rollout policy in isolated offline containers
+        description: Verify the pinned backend policy and split API/Worker startup on an isolated network
         required: false
         default: false
         type: boolean
@@ -53,9 +53,9 @@ jobs:
       contents: read
       packages: read
     env:
-      # Release Images run 52330307473, source manifest artifact 18065587163.
-      BACKEND_DIGEST: sha256:8c08bb4a0220b23d13dedeb9b2f52e55cc4a6c2e5eb93de64283239f6c3b14bd
-      RELEASE_REVISION: 13d7b929e3c830a32360a2a588c531b97ca3f69e
+      # Release Images run 52535137260, source manifest artifact 18151317667.
+      BACKEND_DIGEST: sha256:83c45e8ac15469a334bb1e9b5cda1c497e66810677639f74e805ab480ef1d14e
+      RELEASE_REVISION: e6ce1b13c9cbae9f488f69d859ff583c69a9c536
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,6 +71,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Check admission and revocation inside the released runtime
         run: bash .github/checks/verify-incremental-rollout.sh "$BACKEND_DIGEST" "$RELEASE_REVISION"
+      - name: Verify released Worker readiness and RabbitMQ consumer lifecycle
+        env:
+          PROBE_RUNNER: ${{ runner.environment }}
+        run: bash .github/checks/verify-worker-startup.sh "$BACKEND_DIGEST" "$RELEASE_REVISION"
 
   linux-quality:
     name: Isolated Linux quality
