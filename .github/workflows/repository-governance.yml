@@ -8,6 +8,11 @@ on:
       - PRAgent-test
   workflow_dispatch:
     inputs:
+      released_image_probe:
+        description: Verify the pinned released backend rollout policy in isolated offline containers
+        required: false
+        default: false
+        type: boolean
       isolated_review_acceptance:
         description: Also run isolated long review, browser recovery and status API baseline (no production access)
         required: false
@@ -37,6 +42,35 @@ jobs:
       - name: Run repository governance checks
         shell: pwsh
         run: ./scripts/production-readiness-check.ps1 -Mode quick -SkipBackendTests
+
+  released-image-probe:
+    name: Verify released incremental review policy
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.released_image_probe == true }}
+    needs: guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      # Release Images run 52330307473, source manifest artifact 18065587163.
+      BACKEND_DIGEST: sha256:8c08bb4a0220b23d13dedeb9b2f52e55cc4a6c2e5eb93de64283239f6c3b14bd
+      RELEASE_REVISION: 13d7b929e3c830a32360a2a588c531b97ca3f69e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check admission and revocation inside the released runtime
+        run: bash .github/checks/verify-incremental-rollout.sh "$BACKEND_DIGEST" "$RELEASE_REVISION"
 
   linux-quality:
     name: Isolated Linux quality
