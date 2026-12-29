@@ -1,0 +1,43 @@
+# Overlay for docker-compose.smoke.yml on a disposable CI runner only.
+services:
+  backend:
+    ports: !reset []
+    environment:
+      REPOGUARD_RUNTIME_ROLE: api
+      REPOGUARD_DEPLOYMENT_MODE: split
+      REPOGUARD_API_ENABLED: "true"
+      REPOGUARD_WORKER_ENABLED: "false"
+      SPRING_FLYWAY_ENABLED: "true"
+  worker:
+    extends:
+      file: ${PROBE_BASE:?missing smoke configuration}
+      service: backend
+    ports: !override []
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      REPOGUARD_RUNTIME_ROLE: worker
+      REPOGUARD_DEPLOYMENT_MODE: split
+      REPOGUARD_API_ENABLED: "false"
+      REPOGUARD_WORKER_ENABLED: "true"
+      REPOGUARD_API_INSTANCE_COUNT: "0"
+      SPRING_FLYWAY_ENABLED: "false"
+      REPOGUARD_NOTIFICATION_WORKER_CONCURRENCY: "1"
+      JAVA_TOOL_OPTIONS: >-
+        -XX:MaxRAMPercentage=65 -XX:+UseSerialGC
+        -Drepoguard.review.pipeline.incremental-enabled=true
+        -Drepoguard.review.pipeline.incremental-rollout=7/acme/demo=0
+        -Drepoguard.review.pipeline.incremental-permit-file=/control/permit
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    volumes:
+      - ${PROBE_CONTROL:?missing isolated permit directory}:/control:ro
+    mem_limit: 704m
+
+networks:
+  default:
+    internal: true
