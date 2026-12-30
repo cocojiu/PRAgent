@@ -470,6 +470,11 @@ const logout = async (page: Page) => {
 
 test("dashboard shows measured costs and switches to repository breakdown", async ({ page }) => {
   await installWorkflowSeedApi(page);
+  let probes = 0;
+  await page.route("**/api/v1/system/health/summary", route => {
+    probes++;
+    return fulfillJson(route, [{ name: "Offline API", status: "UP" }]);
+  });
   const row = { tasks: 5, pullRequests: 2, calls: 8, uncertain: 0, missing: 0, accountedCost: "0.4",
     p50Seconds: 6, p95Seconds: 42, reused: 1, missed: 3, sameHead: 1, bypassed: 2, savedTokens: 120, savedCost: "0.05" };
   await page.route("**/api/v1/dashboard/**", route => {
@@ -495,7 +500,20 @@ test("dashboard shows measured costs and switches to repository breakdown", asyn
   await panel.getByText("按仓库", { exact: true }).click();
   await expect(panel).toContainText("alpha/demo");
   await expect(panel).not.toContainText("offline-model");
+  await page.getByRole("button", { name: "打开综合监控大屏" }).click();
+  const board = page.getByRole("dialog", { name: "审查运行概览" });
+  await expect(board).toContainText("Offline API");
+  await expect(board).toContainText("42 秒");
+  await expect(board).toContainText("¥0.40");
+  await expect(board).toContainText("兜底率上升 8.0 个百分点");
+  await expect(board.locator("canvas")).toHaveCount(2);
+  const previous = probes;
+  await board.getByRole("button", { name: "刷新数据" }).click();
+  await expect.poll(() => probes).toBe(previous + 1);
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => board.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Escape");
+  await expect(board).not.toBeVisible();
   await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 });
 
