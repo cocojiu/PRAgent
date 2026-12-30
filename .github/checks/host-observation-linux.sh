@@ -6,6 +6,10 @@ root=/opt/repoguard
 unit=repoguard-host-observation
 state="$root/.deploy-state"
 image=caddy:2.11.4-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
+# Hosted Ubuntu exposes /opt as 0777. Harden this disposable VM before creating
+# root-owned fixtures. The production installer must never change /opt permissions.
+[[ ! -L /opt && $(stat -c %u /opt) == 0 ]]
+sudo -n chmod go-w /opt
 sudo -n mkdir -m 0755 "$root"
 sudo -n install -d -m 0700 "$state" "$root/scripts"
 sudo -n test ! -e "/etc/systemd/system/$unit.service"
