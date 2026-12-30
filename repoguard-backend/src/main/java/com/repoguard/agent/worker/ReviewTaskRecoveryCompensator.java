@@ -17,7 +17,6 @@ import java.util.List;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -37,7 +36,6 @@ public class ReviewTaskRecoveryCompensator {
     private final RabbitPublishFailureClassifier failureClassifier;
     private final RecoveryWorkDispatcher recoveryWorkDispatcher;
 
-    @Autowired
     public ReviewTaskRecoveryCompensator(
         ReviewTaskRecoveryStore recoveryStore,
         ReviewTaskRecoveryTimelineRecorder timelineRecorder,
@@ -63,29 +61,6 @@ public class ReviewTaskRecoveryCompensator {
         );
     }
 
-    ReviewTaskRecoveryCompensator(
-        ReviewTaskRecoveryStore recoveryStore,
-        ReviewTaskRecoveryTimelineRecorder timelineRecorder,
-        ReviewExecutionClock clock,
-        ReviewLogContextFormatter logContextFormatter,
-        ReviewTaskRecoveryPolicy recoveryPolicy,
-        ReviewTaskPublisher reviewTaskPublisher,
-        RabbitPublishFailureMetricsRecorder metricsRecorder,
-        RabbitPublishFailureClassifier failureClassifier
-    ) {
-        this(
-            recoveryStore,
-            timelineRecorder,
-            clock,
-            logContextFormatter,
-            recoveryPolicy,
-            reviewTaskPublisher,
-            metricsRecorder,
-            failureClassifier,
-            new RecoveryWorkDispatcher(Runnable::run)
-        );
-    }
-
     public void recoverStuckTasks() {
         LocalDateTime now = clock.now();
         LocalDateTime expiredBefore = recoveryPolicy.expiredBefore(now);
@@ -106,6 +81,14 @@ public class ReviewTaskRecoveryCompensator {
 
     void recover(ReviewTask task, LocalDateTime recoveredAt, LocalDateTime expiredBefore) {
         try (LogContext.Scope _ = LogContext.withReviewTask(task)) {
+            try {
+                if (recoveryStore.stopRepeatedTimeout(task, recoveredAt, expiredBefore)) {
+                    timelineRecorder.recoveryExhausted(task, recoveredAt);
+                    return;
+                }
+            } catch (ReviewTaskClaimLostException ex) {
+                return;
+            }
             if (!recoveryStore.markRequeuePendingIfClaimOwned(task, recoveredAt, expiredBefore, RECOVERY_REASON)) {
                 LOGGER.info(
                     "Review task recovery skipped taskId={} repository={} prNumber={} operation=review_recovery result=claim_lost claimedAt={} claimedBy={} expiredBefore={}",

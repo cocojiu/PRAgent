@@ -576,31 +576,20 @@ class ReviewTaskExecutorImplTest {
             cacheInvalidator,
             org.mockito.Mockito.mock(com.repoguard.agent.review.RepositorySuppressionService.class)
         );
-        return new ReviewExecutionWorkflow(
-            pullRequestReviewer,
+        var timer = new ReviewExecutionStageTimer(clock, metricsRecorder);
+        var terminal = new ReviewExecutionTerminalCoordinator(
             new ReviewExecutionTransactionRunner(transactionManager, 3),
-            new GithubPullRequestDiffFetcher(
-                githubPullRequestClient,
-                metricsRecorder,
-                clock,
-                logContextFormatter,
-                failureClassifier
-            ),
-            reviewTaskStateMachine,
-            timelineRecorder,
-            claimService,
-            failureHandler,
-            supersededHandler,
-            resultWriter,
-            new ReviewExecutionNotifier(
-                org.mockito.Mockito.mock(NotificationDispatchService.class),
-                clock,
-                metricsRecorder
-            ),
-            new ReviewExecutionDiffStats(),
-            new ReviewExecutionLog(clock, logContextFormatter),
-            clock,
-            new ReviewExecutionStageTimer(clock, metricsRecorder)
+            timelineRecorder, claimService, failureHandler, supersededHandler, resultWriter,
+            new ReviewExecutionNotifier(org.mockito.Mockito.mock(NotificationDispatchService.class), clock, metricsRecorder),
+            org.mockito.Mockito.mock(com.repoguard.agent.review.execution.ReviewExecutionAttemptLifecycle.class),
+            new ReviewTaskRecoveryPolicy(new com.repoguard.agent.config.RabbitReviewQueueProperties()), timer
+        );
+        return new ReviewExecutionWorkflow(
+            new ReviewExecutionReviewProcessor(pullRequestReviewer), terminal,
+            new GithubPullRequestDiffFetcher(githubPullRequestClient, metricsRecorder, clock,
+                logContextFormatter, failureClassifier),
+            reviewTaskStateMachine, new ReviewExecutionDiffStats(), new ReviewExecutionLog(clock, logContextFormatter),
+            clock, timer, new com.repoguard.agent.review.execution.ReviewExecutionBudgetProperties()
         );
     }
 

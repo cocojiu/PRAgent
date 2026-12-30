@@ -113,12 +113,30 @@ public class ReviewTaskClaimService {
     }
 
     public boolean writeTerminalStateIfClaimOwned(ReviewTask task, String claimId) {
+        return writeTerminalStateIfClaimOwned(task, claimId, null);
+    }
+
+    boolean heartbeat(ReviewTask task, String claimId, LocalDateTime now, LocalDateTime expiredBefore) {
+        int updated = reviewTaskMapper.update(new UpdateWrapper<ReviewTask>()
+            .eq("id", task.getId())
+            .eq("status", reviewTaskStateMachine.statusWhenReviewing())
+            .eq("review_claimed_by", claimId)
+            .eq("current_attempt_id", Objects.requireNonNull(task.getCurrentAttemptId()))
+            .gt("review_claimed_at", expiredBefore)
+            .le("review_claimed_at", now)
+            .set("review_claimed_at", now));
+        if (updated > 0) task.setReviewClaimedAt(now);
+        return updated > 0;
+    }
+
+    boolean writeTerminalStateIfClaimOwned(ReviewTask task, String claimId, LocalDateTime expiredBefore) {
         Objects.requireNonNull(task, "task");
         int updated = reviewTaskMapper.update(
             new UpdateWrapper<ReviewTask>()
                 .eq("id", task.getId())
                 .eq("status", reviewTaskStateMachine.statusWhenReviewing())
                 .eq("review_claimed_by", claimId)
+                .le(expiredBefore != null, "review_claimed_at", expiredBefore)
                 .eq(task.getCurrentAttemptId() != null, "current_attempt_id", task.getCurrentAttemptId())
                 .isNull(task.getCurrentAttemptId() == null, "current_attempt_id")
                 .set("status", task.getStatus())
@@ -179,6 +197,8 @@ public class ReviewTaskClaimService {
                 .eq("id", task.getId())
                 .eq("status", reviewTaskStateMachine.statusWhenReviewing())
                 .eq("review_claimed_by", task.getReviewClaimedBy())
+                .eq(task.getCurrentAttemptId() != null, "current_attempt_id", task.getCurrentAttemptId())
+                .isNull(task.getCurrentAttemptId() == null, "current_attempt_id")
                 .le("review_claimed_at", expiredBefore)
                 .set("status", reviewTaskStateMachine.statusWhenRequeuePending())
                 .set("llm_status", LlmStatus.PENDING.code())
