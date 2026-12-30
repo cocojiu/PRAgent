@@ -12,6 +12,13 @@
 
     <PersonalOnboardingCard v-if="canManage" />
 
+    <OperationsBoard
+      v-if="deferredSectionsVisible"
+      :services="systemHealth" :efficiency="efficiency" :limited="efficiencyLimited"
+      :quality="llmQualityTrend" :quality-state="moduleStates.llmQuality" :health-state="moduleStates.systemHealth"
+      @refresh="refreshBoard"
+    />
+
     <MetricGrid
       :metrics="overviewMetricItems"
       :resolve-icon="getMetricIcon"
@@ -78,6 +85,9 @@ import { PersonalOnboardingCard } from "@/features/onboarding";
 const LlmQualitySection = defineAsyncComponent(
   () => import("@/features/dashboard/components/LlmQualitySection.vue")
 );
+const OperationsBoard = defineAsyncComponent(
+  () => import("@/features/dashboard/components/OperationsBoard.vue")
+);
 const DashboardBottomSection = defineAsyncComponent(
   () => import("@/features/dashboard/components/DashboardBottomSection.vue")
 );
@@ -115,9 +125,15 @@ const {
   loadOverview,
   loadDashboardModules,
   loadDeferredModules,
+  loadLlmQuality,
   loadSystemHealth,
   updateLlmTrendDays
 } = useDashboardOverview();
+
+function refreshBoard() {
+  void loadSystemHealth();
+  void loadLlmQuality();
+}
 
 onMounted(() => {
   void loadOverview({ deferModules: true });
