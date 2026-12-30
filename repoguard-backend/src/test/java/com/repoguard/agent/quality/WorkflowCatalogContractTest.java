@@ -30,7 +30,7 @@ class WorkflowCatalogContractTest {
                 .toList();
         }
 
-        assertThat(workflowNames).hasSize(16);
+        assertThat(workflowNames).hasSize(17);
         assertThat(catalog).contains("CI |", "Release |", "Maintenance |");
         for (String workflowName : workflowNames) {
             assertThat(catalog)

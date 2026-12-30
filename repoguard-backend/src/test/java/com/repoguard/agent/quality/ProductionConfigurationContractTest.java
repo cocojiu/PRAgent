@@ -798,6 +798,7 @@ class ProductionConfigurationContractTest {
             "production-mysql-backup.yml",
             "production-mysql-legacy-backups.yml",
             "production-observability-inventory.yml",
+            "production-host-observation.yml",
             "production-observability-log-stack-upgrade.yml",
             "production-observability-grafana-upgrade.yml",
             "worker-concurrency-retest.yml",
@@ -815,6 +816,29 @@ class ProductionConfigurationContractTest {
                 )
                 .doesNotContain("ssh-keyscan", "StrictHostKeyChecking no");
         }
+    }
+
+    @Test
+    void hostObservationInstallationRequiresManualConfirmationOnMain() throws IOException {
+        Path root = findRepositoryRoot();
+        Path file = root.resolve(".github/workflows/production-host-observation.yml");
+        var workflow = yaml(file);
+        var triggers = map(workflow.getOrDefault("on", workflow.get(Boolean.TRUE)));
+        assertThat(triggers).containsOnlyKeys("workflow_dispatch");
+        var inputs = map(map(triggers.get("workflow_dispatch")).get("inputs"));
+        assertThat(map(inputs.get("operation"))).containsEntry("default", "status")
+            .containsEntry("options", List.of("status", "install"));
+        assertThat(map(workflow.get("permissions"))).containsOnlyKeys("contents").containsEntry("contents", "read");
+        var job = map(map(workflow.get("jobs")).get("host-observation"));
+        assertThat(job).containsEntry("environment", "production");
+        assertThat(job.get("if").toString()).contains("github.ref == 'refs/heads/main'",
+            "inputs.operation == 'status'", "inputs.operation == 'install' && inputs.confirmation == 'INSTALL-HOST-OBSERVATION'");
+        assertThat(read(file)).containsSubsequence("python3 -I -B - status", "exit 0",
+            "== install &&", "sha256sum --check --status", "bash scripts/install-host-observation.sh")
+            .doesNotContain("disk-notify", "deploy-prod.sh", "incremental-guard", "systemctl restart");
+        assertThat(read(root.resolve("scripts/install-host-observation.sh"))).containsSubsequence(
+            "flock -n", "systemd-analyze verify", "trap rollback EXIT", "systemctl start",
+            "host_install=unhealthy_first_sample", "systemctl enable --now", "host_install=verified");
     }
 
     @Test
