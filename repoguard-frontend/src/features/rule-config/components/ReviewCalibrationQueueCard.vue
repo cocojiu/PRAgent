@@ -74,7 +74,14 @@
       <div class="calibration-metric-grid">
         <div><span>当前版本高危</span><strong>{{ calibrationQueue.totalHighRiskFindings }}</strong></div>
         <div><span>确认有效</span><strong>{{ calibrationQueue.confirmedValidSamples }}</strong></div>
-        <div><span>确认误报</span><strong>{{ calibrationQueue.falsePositiveSamples }}</strong></div>
+        <div>
+          <span>确认误报</span>
+          <strong>{{ calibrationQueue.falsePositiveSamples }}</strong>
+          <small v-if="calibrationQueue.labeledHighRiskSamples">
+            占已标注样本 {{ (100 * calibrationQueue.falsePositiveSamples / calibrationQueue.labeledHighRiskSamples).toFixed(1) }}%
+          </small>
+          <small v-else>尚无已标注样本</small>
+        </div>
         <div><span>待明确标注</span><strong>{{ calibrationQueue.pendingHighRiskSamples }}</strong></div>
         <div><span>距门槛还差</span><strong>{{ calibrationQueue.remainingToTarget }}</strong></div>
         <div>
