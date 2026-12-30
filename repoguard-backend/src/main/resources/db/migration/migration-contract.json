@@ -7,7 +7,7 @@
     "externalDatabaseSupported": true,
     "publishedMigrationPolicy": "IMMUTABLE",
     "newInstallationStrategy": "VALIDATED_SCHEMA_SNAPSHOT_THEN_BASELINE",
-    "candidateVersion": 111,
+    "candidateVersion": 112,
     "requiredEvidence": [
       "empty database migration to the candidate version",
       "schema structure diff against the supported production shape",
@@ -16,9 +16,9 @@
     ],
     "decisionEvidence": [
       "application-prod.yml requires an externally supplied datasource",
-      "FlywayMigrationUpgradePathIntegrationTest verifies the supported incremental upgrade path through V111"
+      "FlywayMigrationUpgradePathIntegrationTest verifies the supported incremental upgrade path through V112"
     ],
-    "reconsiderWhen": "A V111 schema snapshot and all required rehearsal evidence are versioned together.",
+    "reconsiderWhen": "A V112 schema snapshot and all required rehearsal evidence are versioned together.",
     "rollbackStrategy": "restore a validated backup and apply a forward fix; never rewrite or delete a published migration"
   },
   "defaults": {
@@ -502,6 +502,19 @@
       "compatibilityNote": "monthly budget index and existing writes remain compatible",
       "interruptedRecovery": "inspect index definition and Flyway history before reviewed forward repair",
       "rollbackStrategy": "retain index and use previously validated schema override for the earlier application"
+    },
+    {
+      "version": 112,
+      "file": "V112__link_feedback_suppression.sql",
+      "phase": "EXPAND",
+      "estimatedRows": "all review_repository_suppression rows for a nullable source and lookup index",
+      "lockType": "brief metadata locks and online table rebuild with INPLACE and LOCK=NONE",
+      "maxDurationSeconds": 300,
+      "maxDiskMegabytes": 256,
+      "nMinusOneCompatible": true,
+      "compatibilityNote": "existing proposals and older writers leave the source nullable",
+      "interruptedRecovery": "check column, index and Flyway history before reviewed forward repair",
+      "rollbackStrategy": "retain the nullable column and index and verify the earlier application schema override"
     }
   ]
 }

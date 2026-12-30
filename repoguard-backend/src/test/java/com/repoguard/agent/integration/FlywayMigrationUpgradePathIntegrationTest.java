@@ -20,7 +20,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  * Exercises the supported rolling-upgrade path against a real MySQL instance.
  *
  * <p>The test is opt-in because local unit-test runs do not provision a database. CI enables it
- * with an isolated database and verifies V76 through V111 usage lookup.
+ * with an isolated database and verifies V76 through V112 feedback attribution.
  */
 @EnabledIfEnvironmentVariable(named = "REPOGUARD_RUN_INTEGRATION_TESTS", matches = "true")
 class FlywayMigrationUpgradePathIntegrationTest {
@@ -502,6 +502,18 @@ class FlywayMigrationUpgradePathIntegrationTest {
                 assertThat(latestSuccessfulMigration(connection)).isEqualTo("111");
                 assertThat(rows.next()).isTrue();
                 assertThat(rows.getString(1)).isEqualTo("task_id,tenant_id,usage_month,status");
+            }
+            migrateTo(url, username, password, "112");
+            try (Connection connection = open(url, username, password);
+                 PreparedStatement statement = connection.prepareStatement("""
+                     select group_concat(column_name order by seq_in_index) from information_schema.statistics
+                      where table_schema=database() and table_name='review_repository_suppression'
+                        and index_name='idx_suppression_feedback'
+                     """);
+                 ResultSet rows = statement.executeQuery()) {
+                assertThat(latestSuccessfulMigration(connection)).isEqualTo("112");
+                assertThat(rows.next()).isTrue();
+                assertThat(rows.getString(1)).isEqualTo("tenant_id,source_finding_id,status");
             }
         } finally {
             cleanup(url, username, password, tenantId, taskId, attemptId);

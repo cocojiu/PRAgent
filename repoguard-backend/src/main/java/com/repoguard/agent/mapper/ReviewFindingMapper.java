@@ -17,6 +17,9 @@ import org.apache.ibatis.annotations.Update;
 public interface ReviewFindingMapper extends BaseMapper<ReviewFinding>, SarifExportQueries,
     SarifFindingWriteQueries, GithubCommentFindingQueries, FindingComparisonQueries {
 
+    @Select("select * from review_finding where task_id = #{taskId} and id = #{findingId} for update")
+    ReviewFinding lockForFeedback(@Param("taskId") Long taskId, @Param("findingId") Long findingId);
+
     @Select("""
         select finding.*
           from review_finding finding

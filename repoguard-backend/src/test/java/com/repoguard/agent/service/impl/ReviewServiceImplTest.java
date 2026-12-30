@@ -198,7 +198,11 @@ class ReviewServiceImplTest {
             new ServerRiskAggregator(),
             new HumanReviewPolicyEvaluator(new RiskLevelRanker(), new ReviewHumanReviewProperties())
         ),
-        transitionStore()
+        transitionStore(),
+        new org.springframework.beans.factory.support.StaticListableBeanFactory()
+            .getBeanProvider(com.repoguard.agent.review.ReviewTaskCheckRunLifecycle.class),
+        new org.springframework.beans.factory.support.StaticListableBeanFactory()
+            .getBeanProvider(com.repoguard.agent.review.RepositorySuppressionService.class)
     );
     private final GithubWritebackFailureClassifier githubWritebackFailureClassifier =
         new GithubWritebackFailureClassifier();
@@ -602,7 +606,7 @@ class ReviewServiceImplTest {
         ReviewTask task = task();
         ReviewFinding finding = finding(9L, "MEDIUM", "src/App.java", 42, "Use logger", "Replace stdout");
         when(reviewTaskMapper.selectById(521L)).thenReturn(task);
-        when(reviewFindingMapper.selectById(9L)).thenReturn(finding);
+        when(reviewFindingMapper.lockForFeedback(521L, 9L)).thenReturn(finding);
 
         var response = service.updateFindingFeedback(
             521L,

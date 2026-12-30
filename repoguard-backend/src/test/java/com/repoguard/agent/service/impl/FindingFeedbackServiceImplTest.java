@@ -22,6 +22,16 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.time.LocalDateTime;
 
 class FindingFeedbackServiceImplTest {
+    private final org.springframework.beans.factory.support.StaticListableBeanFactory beans =
+        new org.springframework.beans.factory.support.StaticListableBeanFactory();
+    private final com.repoguard.agent.review.RepositorySuppressionService proposals =
+        mock(com.repoguard.agent.review.RepositorySuppressionService.class);
+
+    @org.junit.jupiter.api.BeforeEach
+    void setupProposals() {
+        beans.addBean("proposals", proposals);
+    }
+
 
     @ParameterizedTest
     @NullAndEmptySource
@@ -40,10 +50,12 @@ class FindingFeedbackServiceImplTest {
         finding.setCurrentAttempt(true);
         finding.setFeedbackNote("previous note");
         when(tasks.selectById(1L)).thenReturn(task);
-        when(findings.selectById(2L)).thenReturn(finding);
+        when(findings.lockForFeedback(1L, 2L)).thenReturn(finding);
         when(risk.recalculate(1L)).thenReturn(new ReviewFindingRiskRecalibrator.Outcome("LOW", false));
         var service = new FindingFeedbackServiceImpl(tasks, findings, mock(ReviewTimelineAppender.class),
-            mock(CacheEvictionService.class), risk, mock(ReviewTaskTransitionStore.class));
+            mock(CacheEvictionService.class), risk, mock(ReviewTaskTransitionStore.class),
+            beans.getBeanProvider(com.repoguard.agent.review.ReviewTaskCheckRunLifecycle.class),
+            beans.getBeanProvider(com.repoguard.agent.review.RepositorySuppressionService.class));
         LocalDateTime clockValue = LocalDateTime.of(2026, 9, 21, 1, 2, 3, 900_000_000);
         try (var clock = mockStatic(LocalDateTime.class, CALLS_REAL_METHODS)) {
             clock.when(LocalDateTime::now).thenReturn(clockValue);
@@ -70,16 +82,47 @@ class FindingFeedbackServiceImplTest {
         var task = new ReviewTask(); task.setId(1L); task.setCreatedAt(LocalDateTime.of(2026, 9, 21, 0, 0));
         var finding = new ReviewFinding(); finding.setId(2L); finding.setTaskId(1L);
         finding.setCategory("FINDING"); finding.setCurrentAttempt(true);
-        when(tasks.selectById(1L)).thenReturn(task); when(findings.selectById(2L)).thenReturn(finding);
+        when(tasks.selectById(1L)).thenReturn(task); when(findings.lockForFeedback(1L, 2L)).thenReturn(finding);
         when(risk.recalculate(1L)).thenReturn(new ReviewFindingRiskRecalibrator.Outcome("LOW", false));
         var service = new FindingFeedbackServiceImpl(tasks, findings, mock(ReviewTimelineAppender.class),
-            mock(CacheEvictionService.class), risk, mock(ReviewTaskTransitionStore.class));
+            mock(CacheEvictionService.class), risk, mock(ReviewTaskTransitionStore.class),
+            beans.getBeanProvider(com.repoguard.agent.review.ReviewTaskCheckRunLifecycle.class),
+            beans.getBeanProvider(com.repoguard.agent.review.RepositorySuppressionService.class));
         LocalDateTime occurredAt = LocalDateTime.of(2026, 9, 21, 1, 2, 3, 900_000_000);
         var response = service.applyVerifiedGithubFeedback(1L, 2L,
             new FindingFeedbackRequest("false_positive", "verified reason"), "alice", occurredAt);
         assertThat(finding.getFeedbackAt()).isEqualTo(occurredAt.withNano(0));
         assertThat(response.feedbackAt()).isEqualTo("2026-09-21 01:02:03");
         assertThat(response.feedbackBy()).isEqualTo("github:alice");
+    }
+
+    @Test
+    void repeatedFalsePositiveOnlyProposesOnceAndCorrectionWithdraws() {
+        var tasks = mock(ReviewTaskMapper.class);
+        var findings = mock(ReviewFindingMapper.class);
+        var risk = mock(ReviewFindingRiskRecalibrator.class);
+        var task = new ReviewTask();
+        task.setId(1L);
+        task.setCreatedAt(LocalDateTime.now());
+        var finding = new ReviewFinding();
+        finding.setId(2L);
+        finding.setTaskId(1L);
+        finding.setCategory("FINDING");
+        finding.setCurrentAttempt(true);
+        when(tasks.selectById(1L)).thenReturn(task);
+        when(findings.lockForFeedback(1L, 2L)).thenReturn(finding);
+        when(risk.recalculate(1L)).thenReturn(new ReviewFindingRiskRecalibrator.Outcome("LOW", false));
+        var service = new FindingFeedbackServiceImpl(tasks, findings, mock(ReviewTimelineAppender.class),
+            mock(CacheEvictionService.class), risk, mock(ReviewTaskTransitionStore.class),
+            beans.getBeanProvider(com.repoguard.agent.review.ReviewTaskCheckRunLifecycle.class),
+            beans.getBeanProvider(com.repoguard.agent.review.RepositorySuppressionService.class));
+        var request = new FindingFeedbackRequest("false_positive", "fixture");
+        service.updateFindingFeedback(1L, 2L, request, "admin");
+        service.applyVerifiedGithubFeedback(1L, 2L, request, "reviewer", LocalDateTime.now());
+        verify(proposals).createFromFinding(task, finding, "admin", "fixture");
+        service.updateFindingFeedback(1L, 2L, new FindingFeedbackRequest("valid", "corrected"), "admin");
+        verify(proposals).withdrawPendingFeedback(2L, "admin");
+        verifyNoMoreInteractions(proposals);
     }
 
     @Test
@@ -90,7 +133,9 @@ class FindingFeedbackServiceImplTest {
             org.mockito.Mockito.mock(ReviewTimelineAppender.class),
             null,
             org.mockito.Mockito.mock(ReviewFindingRiskRecalibrator.class),
-            org.mockito.Mockito.mock(ReviewTaskTransitionStore.class)
+            org.mockito.Mockito.mock(ReviewTaskTransitionStore.class),
+            beans.getBeanProvider(com.repoguard.agent.review.ReviewTaskCheckRunLifecycle.class),
+            beans.getBeanProvider(com.repoguard.agent.review.RepositorySuppressionService.class)
         ))
             .isInstanceOf(NullPointerException.class)
             .hasMessage("cacheEvictionService");

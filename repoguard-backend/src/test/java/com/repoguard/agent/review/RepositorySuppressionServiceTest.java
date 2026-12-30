@@ -64,6 +64,22 @@ class RepositorySuppressionServiceTest {
     }
 
     @Test
+    void filePatternsAndUnknownRulesCannotTurnFeedbackIntoBroadProposals() {
+        var task = new ReviewTask();
+        var finding = new ReviewFinding();
+        finding.setRuleId("RG-AUTH-001");
+        when(ruleRegistry.contains("RG-AUTH-001")).thenReturn(true);
+        for (String path : List.of("src/*.java", "../Auth.java", "/tmp/Auth.java", "src/[x].java")) {
+            finding.setFilePath(path);
+            assertThat(service.createFromFinding(task, finding, "reviewer", "reviewed")).isNull();
+        }
+        finding.setRuleId("UNKNOWN");
+        finding.setFilePath("src/Auth.java");
+        assertThat(service.createFromFinding(task, finding, "reviewer", "reviewed")).isNull();
+        org.mockito.Mockito.verifyNoInteractions(repository);
+    }
+
+    @Test
     void createsProposalFromFalsePositiveAndSupportsLifecycle() {
         when(ruleRegistry.contains("RG-AUTH-001")).thenReturn(true);
         when(findingMapper.selectRecentSuppressionHits(any(), any(), any(), anyInt())).thenReturn(List.of());
