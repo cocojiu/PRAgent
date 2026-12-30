@@ -22,6 +22,24 @@ class ReviewTaskClaimServiceTest {
         new ReviewTaskClaimService(reviewTaskMapper, new ReviewTaskStateMachine());
 
     @Test
+    void heartbeatOnlyAdvancesTheCurrentOwnedAttempt() {
+        ReviewTask task = new ReviewTask();
+        task.setId(42L);
+        task.setCurrentAttemptId(101L);
+        LocalDateTime now = LocalDateTime.now();
+        when(reviewTaskMapper.update(any())).thenReturn(0, 1);
+        assertThat(claimService.heartbeat(task, "expired", now, now.minusMinutes(30))).isFalse();
+        assertThat(task.getReviewClaimedAt()).isNull();
+        assertThat(claimService.heartbeat(task, "current", now, now.minusMinutes(30))).isTrue();
+        assertThat(task.getReviewClaimedAt()).isEqualTo(now);
+        ArgumentCaptor<UpdateWrapper<ReviewTask>> capture = ArgumentCaptor.captor();
+        verify(reviewTaskMapper, org.mockito.Mockito.times(2)).update(capture.capture());
+        assertThat(capture.getValue().getSqlSegment()).contains("current_attempt_id", "review_claimed_by", "status");
+        assertThat(capture.getValue().getParamNameValuePairs().values())
+            .contains(101L, "current", "REVIEWING", now.minusMinutes(30));
+    }
+
+    @Test
     void productionClaimUsesAtomicCurrentGenerationFence() {
         ReviewExecutionAttemptMapper attemptMapper = org.mockito.Mockito.mock(ReviewExecutionAttemptMapper.class);
         ReviewTaskClaimService fenced = new ReviewTaskClaimService(

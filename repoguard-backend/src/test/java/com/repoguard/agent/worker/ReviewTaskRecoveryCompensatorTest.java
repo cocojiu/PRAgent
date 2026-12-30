@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.repoguard.agent.config.RabbitReviewQueueProperties;
+import com.repoguard.agent.concurrency.RecoveryWorkDispatcher;
 import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.messaging.MessagePublishException;
 import com.repoguard.agent.messaging.RabbitPublishFailureClassifier;
@@ -41,7 +42,8 @@ class ReviewTaskRecoveryCompensatorTest {
         new ReviewTaskRecoveryPolicy(new RabbitReviewQueueProperties()),
         reviewTaskPublisher,
         metricsRecorder,
-        new RabbitPublishFailureClassifier()
+        new RabbitPublishFailureClassifier(),
+        new RecoveryWorkDispatcher(Runnable::run)
     );
 
     @Test
@@ -54,7 +56,8 @@ class ReviewTaskRecoveryCompensatorTest {
             new ReviewTaskRecoveryPolicy(new RabbitReviewQueueProperties()),
             reviewTaskPublisher,
             metricsRecorder,
-            null
+            null,
+            new RecoveryWorkDispatcher(Runnable::run)
         ))
             .isInstanceOf(NullPointerException.class)
             .hasMessage("failureClassifier");
@@ -70,10 +73,22 @@ class ReviewTaskRecoveryCompensatorTest {
             new ReviewTaskRecoveryPolicy(new RabbitReviewQueueProperties()),
             reviewTaskPublisher,
             null,
-            new RabbitPublishFailureClassifier()
+            new RabbitPublishFailureClassifier(),
+            new RecoveryWorkDispatcher(Runnable::run)
         ))
             .isInstanceOf(NullPointerException.class)
             .hasMessage("metricsRecorder");
+    }
+
+    @Test
+    void exhaustedRecoveryNeverPublishesAgain() {
+        ReviewTask task = stuckTask();
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime before = now.minusMinutes(30);
+        when(recoveryStore.stopRepeatedTimeout(task, now, before)).thenReturn(true);
+        compensator.recover(task, now, before);
+        verify(timelineRecorder).recoveryExhausted(task, now);
+        org.mockito.Mockito.verifyNoInteractions(reviewTaskPublisher);
     }
 
     @Test

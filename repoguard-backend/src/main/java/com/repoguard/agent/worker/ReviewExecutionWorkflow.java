@@ -16,7 +16,6 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -34,7 +33,6 @@ class ReviewExecutionWorkflow {
     private final long persistenceReserveMs;
     private final long terminalPersistenceGraceMs;
 
-    @Autowired
     ReviewExecutionWorkflow(
         ReviewExecutionReviewProcessor reviewProcessor,
         ReviewExecutionTerminalCoordinator terminalCoordinator,
@@ -61,29 +59,6 @@ class ReviewExecutionWorkflow {
         this.executionBudgetMs = executionBudgetProperties.getBudgetMs();
         this.persistenceReserveMs = executionBudgetProperties.getPersistenceReserveMs();
         this.terminalPersistenceGraceMs = executionBudgetProperties.getTerminalPersistenceGraceMs();
-    }
-
-    ReviewExecutionWorkflow(
-        PullRequestReviewer pullRequestReviewer,
-        ReviewExecutionTransactionRunner transactionRunner,
-        GithubPullRequestDiffFetcher diffFetcher,
-        ReviewTaskStateMachine reviewTaskStateMachine,
-        ReviewExecutionTimelineRecorder timelineRecorder,
-        ReviewTaskClaimService claimService,
-        ReviewExecutionFailureHandler failureHandler,
-        ReviewExecutionSupersededHandler supersededHandler,
-        ReviewExecutionResultWriter resultWriter,
-        ReviewExecutionNotifier notifier,
-        ReviewExecutionDiffStats diffStats,
-        ReviewExecutionLog executionLog,
-        ReviewExecutionClock clock,
-        ReviewExecutionStageTimer stageTimer
-    ) {
-        this(new ReviewExecutionReviewProcessor(pullRequestReviewer),
-            new ReviewExecutionTerminalCoordinator(transactionRunner, timelineRecorder, claimService,
-                failureHandler, supersededHandler, resultWriter, notifier, stageTimer),
-            diffFetcher, reviewTaskStateMachine, diffStats, executionLog, clock, stageTimer,
-            new ReviewExecutionBudgetProperties());
     }
 
     void execute(ReviewTaskMessage message, ReviewTask task) {
@@ -123,6 +98,7 @@ class ReviewExecutionWorkflow {
                 diff = stageTimer.record("diff_fetch", stages, () -> diffFetcher.fetch(task));
                 workDeadline.requireRemaining("review");
                 reviewProcessor.ensureDiffMatchesTask(task, diff);
+                if (attempt != null) terminalCoordinator.heartbeat(task, claimId, clock.now());
                 executionLog.diffFetched(task, diff, diffStats);
                 PullRequestDiff fetchedDiff = diff;
                 var pending = new PullRequestReviewer.PendingReuse();

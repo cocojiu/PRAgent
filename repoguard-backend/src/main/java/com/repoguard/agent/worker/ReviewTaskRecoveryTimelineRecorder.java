@@ -21,6 +21,11 @@ class ReviewTaskRecoveryTimelineRecorder {
         this.labelFormatter = Objects.requireNonNull(labelFormatter, "labelFormatter");
     }
 
+    void recoveryExhausted(ReviewTask task, LocalDateTime eventTime) {
+        timelineAppender.append(task.getId(), "Review execution timed out three times; manual retry required",
+            eventTime, ReviewTimelineStatus.FAILED, 5);
+    }
+
     void requeuePending(ReviewTask task, LocalDateTime eventTime) {
         timelineAppender.append(
             task.getId(),

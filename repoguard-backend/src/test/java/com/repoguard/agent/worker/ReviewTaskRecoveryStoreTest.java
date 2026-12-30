@@ -7,6 +7,8 @@ import static org.mockito.Mockito.when;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.repoguard.agent.entity.ReviewTask;
+import com.repoguard.agent.entity.ReviewExecutionAttempt;
+import com.repoguard.agent.mapper.ReviewExecutionAttemptMapper;
 import com.repoguard.agent.mapper.ReviewTaskMapper;
 import com.repoguard.agent.messaging.ReviewTaskPublishOutboxStore;
 import com.repoguard.agent.review.ReviewTaskStateMachine;
@@ -21,12 +23,42 @@ class ReviewTaskRecoveryStoreTest {
     private final ReviewTaskClaimService claimService = org.mockito.Mockito.mock(ReviewTaskClaimService.class);
     private final ReviewTaskPublishOutboxStore outboxStore =
         org.mockito.Mockito.mock(ReviewTaskPublishOutboxStore.class);
+    private final ReviewExecutionAttemptMapper attempts = org.mockito.Mockito.mock(ReviewExecutionAttemptMapper.class);
+    private final ReviewTaskCompletionApplier completion = org.mockito.Mockito.mock(ReviewTaskCompletionApplier.class);
     private final ReviewTaskRecoveryStore store = new ReviewTaskRecoveryStore(
         reviewTaskMapper,
         new ReviewTaskStateMachine(),
         claimService,
-        outboxStore
+        outboxStore, attempts, completion
     );
+
+    @Test
+    void onlyConsecutiveExpiredClaimsExhaustRecovery() {
+        ReviewTask task = stuckTask();
+        task.setCurrentAttemptId(3L);
+        LocalDateTime before = task.getReviewClaimedAt().plusMinutes(1);
+        LocalDateTime now = before.plusMinutes(30);
+        var current = new ReviewExecutionAttempt();
+        current.setId(3L);
+        current.setStartedAt(task.getReviewClaimedAt());
+        current.setStatus("RUNNING");
+        var previous = new ReviewExecutionAttempt();
+        previous.setStatus("ABANDONED");
+        previous.setFailureCategory("EXECUTION_LEASE_EXPIRED");
+        var oldest = new ReviewExecutionAttempt();
+        oldest.setStatus("COMPLETED");
+        when(attempts.selectByTaskId(42L, 3)).thenReturn(List.of(current, previous, oldest));
+        assertThat(store.stopRepeatedTimeout(task, now, before)).isFalse();
+        oldest.setStatus("ABANDONED");
+        oldest.setFailureCategory("EXECUTION_LEASE_EXPIRED");
+        String claim = task.getReviewClaimedBy();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> store.stopRepeatedTimeout(task, now, before))
+            .isInstanceOf(ReviewTaskClaimLostException.class);
+        when(claimService.writeTerminalStateIfClaimOwned(task, claim, before)).thenReturn(true);
+        when(attempts.abandonRunningAttempt(3L, 42L, claim, "EXECUTION_RECOVERY_EXHAUSTED", now)).thenReturn(1);
+        assertThat(store.stopRepeatedTimeout(task, now, before)).isTrue();
+        verify(attempts).abandonRunningAttempt(3L, 42L, claim, "EXECUTION_RECOVERY_EXHAUSTED", now);
+    }
 
     @Test
     void findsExpiredReviewingTasksWithLeaseFilterAndBatchLimit() {

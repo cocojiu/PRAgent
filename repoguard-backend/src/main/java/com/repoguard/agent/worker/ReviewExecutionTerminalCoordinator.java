@@ -14,7 +14,6 @@ import java.time.LocalDateTime;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -31,9 +30,9 @@ class ReviewExecutionTerminalCoordinator {
     private final ReviewExecutionResultWriter resultWriter;
     private final ReviewExecutionNotifier notifier;
     private final ReviewExecutionAttemptLifecycle attemptLifecycle;
+    private final ReviewTaskRecoveryPolicy recoveryPolicy;
     private final ReviewExecutionStageTimer stageTimer;
 
-    @Autowired
     ReviewExecutionTerminalCoordinator(
         ReviewExecutionTransactionRunner transactionRunner,
         ReviewExecutionTimelineRecorder timelineRecorder,
@@ -43,6 +42,7 @@ class ReviewExecutionTerminalCoordinator {
         ReviewExecutionResultWriter resultWriter,
         ReviewExecutionNotifier notifier,
         ReviewExecutionAttemptLifecycle attemptLifecycle,
+        ReviewTaskRecoveryPolicy recoveryPolicy,
         ReviewExecutionStageTimer stageTimer
     ) {
         this.transactionRunner = Objects.requireNonNull(transactionRunner, "transactionRunner");
@@ -53,32 +53,18 @@ class ReviewExecutionTerminalCoordinator {
         this.resultWriter = Objects.requireNonNull(resultWriter, "resultWriter");
         this.notifier = Objects.requireNonNull(notifier, "notifier");
         this.attemptLifecycle = Objects.requireNonNull(attemptLifecycle, "attemptLifecycle");
-        this.stageTimer = Objects.requireNonNull(stageTimer, "stageTimer");
-    }
-
-    ReviewExecutionTerminalCoordinator(
-        ReviewExecutionTransactionRunner transactionRunner,
-        ReviewExecutionTimelineRecorder timelineRecorder,
-        ReviewTaskClaimService claimService,
-        ReviewExecutionFailureHandler failureHandler,
-        ReviewExecutionSupersededHandler supersededHandler,
-        ReviewExecutionResultWriter resultWriter,
-        ReviewExecutionNotifier notifier,
-        ReviewExecutionStageTimer stageTimer
-    ) {
-        this.transactionRunner = Objects.requireNonNull(transactionRunner, "transactionRunner");
-        this.timelineRecorder = Objects.requireNonNull(timelineRecorder, "timelineRecorder");
-        this.claimService = Objects.requireNonNull(claimService, "claimService");
-        this.failureHandler = Objects.requireNonNull(failureHandler, "failureHandler");
-        this.supersededHandler = Objects.requireNonNull(supersededHandler, "supersededHandler");
-        this.resultWriter = Objects.requireNonNull(resultWriter, "resultWriter");
-        this.notifier = Objects.requireNonNull(notifier, "notifier");
-        this.attemptLifecycle = null;
+        this.recoveryPolicy = Objects.requireNonNull(recoveryPolicy, "recoveryPolicy");
         this.stageTimer = Objects.requireNonNull(stageTimer, "stageTimer");
     }
 
     String newClaimId() {
         return claimService.newClaimId();
+    }
+
+    void heartbeat(ReviewTask task, String claimId, LocalDateTime now) {
+        if (!claimService.heartbeat(task, claimId, now, recoveryPolicy.expiredBefore(now))) {
+            throw new ReviewTaskClaimLostException();
+        }
     }
 
     ClaimedExecution claim(
@@ -93,9 +79,7 @@ class ReviewExecutionTerminalCoordinator {
                 return new ClaimedExecution(false, null);
             }
             timelineRecorder.reviewStarted(task, startedAt);
-            ReviewExecutionAttempt attempt = attemptLifecycle == null
-                ? null
-                : attemptLifecycle.start(task, claimId, workerId(), startedAt);
+            ReviewExecutionAttempt attempt = attemptLifecycle.start(task, claimId, workerId(), startedAt);
             return new ClaimedExecution(true, attempt);
         }));
     }
@@ -171,7 +155,7 @@ class ReviewExecutionTerminalCoordinator {
             stages,
             () -> transactionRunner.execute(deadline, "persist_superseded", () -> {
                 boolean applied = supersededHandler.applySuperseded(task, startedAt, claimId, failure);
-                if (applied && attemptLifecycle != null && attempt != null) {
+                if (applied && attempt != null) {
                     attemptLifecycle.supersede(attempt, stages, task.getFinishedAt());
                 }
                 return applied;
@@ -192,7 +176,7 @@ class ReviewExecutionTerminalCoordinator {
         LocalDateTime finishedAt,
         String budgetStage
     ) {
-        if (attemptLifecycle == null || attempt == null) {
+        if (attempt == null) {
             return;
         }
         boolean partial = AssessmentStatus.forCompletedReview(reviewResult) == AssessmentStatus.PARTIAL;
@@ -213,13 +197,13 @@ class ReviewExecutionTerminalCoordinator {
         LocalDateTime finishedAt,
         RuntimeException failure
     ) {
-        if (attemptLifecycle != null && attempt != null) {
+        if (attempt != null) {
             attemptLifecycle.fail(attempt, stages, finishedAt, failureHandler.failureCategory(failure));
         }
     }
 
     private void refreshAttemptDurations(ReviewExecutionAttempt attempt, ReviewAttemptStageDurations stages) {
-        if (attemptLifecycle == null || attempt == null) {
+        if (attempt == null) {
             return;
         }
         try {
