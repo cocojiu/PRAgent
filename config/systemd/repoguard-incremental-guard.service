@@ -1,0 +1,14 @@
+[Unit]
+Description=Withdraw incremental review permission on quality regressions
+ConditionPathExists=/run/repoguard/incremental.permit
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I -B /opt/repoguard/scripts/incremental-guard.py /run/repoguard/incremental-report.json --enforce
+NoNewPrivileges=true
+PrivateNetwork=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/repoguard
+TimeoutStartSec=15
