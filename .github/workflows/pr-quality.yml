@@ -44,6 +44,20 @@ jobs:
           python3 -I -B .github/checks/host_observation_test.py -v
           python3 -I -B .github/checks/incremental_guard_test.py -v
 
+  host-observation:
+    name: Isolated host observation and timer recovery
+    if: ${{ github.event_name == 'pull_request' || inputs.linux_backup_integration == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install on a disposable runner and wait for a new timer sample
+        env:
+          PROBE_RUNNER: ${{ runner.environment }}
+        run: bash .github/checks/host-observation-linux.sh
+
   secret-scan:
     name: PR secret diff
     runs-on: ubuntu-latest

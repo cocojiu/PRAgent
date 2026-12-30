@@ -273,7 +273,11 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 
 ### 主机可用性与缺测
 
-独立部署选项，默认不安装。适用于使用默认容器名称、独立 Worker 和本地 HTTP 80 端口的 Linux 主机。经授权后将 `scripts/host-observation.py` 和 `scripts/disk-notify.py` 放到 `/opt/repoguard/scripts/`，脚本和 `.deploy-state` 目录须由 root 控制。将 `config/systemd/repoguard-host-observation.{service,timer}` 安装到系统单元目录，执行 `systemctl daemon-reload`、`systemctl enable --now repoguard-host-observation.timer`。停用使用 `systemctl disable --now repoguard-host-observation.timer`。
+独立部署选项，默认不安装。适用于使用默认容器名称、独立 Worker 和本地 HTTP 80 端口的 Linux 主机。`/opt/repoguard`、`scripts` 和 `.deploy-state` 须由 root 控制。只安装本地采集器和 systemd 服务、定时器，不改应用、备份和通知服务。
+
+在 main 上手动运行 **Production Observability Inventory**，需要 production 环境审核。`host_operation` 默认 `inventory`，保留原有巡检入口。主机监控任务与巡检互斥，须保持 `capacity_only` 关闭。首次安装选择 `install` 并填写 `INSTALL-HOST-OBSERVATION`。安装程序获取部署锁，拒绝覆盖已有脚本、单元或采样记录。首轮五项检查全部正常后启用定时器。初次安装失败时尝试撤销本次新增的文件和单元，检查失败原因后再决定是否重试。
+
+`host_operation` 选择 `status` 时只读检查定时器和已有快照，不主动采样。首次安装后至少跨过一个五分钟时段，核对 `LastTriggerUSec` 和新快照的 `latest.slot`。从运行制品 `host-observation-<运行编号>-<尝试次数>` 下载 `host-status.json`，保留三天。若快照过期或存在告警，检查会失败并尝试保存报告。停用使用 `systemctl disable --now repoguard-host-observation.timer`。
 
 每五分钟检查 API、Worker、MySQL、RabbitMQ 的 Docker 健康状态，记录 CPU、内存、部署盘和本机 Caddy 的 `/healthz` 响应耗时。后者仅覆盖本机入口，公网端点仍由 GitHub Production Availability 独立探测。运行 `python3 -I -B /opt/repoguard/scripts/host-observation.py status` 查看当天覆盖率。保留最近 576 个时段，按北京时间在下一次采样时将前一天的统计写入 `.deploy-state/host-observation-yesterday.json`。每天应有 288 轮，未执行的时段记为缺测，不推断服务故障。容器状态不可读归为 unknown。
 

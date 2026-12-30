@@ -115,9 +115,17 @@ def main():
         if folder.resolve(strict=True) != folder or folder.stat().st_uid != os.geteuid() or folder.stat().st_mode & 0o022:
             raise RuntimeError('unsafe_state_directory')
     path = directory / 'host-observation.json'
-    descriptor = os.open(directory / 'host-observation.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, 'r+') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    writing = args.mode == 'sample'
+    flags = (os.O_RDWR | os.O_CREAT) if writing else os.O_RDONLY
+    try:
+        descriptor = os.open(directory / 'host-observation.lock', flags | os.O_NOFOLLOW, 0o600)
+    except FileNotFoundError:
+        if writing:
+            raise
+        print('host_observation=NO_DATA')
+        return 2
+    with os.fdopen(descriptor, 'r+' if writing else 'r') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX if writing else fcntl.LOCK_SH)
         now = int(time.time())
         if path.is_symlink() or (path.exists() and path.stat().st_size > 1048576):
             raise RuntimeError('unsafe_state')
