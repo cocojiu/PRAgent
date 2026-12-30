@@ -271,11 +271,45 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 - 管理台前台每分钟刷新，标签页重新可见时立即刷新。磁盘通知服务默认不发送灾备通知。在已获准的钉钉通道上单独配置 `REPOGUARD_BACKUP_ALERTS=true`，异地及回放监控还需 `REPOGUARD_OFFSITE_ALERTS=true`。按故障集合变化通知，相同故障间隔一小时提醒。恢复通知需本地校验通过。使用 `disk-notify.py` 不带 `--apply` 先检查计划。
 - 完成业务核验后可使用 `record-recovery-check.py pitr passed <截止秒> <故障秒> <恢复完成秒> <RTO目标秒> <RPO目标秒>`。前三项均为 Unix 时间，恢复耗时为恢复完成减故障发生，损失窗口为故障发生减已验证截止。最近 30 次可评估演练中，同时满足两项目标才算达标，失败计入分母，未提供时间的成功记录不计。异地全量演练还会逐表比较导入前后的行摘要，沿用 V105 成本字段兼容规则。
 
+### 主机可用性与缺测
+
+独立部署选项，默认不安装。适用于使用默认容器名称、独立 Worker 和本地 HTTP 80 端口的 Linux 主机。经授权后将 `scripts/host-observation.py` 和 `scripts/disk-notify.py` 放到 `/opt/repoguard/scripts/`，脚本和 `.deploy-state` 目录须由 root 控制。将 `config/systemd/repoguard-host-observation.{service,timer}` 安装到系统单元目录，执行 `systemctl daemon-reload`、`systemctl enable --now repoguard-host-observation.timer`。停用使用 `systemctl disable --now repoguard-host-observation.timer`。
+
+每五分钟检查 API、Worker、MySQL、RabbitMQ 的 Docker 健康状态，记录 CPU、内存、部署盘和本机 Caddy 的 `/healthz` 响应耗时。后者仅覆盖本机入口，公网端点仍由 GitHub Production Availability 独立探测。运行 `python3 -I -B /opt/repoguard/scripts/host-observation.py status` 查看当天覆盖率。保留最近 576 个时段，按北京时间在下一次采样时将前一天的统计写入 `.deploy-state/host-observation-yesterday.json`。每天应有 288 轮，未执行的时段记为缺测，不推断服务故障。容器状态不可读归为 unknown。
+
+同项连续三轮异常时告警，恢复后清除。间断会重置连续次数。最近样本已达 15 分钟或不可读时报告采样异常。外部通知默认关闭，需在已有授权和已配置通知通道的前提下，为独立的 `repoguard-disk-notify.service` 设置 `REPOGUARD_HOST_ALERTS=true` 并运行其定时器。相同告警每小时最多提醒一次。主机彻底停机时本机无法发送告警。
+
+在管理台“消息队列健康状态”展开“主机监控日报”，可导入上述日报或 `status` 输出的 JSON 快照。只解析本地文件，快照反映导出时状态。
+
+### 队列停滞排查
+
+API 每分钟使用 RabbitMQ 被动声明读取审查队列的消费者数、就绪消息和死信数，独立查询最早的 QUEUED 任务创建时间。旧任务重新入队仍保留原创建时间。采集异常时缺失的指标不填零。
+
+Loki 规则分别检查消费者连续两分钟为零、最老任务超过五分钟、Worker 有心跳且持续积压而无完成记录、五分钟内至少五次事务重试或恢复重排、死信净增长和观测缺失。规则文件和发布校验摘要必须同步更新。告警只提供排查线索，不自动重排任务或重启服务。
+
 ### 审查预算与并发
 
 `REPOGUARD_LLM_VERIFICATION_MAX_CANDIDATES` 由一次审查的全部分片共享，默认 4。分片初审按完成顺序补位。初审结束后，待复核问题按评分后的严重程度从高到低依次复核。同级按原分片及问题顺序处理，最终报告保留输入顺序。调用失败仍占用名额，超限或剩余时间不足时保留观察结果。慢分片可能压缩复核时间。复核名额不限制初审调用数或单次调用费用。
 
 增量初审默认关闭。每个 Worker 最多在内存中保存 128 个分片的初审候选（可包含代码证据），写入 10 分钟后过期。进程重启或请求分配到其他 Worker 时可能没有命中。
+
+`incremental_lookup` 区分未命中、同提交和绕过，`incremental_publish` 标出候选不完整、用量未知、输出不安全或许可撤销。容量和过期淘汰记录在 `incremental_eviction`。并发相同键的初审记录 `incremental_concurrent_load`，各自执行授权与预算检查。仪表盘的复用估算不合并供应商折扣。V111 添加任务、租户、月份及状态索引。查询先选最多 2,001 个符合条件的任务，再按任务汇总调用，首 2,000 个用于展示，额外一行用于提示截断。升级前需完成 V111 的备份恢复验证。
+
+**可选灰度保护** 默认不启用。外部评估程序需每五分钟内原子更新一次授权的同范围聚合报告。示例仅用于离线检查，时间戳须替换为观测时的 Unix 秒。费用为同币种微单位的总额。
+
+```json
+{
+  "observedAt": 0,
+  "tenantViolations": 0,
+  "newConfirmedHighRiskMisses": 0,
+  "full": {"cohort":"sample-v1","model":"offline","currency":"CNY","samples":30,"parsed":30,"fallback":0,"p95Ms":100,"costMicros":3000},
+  "incremental": {"cohort":"sample-v1","model":"offline","currency":"CNY","samples":30,"parsed":30,"fallback":0,"p95Ms":100,"costMicros":2000}
+}
+```
+
+运行 `python3 -I -B scripts/incremental-guard.py REPORT.json` 只输出判定。任何租户越界或新增已确认高危漏报立即触发。两组各满 30 个样本后，解析率下降或兜底率上升超过 5 个百分点、P95 上升超过 30%、平均费用上升超过 20% 均触发。报告无效、缺失或过期也触发。
+
+仅在独立授权后安装 `config/systemd/repoguard-incremental-guard.{service,timer}`。约定 root 控制的 `/run/repoguard` 包含 `incremental-report.json` 与 `incremental.permit`。Worker 须配置下文许可路径并只读挂载所在目录。每分钟检查一次，触发时将许可改名为 `incremental.blocked`，后续初审回到全量。人工核实后才可恢复许可，程序不会自动重新开放。守护进程停机期间无法撤销许可，未接入可信报告前保持灰度关闭。
 
 Worker 启动参数示例仅供隔离验证，所有 Worker 应使用相同配置。
 
@@ -548,6 +582,8 @@ $env:REPOGUARD_LOG_PATH = "../logs/backend"
 5. 任一凭据、镜像或健康检查缺失时立即停止，保持 fail-closed。
 
 构建成功后保存签名的源发布清单，绑定 Git SHA、Release Images 的 run/attempt、源镜像 digest、平台镜像 ID、扫描/SBOM 结果和 schema 要求。普通手动发布优先复用同一 SHA 的已验证构建；`release_run_id` 可明确指定源构建。复用前校验 GitHub artifact attestations 的仓库、工作流、Git SHA、ref 和运行身份。
+
+受信分支及版本标签的源发布在隔离环境中按签名清单的后端摘要验证增量策略、API、Worker、MySQL、RabbitMQ 和消费者启停。验证通过后才可进入手动生产审核，部署前重新验签并比对清单的 SHA-256。已批准的历史回退沿用原有目标清单校验，避免要求旧镜像支持新探针。Repository Governance 的 `released_image_probe` 复测最近一次成功的 main 推送发布。
 
 推广到 ACR 后重新读取目标 digest 并核对平台镜像 ID；源、目标 manifest digest 可以不同。受保护的生产环境批准后保存签名的目标清单。手动回滚需同时指定 `deploy_existing_tag` 和该版本成功部署的 `release_run_id`，按清单中的目标 digest 拉取；标签被改写不会改变选定镜像。缺少可信清单、过期制品或未成功的源运行会拒绝部署。GitHub 清单制品保留90天，长期留存应保存签名清单及其验证材料。
 
