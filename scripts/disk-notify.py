@@ -226,6 +226,40 @@ def notify_backup(root, config, apply):
     return True
 
 
+def notify_host(root, config, apply):
+    directory = root / '.deploy-state'
+    path = directory / 'host-alert-state.json'
+    previous = read_json(path, True) if path.exists() else {}
+    now = int(time.time())
+    try:
+        data = read_json(directory / 'host-observation.json', True)
+        alarms = data['alarms']
+        names = {'backend', 'backend-worker', 'mysql', 'rabbitmq', 'edge'}
+        allowed = names | {'unknown_' + key for key in names}
+        if not isinstance(alarms, list) or not set(alarms) <= allowed:
+            raise ValueError('invalid_alarms')
+        if not 0 <= now - data['sampled'] < 900:
+            raise ValueError('stale_sample')
+        reasons = set(alarms)
+        for key in previous.get('reasons', []):
+            if key in names and data['rows'][-1][key] is not True:
+                reasons.add(key)
+    except (OSError, ValueError, TypeError, RuntimeError, KeyError, IndexError):
+        reasons = {'telemetry_missing'} | set(previous.get('reasons', []))
+    reasons = sorted(reasons)
+    if reasons == previous.get('reasons', []) and (not reasons or now - previous['sent'] < 3600):
+        return False
+    if apply:
+        title = 'RepoGuard 主机告警' if reasons else 'RepoGuard 主机恢复'
+        payload = {'msgtype': 'markdown', 'markdown': {'title': title,
+                   'text': '### ' + title + '\n' + (', '.join(reasons) or '已恢复')}}
+        result = request_json(signed_url(config, now), payload)
+        if type(result.get('errcode')) is not int or result['errcode'] != 0:
+            raise RuntimeError('host_delivery_rejected')
+        write_json(path, {'reasons': reasons, 'sent': now})
+    return True
+
+
 def notify(root, apply=False, test=False):
     config = settings(root)
     if not config["enabled"]:
@@ -236,7 +270,15 @@ def notify(root, apply=False, test=False):
         # An unavailable backup channel must not suppress the existing disk alert.
         notify_disk(root, config, apply, test, False)
         raise
-    return notify_disk(root, config, apply, test, backup)
+    try:
+        host = not test and os.getenv('REPOGUARD_HOST_ALERTS') == 'true' and notify_host(root, config, apply)
+    except Exception:
+        notify_disk(root, config, apply, test, backup)
+        raise
+    result = notify_disk(root, config, apply, test, backup)
+    if host:
+        result['host'] = 'sent' if apply else 'planned'
+    return result
 
 
 def notify_disk(root, config, apply, test, backup):
