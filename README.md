@@ -303,6 +303,10 @@ Loki 规则分别检查消费者连续两分钟为零、最老任务超过五分
 
 **可选灰度保护** 默认不启用。外部评估程序需每五分钟内原子更新一次授权的同范围聚合报告。示例仅用于离线检查，时间戳须替换为观测时的 Unix 秒。费用为同币种微单位的总额。
 
+有脱敏逐例数据时，运行 `python3 -I -B scripts/incremental-guard.py pairs.json --aggregate-to report.json` 自动生成保护脚本可读取的报告。每个文件只含同一租户、仓库、模型、币种和样本范围，使用独立的输出文件。顶层字段为 `tenant`、`repository`、`model`、`currency`、`cohort`、`observedAt`、`tenantViolations`、`newConfirmedHighRiskMisses` 和两个数组 `full`、`incremental`。每行重复前五个范围字段，另含唯一的脱敏 `caseId`、布尔值 `parsed` 和 `fallback`、正整数 `latencyMs`、非负整数 `costMicros`。两组按样本标识配对，顺序可不同。上限为 8 MiB、每组一万条。
+
+输出包含两组解析率、兜底率、最近秩 P95、平均费用、总费用差和判定，不保存逐例标识。仅 `manualReviewCandidate=true` 时可进入人工扩量评估。输入不匹配或过期时保留旧文件且不刷新时间，判定触发保护时仍写入报告并返回退出码 2。聚合模式与 `--enforce` 互斥，不修改许可。样本时效和风险标注须由可信来源提供，离线回放不得用作生产证据。
+
 ```json
 {
   "observedAt": 0,
