@@ -36,6 +36,36 @@ class RabbitRuntimeHealthProbeTest {
         return RabbitRuntimeHealthProbe.forTesting(template, properties, executor, async);
     }
 
+    @Test
+    void readsBothQueuesPassivelyAndKeepsReadyDistinctFromConsumers() throws Exception {
+        var channel = mock(com.rabbitmq.client.Channel.class);
+        var main = mock(com.rabbitmq.client.AMQP.Queue.DeclareOk.class);
+        var dead = mock(com.rabbitmq.client.AMQP.Queue.DeclareOk.class);
+        when(channel.queueDeclarePassive(properties.getQueue())).thenReturn(main);
+        when(channel.queueDeclarePassive(properties.getDeadLetterQueue())).thenReturn(dead);
+        when(main.getMessageCount()).thenReturn(11);
+        when(dead.getMessageCount()).thenReturn(2);
+        when(template.execute(any())).thenAnswer(invocation ->
+            invocation.getArgument(0, org.springframework.amqp.rabbit.core.ChannelCallback.class).doInRabbit(channel));
+        assertThat(probe(Runnable::run).queues()).isEqualTo(new RabbitRuntimeHealthProbe.QueueSample(0, 11, 2));
+        org.mockito.Mockito.verify(channel).queueDeclarePassive(properties.getQueue());
+        org.mockito.Mockito.verify(channel).queueDeclarePassive(properties.getDeadLetterQueue());
+        org.mockito.Mockito.verifyNoMoreInteractions(channel);
+    }
+
+    @Test
+    void slowBrokerDoesNotQueueRepeatedReadsOrSuppressIndependentStoreProbe() {
+        var submitted = new AtomicInteger();
+        var jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        var sampler = new RabbitRuntimeHealthProbe.QueueSampler(probe(task -> submitted.incrementAndGet()), jdbc);
+        sampler.sample();
+        sampler.sample();
+        assertThat(submitted.get()).isOne();
+        org.mockito.Mockito.verify(jdbc, org.mockito.Mockito.times(2)).query(
+            any(org.springframework.jdbc.core.PreparedStatementCreator.class),
+            org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.ResultSetExtractor<java.time.LocalDateTime>>any());
+    }
+
     private ThreadPoolExecutor pool() {
         return new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(4));
     }

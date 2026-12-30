@@ -36,16 +36,20 @@ public final class LlmUsageMetricsCollector {
     private final RuntimeRoleContract runtime;
     private final boolean accountingEnabled;
     private final Clock clock;
+    public interface QueueSampler { void sample(); }
+    private final QueueSampler queues;
     private volatile Map<String, PendingSample> snapshot;
     private volatile long lastSuccess;
 
     @Autowired
     public LlmUsageMetricsCollector(JdbcTemplate jdbc, MeterRegistry registry, RuntimeRoleContract runtime,
-        @Value("${repoguard.observability.llm-usage-metrics-enabled:true}") boolean accountingEnabled) {
-        this(jdbc, registry, runtime, accountingEnabled, Clock.systemUTC());
+        @Value("${repoguard.observability.llm-usage-metrics-enabled:true}") boolean accountingEnabled,
+        java.util.Optional<QueueSampler> sampler) {
+        this(jdbc, registry, runtime, accountingEnabled, Clock.systemUTC(), sampler.orElse(null));
     }
     LlmUsageMetricsCollector(JdbcTemplate jdbc, MeterRegistry registry, RuntimeRoleContract runtime,
-        boolean accountingEnabled, Clock clock) {
+        boolean accountingEnabled, Clock clock, QueueSampler queues) {
+        this.queues = queues;
         this.jdbc = jdbc; this.registry = registry; this.runtime = runtime;
         this.accountingEnabled = accountingEnabled; this.clock = clock;
         for (String status : List.of("RESERVED", "UNKNOWN", "LEGACY")) {
@@ -86,6 +90,7 @@ public final class LlmUsageMetricsCollector {
     @Scheduled(fixedDelay = 60000, initialDelay = 10000)
     public void sample() {
         collect(); emit("heartbeat", "all", 1);
+        if (runtime.apiEnabled() && queues != null) queues.sample();
         if (runtime.apiEnabled()) {
             emit("accounting_enabled", "all", accountingEnabled ? 1 : 0);
             for (String status : List.of("RESERVED", "UNKNOWN", "LEGACY")) {

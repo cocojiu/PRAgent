@@ -55,6 +55,12 @@ def loki_rules():
         "RepoGuardApiHeartbeatMissing", "RepoGuardWorkerHeartbeatMissing",
         "RepoGuardUsageSnapshotStale", "RepoGuardUncertainUsageAged",
         "RepoGuardBudgetAdmissionDenied", "RepoGuardQueueWaitHigh",
+        "RepoGuardReviewNoConsumers",
+        "RepoGuardReviewOldestQueued",
+        "RepoGuardReviewStalled",
+        "RepoGuardReviewRetryBurst",
+        "RepoGuardReviewDeadLetters",
+        "RepoGuardReviewEvidenceMissing",
     }
     with urlopen("http://127.0.0.1:3100/prometheus/api/v1/rules", timeout=10) as response:
         data = json.load(response)
