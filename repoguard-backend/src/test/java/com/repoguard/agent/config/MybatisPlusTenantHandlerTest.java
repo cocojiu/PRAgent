@@ -27,7 +27,8 @@ class MybatisPlusTenantHandlerTest {
         assertThatThrownBy(() -> interceptor.parserSingle(sql, null)).isInstanceOf(IllegalStateException.class);
         try (var _ = TenantContext.withTenant(37L)) {
             assertThat(interceptor.parserSingle(sql, null)).contains("t.tenant_id = 37", "u.tenant_id = 37",
-                "c.tenant_id = t.tenant_id", "LIMIT 2001");
+                "c.tenant_id = t.tenant_id", "LIMIT 2001", "r.tenant_id = 37", "e.tenant_id = r.tenant_id")
+                .containsSubsequence("EXISTS", "LIMIT 2001", "LEFT JOIN llm_usage_call u", "GROUP BY t.id");
         }
     }
 

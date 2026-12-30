@@ -113,6 +113,23 @@ class ReviewQueryOptimizationMysqlIntegrationTest {
                 assertThat(row.reuse()).isEqualTo("reuseV1=1,1,0,0,120,0.002000");
             });
             assertThat(mapper.selectReviewUsage(start, start.plusDays(1), start)).isEmpty();
+            jdbc.update("update review_task set llm_status='FAILED' where id=?", task);
+            assertThat(mapper.selectReviewUsage(start, start.plusMonths(1), start)).hasSize(1);
+            var statement = session.getConfiguration().getMappedStatement(
+                com.repoguard.agent.mapper.DashboardMapper.class.getName() + ".selectReviewUsage");
+            var sql = statement.getBoundSql(java.util.Map.of("start", start, "end", start.plusMonths(1),
+                "month", start)).getSql();
+            String plan = jdbc.queryForObject("explain analyze " + sql, String.class,
+                start, start.plusMonths(1), start, start);
+            assertThat(plan).containsIgnoringCase("limit: 2001").contains("actual time");
+            jdbc.update("delete from llm_usage_call where tenant_id=?", tenant);
+            assertThat(mapper.selectReviewUsage(start, start.plusMonths(1), start)).isEmpty();
+            jdbc.update("update review_task set llm_status='COMPLETED' where id=?", task);
+            assertThat(mapper.selectReviewUsage(start, start.plusMonths(1), start)).singleElement().satisfies(row -> {
+                assertThat(row.calls()).isNull();
+                assertThat(row.uncertain()).isNull();
+                assertThat(row.cost()).isNull();
+            });
         }
     }
 

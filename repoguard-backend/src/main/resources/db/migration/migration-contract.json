@@ -7,7 +7,7 @@
     "externalDatabaseSupported": true,
     "publishedMigrationPolicy": "IMMUTABLE",
     "newInstallationStrategy": "VALIDATED_SCHEMA_SNAPSHOT_THEN_BASELINE",
-    "candidateVersion": 110,
+    "candidateVersion": 111,
     "requiredEvidence": [
       "empty database migration to the candidate version",
       "schema structure diff against the supported production shape",
@@ -16,9 +16,9 @@
     ],
     "decisionEvidence": [
       "application-prod.yml requires an externally supplied datasource",
-      "FlywayMigrationUpgradePathIntegrationTest verifies the supported incremental upgrade path through V110"
+      "FlywayMigrationUpgradePathIntegrationTest verifies the supported incremental upgrade path through V111"
     ],
-    "reconsiderWhen": "A V110 schema snapshot and all required rehearsal evidence are versioned together.",
+    "reconsiderWhen": "A V111 schema snapshot and all required rehearsal evidence are versioned together.",
     "rollbackStrategy": "restore a validated backup and apply a forward fix; never rewrite or delete a published migration"
   },
   "defaults": {
@@ -489,6 +489,19 @@
       "compatibilityNote": "older writers omit nullable worker_revision; retained attempts remain unknown",
       "interruptedRecovery": "inspect column and Flyway history before forward repair",
       "rollbackStrategy": "retain nullable column when rolling back the application"
+    },
+    {
+      "version": 111,
+      "file": "V111__usage_task_lookup.sql",
+      "phase": "EXPAND",
+      "estimatedRows": "all llm_usage_call rows for one additive task lookup index",
+      "lockType": "brief metadata locks plus online secondary index build with INPLACE and LOCK=NONE",
+      "maxDurationSeconds": 300,
+      "maxDiskMegabytes": 256,
+      "nMinusOneCompatible": true,
+      "compatibilityNote": "monthly budget index and existing writes remain compatible",
+      "interruptedRecovery": "inspect index definition and Flyway history before reviewed forward repair",
+      "rollbackStrategy": "retain index and use previously validated schema override for the earlier application"
     }
   ]
 }

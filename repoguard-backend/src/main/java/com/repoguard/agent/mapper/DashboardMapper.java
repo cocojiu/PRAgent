@@ -22,19 +22,26 @@ public interface DashboardMapper {
     @Select("""
         select date_format(t.created_at, '%Y-%m-%d') as dayKey, t.repository_label as repository,
                t.pr_number as prNumber, t.llm_model_label as model, t.duration_seconds as seconds,
-               substring_index(t.llm_prompt_summary, ';', 1) as reuse, c.calls, c.uncertain, c.cost
-          from review_task t
-          left join (
-              select u.tenant_id, u.task_id, count(*) as calls,
-                     sum(case when u.status <> 'SETTLED' or u.accounted_cost is null then 1 else 0 end) as uncertain,
-                     sum(case when u.status = 'SETTLED' then u.accounted_cost end) as cost
-                from llm_usage_call u
-               where u.usage_month >= #{month} and u.task_id is not null and u.status <> 'LEGACY'
-               group by u.tenant_id, u.task_id
-          ) c on c.tenant_id = t.tenant_id and c.task_id = t.id
-         where t.created_at >= #{start} and t.created_at < #{end} and t.finished_at is not null
-           and (c.calls is not null or t.llm_status_norm = 'completed')
-         order by t.created_at desc, t.id desc limit 2001
+               substring_index(t.llm_prompt_summary, ';', 1) as reuse, nullif(count(u.task_id), 0) as calls,
+               sum(case when u.task_id is null then null
+                        when u.status <> 'SETTLED' or u.accounted_cost is null then 1 else 0 end) as uncertain,
+               sum(case when u.status = 'SETTLED' then u.accounted_cost end) as cost
+          from (
+              select r.id, r.tenant_id
+                from review_task r
+               where r.created_at >= #{start} and r.created_at < #{end} and r.finished_at is not null
+                 and (r.llm_status_norm = 'completed' or exists (
+                     select 1 from llm_usage_call e
+                      where e.task_id = r.id and e.tenant_id = r.tenant_id
+                        and e.usage_month >= #{month} and e.status <> 'LEGACY'
+                 ))
+               order by r.created_at desc, r.id desc limit 2001
+          ) c
+          join review_task t on c.tenant_id = t.tenant_id and c.id = t.id
+          left join llm_usage_call u on u.task_id = t.id and u.tenant_id = t.tenant_id
+               and u.usage_month >= #{month} and u.status <> 'LEGACY'
+         group by t.id
+         order by t.created_at desc, t.id desc
         """)
     List<ReviewUsage> selectReviewUsage(@Param("start") LocalDate start, @Param("end") LocalDate end,
         @Param("month") LocalDate month);
