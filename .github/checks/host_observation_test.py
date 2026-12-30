@@ -33,6 +33,32 @@ def sample(**changes):
 
 
 class ObservationTest(unittest.TestCase):
+    def test_rolling_windows_cross_midnight_and_preserve_missing_slots(self):
+        end = int(host.datetime(2026, 12, 31, tzinfo=host.ZONE).timestamp())
+        state = {}
+        for i in range(-288, 2):
+            if i != -1:
+                state = host.advance(state, end + 300 * i,
+                                     sample(edgeMs=900 if i in (-288, 1) else 10, mysql=None if i == 0 else True))
+        data = host.rolling(state, end)
+        for size, window in zip((12, 72, 288), data['windows'], strict=True):
+            self.assertEqual((end // 300 - size + 1, size, size - 1, 1, 10),
+                             tuple(window[k] for k in ('startSlot', 'expected', 'sampled', 'missing', 'edgeP95Ms')))
+            self.assertEqual(dict(ok=size - 2, unknown=1, failed=0), window['checks']['mysql'])
+        self.assertIsNone(data['resources'][-2])
+        self.assertEqual([20, 1000, 7000], data['resources'][-1])
+        self.assertIsNone(data['diskDays'])
+
+    def test_disk_forecast_requires_complete_declining_series(self):
+        for step, expected in ((0, None), (-1, None), (1, 10)):
+            state = {}
+            for i in range(288):
+                state = host.advance(state, START + i * 300, sample(diskFreeMiB=2880 + (287 - i) * step))
+            data = host.rolling(state, START + 287 * 300)
+            self.assertEqual(expected, data['diskDays'])
+            self.assertEqual(288, len(data['resources']))
+            self.assertLess(len(host.json.dumps(data)), 60000)
+
     def test_streak_does_not_bridge_a_gap_or_repeat_slot(self):
         state = {}
         for i in (0, 0, 1, 3, 4):

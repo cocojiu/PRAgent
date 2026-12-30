@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+from statistics import median
 import subprocess
 import tempfile
 import time
@@ -79,11 +80,15 @@ def advance(state, now, sample):
 def report(state, day, now):
     start = int(datetime.strptime(day, '%Y-%m-%d').replace(tzinfo=ZONE).timestamp()) // INTERVAL
     end = min(start + 288, now // INTERVAL + 1)
+    return dict(date=day, **summarize(state, start, end))
+
+
+def summarize(state, start, end):
     if not 0 < end - start <= 288:
         raise ValueError('invalid_report_window')
     rows = [r for r in state['rows'] if start <= r['slot'] < end]
     latency = sorted(r['edgeMs'] for r in rows)
-    return dict(date=day, expected=end - start, sampled=len(rows), missing=end - start - len(rows),
+    return dict(expected=end - start, sampled=len(rows), missing=end - start - len(rows),
                 checks={key: dict(ok=sum(r[key] is True for r in rows),
                                   failed=sum(r[key] is False for r in rows),
                                   unknown=sum(r[key] is None for r in rows)) for key in CHECKS},
@@ -91,6 +96,26 @@ def report(state, day, now):
                 minRamFreeMiB=min((r['ramFreeMiB'] for r in rows), default=None),
                 minDiskFreeMiB=min((r['diskFreeMiB'] for r in rows), default=None),
                 edgeP95Ms=latency[math.ceil(.95 * len(latency)) - 1] if latency else None)
+
+
+def rolling(state, now):
+    end = now // INTERVAL + 1
+    windows = []
+    for hours in (1, 6, 24):
+        start = end - hours * 12
+        windows.append(dict(hours=hours, startSlot=start, **summarize(state, start, end)))
+    rows = {r['slot']: r for r in state['rows']}
+    points = []
+    for slot in range(end - 288, end):
+        row = rows.get(slot)
+        points.append([row['cpuPercent'], row['ramFreeMiB'], row['diskFreeMiB']] if row else None)
+    days = None
+    if None not in points:
+        # Hourly medians suppress short-lived backup spikes. Their centers are 23 hours apart.
+        used = median(p[2] for p in points[:12]) - median(p[2] for p in points[-12:])
+        if used > 0:
+            days = round(points[-1][2] * 23 / (used * 24), 1)
+    return dict(windows=windows, resources=points, diskDays=days)
 
 
 def publish(path, data):
@@ -141,7 +166,11 @@ def main():
         if args.mode == 'sample':
             publish(directory / 'host-observation-yesterday.json', report(state, str(today - timedelta(days=1)), now))
         stale = not 0 <= now - state['sampled'] < 3 * INTERVAL
-        print(json.dumps(dict(stale=stale, alarms=state['alarms'], today=current, latest=state['rows'][-1])))
+        result = dict(stale=stale, alarms=state['alarms'], today=current, latest=state['rows'][-1])
+        if not writing:
+            result.update(rolling(state, now))
+            result['yesterday'] = report(state, str(today - timedelta(days=1)), now)
+        print(json.dumps(result, separators=(',', ':')))
         return 2 if stale or state['alarms'] else 0
 
 
