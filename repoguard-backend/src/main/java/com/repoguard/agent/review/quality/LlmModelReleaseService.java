@@ -7,7 +7,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.repoguard.agent.common.BusinessException;
 import com.repoguard.agent.common.ErrorCode;
-import com.repoguard.agent.dto.LlmModelBudgetDto;
 import com.repoguard.agent.dto.LlmModelReleaseCenterDto;
 import com.repoguard.agent.dto.LlmModelReleaseDto;
 import com.repoguard.agent.dto.LlmModelReleaseDto.LlmModelReleaseAuditDto;
@@ -21,6 +20,7 @@ import com.repoguard.agent.dto.LlmModelRollbackRequest;
 import com.repoguard.agent.dto.LlmQualityByModelDto;
 import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.review.ReviewPolicySettings;
+import com.repoguard.agent.review.PullRequestDiff;
 import com.repoguard.agent.tenancy.TenantProperties;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,14 +49,13 @@ public class LlmModelReleaseService {
     private final LlmModelReleaseAuditService auditService;
     private final LlmEvaluationReportLifecycleService lifecycleService;
 
-    /** Compatibility constructor used by lightweight unit tests and legacy callers. */
-    public LlmModelReleaseService(JdbcTemplate jdbcTemplate, LlmQualityComparisonProvider qualityComparisonProvider,
-        LlmModelReleaseRepository releaseRepository, ObjectMapper objectMapper) {
-        this(jdbcTemplate, qualityComparisonProvider, releaseRepository, objectMapper,
-            new LlmEvaluationReportLifecycleService(jdbcTemplate, releaseRepository), new TenantProperties());
+    private String economyRelease = "";
+
+    @Value("${repoguard.review.economy-release:}")
+    void configureEconomyRelease(String key) {
+        economyRelease = key.trim();
     }
 
-    @Autowired
     public LlmModelReleaseService(JdbcTemplate jdbcTemplate, LlmQualityComparisonProvider qualityComparisonProvider,
         LlmModelReleaseRepository releaseRepository, ObjectMapper objectMapper,
         LlmEvaluationReportLifecycleService lifecycleService, TenantProperties tenancy) {
@@ -79,7 +78,7 @@ public class LlmModelReleaseService {
         var quality = qualityComparisonProvider.getLlmQuality(days);
         List<LlmQualityByModelDto> comparisons = quality == null ? List.of() : quality.byModel();
         var budget = runtimeSupport.monthlyBudget(tenantId);
-        return new LlmModelReleaseCenterDto(text(configured.get("llm_provider")), text(configured.get("model_name")), active, canary, releases, comparisons == null ? List.of() : List.copyOf(comparisons), budget, recommendedAction(active, canary, budget));
+        return new LlmModelReleaseCenterDto(text(configured.get("llm_provider")), text(configured.get("model_name")), active, canary, releases, comparisons == null ? List.of() : List.copyOf(comparisons), budget, recommendedAction(active, canary, budget.exhausted()));
     }
 
     @Transactional
@@ -251,8 +250,13 @@ public class LlmModelReleaseService {
     /** Applies budget protection and persisted canary assignment to one review task. */
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public ReviewPolicySettings route(ReviewPolicySettings settings, ReviewTask task) {
+        return route(settings, task, null);
+    }
+
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public ReviewPolicySettings route(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff) {
         if (settings == null || task == null || !settings.enabled()) return settings;
-        return runtimeSupport.route(tenancy.currentTenantId(), settings, task);
+        return runtimeSupport.route(tenancy.currentTenantId(), settings, task, diff, economyRelease);
     }
 
     private LlmModelReleaseDto save(
@@ -411,7 +415,7 @@ public class LlmModelReleaseService {
         return left != null && right != null && left.trim().equalsIgnoreCase(right.trim());
     }
 
-    private String recommendedAction(LlmModelReleaseDto active, LlmModelReleaseDto canary, LlmModelBudgetDto budget) { if (budget.exhausted()) return "BUDGET_EXHAUSTED_ROLLBACK_OR_INCREASE_LIMIT"; if (canary != null) return "OBSERVE_CANARY_QUALITY_AND_COST_BEFORE_FULL_PROMOTION"; return active == null ? "REGISTER_SHADOW_DATASET_EVALUATION" : "RUN_SHADOW_EVALUATION_FOR_NEXT_VERSION"; }
+    private String recommendedAction(LlmModelReleaseDto active, LlmModelReleaseDto canary, boolean exhausted) { if (exhausted) return "BUDGET_EXHAUSTED_ROLLBACK_OR_INCREASE_LIMIT"; if (canary != null) return "OBSERVE_CANARY_QUALITY_AND_COST_BEFORE_FULL_PROMOTION"; return active == null ? "REGISTER_SHADOW_DATASET_EVALUATION" : "RUN_SHADOW_EVALUATION_FOR_NEXT_VERSION"; }
     private int normalizeTrendDays(Integer value) { return value == null ? 30 : Math.max(7, Math.min(90, value)); }
     private String requireText(String value, String field) { if (value == null || value.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, field + " 不能为空"); return value.trim(); }
     private String normalizeOperator(String value) { return truncate(value == null || value.isBlank() ? "system" : value.trim(), 128); }

@@ -8,6 +8,7 @@ import com.repoguard.agent.dto.LlmModelBudgetDto;
 import com.repoguard.agent.dto.LlmModelReleaseDto;
 import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.review.ReviewPolicySettings;
+import com.repoguard.agent.review.PullRequestDiff;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -82,29 +83,46 @@ final class LlmModelReleaseRuntimeSupport {
         }
     }
 
-    ReviewPolicySettings route(long tenantId, ReviewPolicySettings settings, ReviewTask task) {
-        if (monthlyBudget(tenantId).exhausted()) return disableLlm(settings);
-        LlmModelReleaseDto assigned = null;
-        if (task.getLlmReleaseKey() != null && !task.getLlmReleaseKey().isBlank()) {
-            assigned = assignedRelease(task, releaseRepository.findByReleaseKey(tenantId, task.getLlmReleaseKey()));
+    ReviewPolicySettings route(long tenantId, ReviewPolicySettings settings, ReviewTask task,
+        PullRequestDiff diff, String economyRelease) {
+        if (monthlyBudget(tenantId).exhausted()) return settings.withoutLlm();
+        String key = task.getLlmReleaseKey();
+        if (key != null && !key.isBlank()) {
+            var assigned = releaseRepository.findByReleaseKey(tenantId, key);
+            if (assigned == null || !key.equals(assigned.releaseKey())) {
+                assigned = releaseRepository.findAll(tenantId).stream()
+                    .filter(r -> key.equals(r.releaseKey())).findFirst().orElse(null);
+            }
+            return assigned == null || assigned.safetyRevoked() ? settings.withoutLlm() : routedSettings(settings, assigned);
         }
-        List<LlmModelReleaseDto> releases = null;
-        if (assigned == null) {
-            releases = releaseRepository.findAll(tenantId);
-            assigned = assignedRelease(task, releases);
-        }
-        if (assigned != null) return assigned.safetyRevoked() ? disableLlm(settings) : routedSettings(settings, assigned);
-        if (task.getLlmReleaseKey() != null && !task.getLlmReleaseKey().isBlank()) return disableLlm(settings);
-
         reconcileCanaries(tenantId);
-        releases = releaseRepository.findAll(tenantId);
-        LlmModelReleaseDto canary = firstState(releases, "CANARY");
-        if (canary != null && inCanaryTraffic(task, canary)) {
+        var releases = releaseRepository.findAll(tenantId);
+        var canary = firstState(releases, "CANARY");
+        var active = firstState(releases, "ACTIVE");
+        boolean economy = canary != null && !economyRelease.isBlank() && economyRelease.equals(canary.releaseKey())
+            && canary.provider().equalsIgnoreCase(settings.llmProvider());
+        if (economy && smallChange(diff, ".md")) return settings.withoutLlm();
+        if (canary != null && inCanaryTraffic(task, canary) && (!economy || cheaperStyle(diff, canary, active))) {
             return assignAndRoute(tenantId, task, settings, canary);
         }
-        LlmModelReleaseDto active = firstState(releases, "ACTIVE");
         if (active != null) return assignAndRoute(tenantId, task, settings, active);
-        return releases.stream().anyMatch(LlmModelReleaseDto::safetyRevoked) ? disableLlm(settings) : settings;
+        return releases.stream().anyMatch(LlmModelReleaseDto::safetyRevoked) ? settings.withoutLlm() : settings;
+    }
+
+    private boolean cheaperStyle(PullRequestDiff diff, LlmModelReleaseDto trial, LlmModelReleaseDto active) {
+        return active != null && Boolean.TRUE.equals(trial.qualityGatePassed()) && trial.provider().equals(active.provider())
+            && trial.datasetFingerprint() != null && trial.datasetFingerprint().equals(active.datasetFingerprint())
+            && trial.averageCost() != null && active.averageCost() != null && trial.averageCost().signum() > 0
+            && trial.averageCost().compareTo(active.averageCost()) < 0 && smallChange(diff, ".css");
+    }
+
+    private boolean smallChange(PullRequestDiff diff, String suffix) {
+        if (diff == null || diff.truncated() || diff.files().isEmpty() || diff.files().size() > 3) return false;
+        return diff.files().stream().allMatch(f -> f.filename() != null && f.filename().endsWith(suffix)
+            && !f.filename().toLowerCase(java.util.Locale.ROOT).matches(".*(auth|permission|pay|security|lock|concurr|login).*")
+            && "modified".equals(f.status()) && f.patch() != null && !f.patch().isBlank()
+            && f.additions() != null && f.deletions() != null && f.additions() >= 0 && f.deletions() >= 0
+            && (long) f.additions() + f.deletions() <= 40);
     }
 
     void audit(long tenantId, String action, LlmModelReleaseDto before, LlmModelReleaseDto after,
@@ -132,17 +150,6 @@ final class LlmModelReleaseRuntimeSupport {
         return releases.stream().filter(release -> !release.safetyRevoked() && state.equalsIgnoreCase(release.state())).findFirst().orElse(null);
     }
 
-    private LlmModelReleaseDto assignedRelease(ReviewTask task, LlmModelReleaseDto release) {
-        String key = task.getLlmReleaseKey();
-        return key == null || key.isBlank() || release == null || !key.equals(release.releaseKey()) ? null : release;
-    }
-
-    private LlmModelReleaseDto assignedRelease(ReviewTask task, List<LlmModelReleaseDto> releases) {
-        String key = task.getLlmReleaseKey();
-        if (key == null || key.isBlank() || releases == null) return null;
-        return releases.stream().filter(release -> key.equals(release.releaseKey())).findFirst().orElse(null);
-    }
-
     private ReviewPolicySettings assignAndRoute(long tenantId, ReviewTask task, ReviewPolicySettings settings,
         LlmModelReleaseDto release) {
         task.setLlmReleaseKey(release.releaseKey());
@@ -161,10 +168,6 @@ final class LlmModelReleaseRuntimeSupport {
     private ReviewPolicySettings routedSettings(ReviewPolicySettings settings, LlmModelReleaseDto release) {
         if (settings.llmProvider() == null || !settings.llmProvider().equalsIgnoreCase(release.provider())) return settings;
         return settings.withModel(release.modelName());
-    }
-
-    private ReviewPolicySettings disableLlm(ReviewPolicySettings settings) {
-        return settings.withoutLlm();
     }
 
     private List<String> unsafeRuntimeBlockers(LlmModelReleaseDto release, LlmModelBudgetDto budget) {

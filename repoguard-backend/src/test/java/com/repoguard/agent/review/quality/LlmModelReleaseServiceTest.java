@@ -29,6 +29,8 @@ import com.repoguard.agent.dto.LlmQualityByModelDto;
 import com.repoguard.agent.dto.PageResponse;
 import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.review.ReviewPolicySettings;
+import com.repoguard.agent.review.PullRequestChangedFile;
+import com.repoguard.agent.review.PullRequestDiff;
 import com.repoguard.agent.tenancy.TenantContext;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -46,7 +48,9 @@ class LlmModelReleaseServiceTest {
     private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
     private final LlmQualityComparisonProvider qualityProvider = org.mockito.Mockito.mock(LlmQualityComparisonProvider.class);
     private final LlmModelReleaseRepository repository = org.mockito.Mockito.mock(LlmModelReleaseRepository.class);
-    private final LlmModelReleaseService service = new LlmModelReleaseService(jdbcTemplate, qualityProvider, repository, new JacksonConfig().objectMapper());
+    private final LlmModelReleaseService service = new LlmModelReleaseService(jdbcTemplate, qualityProvider,
+        repository, new JacksonConfig().objectMapper(), new LlmEvaluationReportLifecycleService(jdbcTemplate, repository),
+        new com.repoguard.agent.tenancy.TenantProperties());
     private TenantContext.Scope tenantScope;
 
     @BeforeEach
@@ -323,6 +327,44 @@ class LlmModelReleaseServiceTest {
 
         assertThat(routed.modelName()).isEqualTo("gpt-active");
         assertThat(routed.llmProvider()).isEqualTo("openai");
+    }
+
+    @Test
+    void economyReleaseRequiresComparableEvidenceAndOnlyReceivesSmallStyles() {
+        LlmModelReleaseDto canary = release(12L, "CANARY", 50, "gpt-canary", true);
+        LlmModelReleaseDto active = release(13L, "ACTIVE", 100, "gpt-active", true);
+        when(repository.findAll(42L)).thenReturn(List.of(canary, active));
+        var settings = settings("openai");
+        var css = changed("site.css");
+        assertThat(service.route(settings, task(2L), css).modelName()).isEqualTo("gpt-canary");
+        service.configureEconomyRelease("release-12");
+        assertThat(service.route(settings, task(2L), css).modelName()).isEqualTo("gpt-active");
+        var cheaper = org.mockito.Mockito.spy(canary);
+        org.mockito.Mockito.doReturn(new BigDecimal("0.005")).when(cheaper).averageCost();
+        when(repository.findAll(42L)).thenReturn(List.of(cheaper, active));
+        assertThat(service.route(settings, task(2L), css).modelName()).isEqualTo("gpt-canary");
+        assertThat(service.route(settings, task(1L), css).modelName()).isEqualTo("gpt-active");
+        assertThat(service.route(settings, task(2L), changed("docs/guide.md")).enabled()).isFalse();
+        for (String path : List.of("auth/login.css", "payments.css", "src/App.java", "locks.md")) {
+            assertThat(service.route(settings, task(2L), changed(path)).modelName()).isEqualTo("gpt-active");
+        }
+        assertThat(service.route(settings, task(2L), changed("guide.md", "App.java")).modelName())
+            .isEqualTo("gpt-active");
+        var incomplete = new PullRequestDiff("owner", "repo", 1, null, css.files(),
+            new com.repoguard.agent.review.PullRequestDiffTruncation(
+                List.of(com.repoguard.agent.review.PullRequestDiffTruncation.Reason.MAX_FILES), 1, 1, 40));
+        assertThat(service.route(settings, task(2L), incomplete).modelName()).isEqualTo("gpt-active");
+        var pinned = task(2L);
+        pinned.setLlmReleaseKey(active.releaseKey());
+        assertThat(service.route(settings, pinned, css).modelName()).isEqualTo("gpt-active");
+        org.mockito.Mockito.doReturn("different").when(cheaper).datasetFingerprint();
+        assertThat(service.route(settings, task(2L), css).modelName()).isEqualTo("gpt-active");
+    }
+
+    private PullRequestDiff changed(String... paths) {
+        return new PullRequestDiff("owner", "repo", 1, java.util.Arrays.stream(paths)
+            .map(path -> new PullRequestChangedFile(path, "modified", 1, 0, "@@ -0,0 +1 @@\n+body {}"))
+            .toList());
     }
 
     @Test
