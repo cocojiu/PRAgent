@@ -109,7 +109,7 @@ public class LlmPullRequestReviewer implements PullRequestReviewer, LlmReviewCal
             settings = repositoryPolicyRuntime.applyLlmSettings(task, settings);
         }
         if (modelReleaseService != null) {
-            settings = modelReleaseService.route(settings, task);
+            settings = modelReleaseService.route(settings, task, diff);
         }
         return reviewWithSettings(task, diff, deadline, settings);
     }

@@ -273,7 +273,9 @@ class LlmModelSafetyMysqlIntegrationTest {
 
     private LlmModelReleaseService releaseService(LlmModelReleaseRepository repository) {
         var target = new LlmModelReleaseService(jdbc, org.mockito.Mockito.mock(LlmQualityComparisonProvider.class),
-            repository, new JacksonConfig().objectMapper());
+            repository, new JacksonConfig().objectMapper(),
+            new com.repoguard.agent.review.quality.LlmEvaluationReportLifecycleService(jdbc, repository),
+            new com.repoguard.agent.tenancy.TenantProperties());
         return (LlmModelReleaseService) transactionalProxy(target);
     }
 
