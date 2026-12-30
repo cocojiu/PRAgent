@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 SOURCE_WORKFLOW = '.github/workflows/production-observability-security.yml'
-VERSION = '3.7.8-repoguard.6'
+VERSION = '3.7.8-repoguard.7'
 UPSTREAM = '09e6ce2ff1bdc19763a10265b870c86f51c98655'
 RUNTIME_CONFIG_SHA = 'fd92c23ef93df13499bc10537ee9561c26af0fd68e43899e1203230a13b4f2a4'
 RUNTIME_RULES_SHA = '5583f68f417b20f8d0f5a5e6d7d774ca0f585ea256e7dfbc57ed616108f07e32'
@@ -176,7 +176,7 @@ def fetch_source(args):
                 if kind == 'sbom':
                     bom = statement['predicate']
                     require(bom['bomFormat'] == 'CycloneDX', 'unsupported_sbom')
-                    for name, version in [('stdlib', 'v1.26.11'), ('golang.org/x/net', 'v0.62.0'),
+                    for name, version in [('stdlib', 'v1.26.12'), ('golang.org/x/net', 'v0.64.0'),
                             ('github.com/go-openapi/swag/yamlutils', 'v0.27.1'),
                             ('github.com/klauspost/compress', 'v1.20.2'),
                             ('github.com/go-jose/go-jose/v4', 'v4.1.6')]:
