@@ -182,7 +182,7 @@ def api(path):
     return json.loads(subprocess.check_output(["gh", "api", path], text=True))
 
 
-def fetch(args, match_build_options=True):
+def verified_artifact(args):
     repository = os.environ["GITHUB_REPOSITORY"]
     require(REPOSITORY.fullmatch(repository) and re.fullmatch(r"[1-9][0-9]*", args.run_id), "Invalid artifact source")
     run = api(f"repos/{repository}/actions/runs/{args.run_id}")
@@ -213,6 +213,22 @@ def fetch(args, match_build_options=True):
     require(any(result["verificationResult"]["statement"]["predicate"]["runDetails"]["metadata"]["invocationId"] == invocation for result in verified), "Attestation belongs to a different run")
     if args.tag:
         require(manifest["version"] == args.tag, "Requested rollback tag differs from approved manifest")
+    return path, manifest
+
+
+def latest_probe(args):
+    repository = os.environ["GITHUB_REPOSITORY"]
+    runs = api(f"repos/{repository}/actions/workflows/release-images.yml/runs?branch=main&event=push&status=success&per_page=1")["workflow_runs"]
+    require(runs, "No successful main release")
+    path, manifest = verified_artifact(argparse.Namespace(run_id=str(runs[0]["id"]), kind="source",
+                                                         directory=args.directory, tag=""))
+    require(manifest["source"]["ref"] == "refs/heads/main" and manifest["source"]["event"] == "push",
+            "Expected a release pushed on main")
+    print(str(path))
+
+
+def fetch(args, match_build_options=True):
+    path, manifest = verified_artifact(args)
     if args.kind == "source":
         require(manifest["gitSha"] == os.environ["GITHUB_SHA"], "Reused build does not match current release SHA")
         if match_build_options:
@@ -292,6 +308,9 @@ def deployment_env(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    probe = commands.add_parser("latest-probe")
+    probe.add_argument("--directory", required=True)
+    probe.set_defaults(function=latest_probe)
     source = commands.add_parser("create-source"); source.add_argument("--output", required=True); source.set_defaults(function=create_source)
     download = commands.add_parser("fetch"); download.add_argument("--run-id", required=True); download.add_argument("--kind", choices=("source", "approved"), required=True); download.add_argument("--directory", required=True); download.add_argument("--tag", default=""); download.set_defaults(function=fetch)
     resolver = commands.add_parser("resolve"); resolver.add_argument("--directory", required=True); resolver.set_defaults(function=resolve)

@@ -60,6 +60,13 @@
             <code>{{ item.file || "未定位文件" }}{{ item.line ? `:${item.line}` : "" }}</code>
           </div>
           <strong>{{ item.message }}</strong>
+          <small>
+            {{ findingFeedbackStatusText(item.feedbackStatus) }}
+            <template v-if="comparison.comparable && item.baselineFindingId"> · 上版发现 #{{ item.baselineFindingId }}</template>
+            <template v-if="comparison.comparable && item.status === 'REGRESSED' && item.feedbackStatus === 'false_positive'">
+              · 回归项已标记误报，请复核本次证据与规则版本
+            </template>
+          </small>
           <small v-if="item.reason">{{ reasonText(item.reason) }}</small>
         </div>
       </div>
@@ -73,6 +80,7 @@
             <code>{{ item.file || "未定位文件" }}{{ item.line ? `:${item.line}` : "" }}</code>
           </div>
           <strong>{{ item.message }}</strong>
+          <small>历史反馈 · {{ findingFeedbackStatusText(item.feedbackStatus) }}</small>
         </div>
       </details>
 
@@ -93,6 +101,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { fetchReviewExecutionSummary } from "@/api/reviews";
+import { findingFeedbackStatusText } from "../reviewDetailDisplayMappers";
 import type { ReviewAttemptComparison, ReviewExecutionAttempt } from "@/types";
 
 const props = defineProps<{

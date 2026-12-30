@@ -122,7 +122,7 @@ class LokiReleaseManifestTest {
                 if predicate=='https://cyclonedx.org/bom':
                     if scenario!='missing-patched-dependency':
                         args.output.mkdir();(args.output/'user-asset.txt').write_text('preserve')
-                    components=[dict(name='stdlib',version='v1.26.11'),dict(name='golang.org/x/net',version='v0.62.0')]
+                    components=[dict(name='stdlib',version='v1.26.12'),dict(name='golang.org/x/net',version='v0.64.0')]
                     components.append(dict(name='github.com/go-openapi/swag/yamlutils',version='v0.27.1'))
                     components.append(dict(name='github.com/klauspost/compress',version='v1.20.2'))
                     if scenario!='missing-patched-dependency':

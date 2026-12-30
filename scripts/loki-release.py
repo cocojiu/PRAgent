@@ -13,10 +13,10 @@ import sys
 import tempfile
 
 SOURCE_WORKFLOW = '.github/workflows/production-observability-security.yml'
-VERSION = '3.7.8-repoguard.6'
+VERSION = '3.7.8-repoguard.7'
 UPSTREAM = '09e6ce2ff1bdc19763a10265b870c86f51c98655'
 RUNTIME_CONFIG_SHA = 'fd92c23ef93df13499bc10537ee9561c26af0fd68e43899e1203230a13b4f2a4'
-RUNTIME_RULES_SHA = 'a18d3d0b9276ddab80fa961d14df06eba4a60bd46e5ce106a1f42074aed0b2d5'
+RUNTIME_RULES_SHA = '5583f68f417b20f8d0f5a5e6d7d774ca0f585ea256e7dfbc57ed616108f07e32'
 HOST_DISK_COMPOSE_SHA = '9ffb63842b8c3f0c8a13a94ae9a3fc13985b3116391bc26cb8f3c1539a9282f5'
 BASELINE_IMAGE = 'grafana/loki:3.7.8@sha256:1107dd5274e0ada47e42472b7a7e71f3b2a2fe878878108f3e2f9e51528f0193'
 # Retain the signed .2 release as an explicit legacy baseline. Keep its immutable
@@ -32,7 +32,13 @@ RETAINED_SECURITY_MANIFEST_SHA = 'aec0fd133cd924d94f201486a271f7cb793ada537aef76
 ALLOY_IMAGE = 'grafana/alloy:v1.18.0@sha256:491b0578c04983fd54fe99b587b6fab4404dc46d0dc16677bd6b00cc1140b308'
 RUNTIME_RULES = {'RepoGuardApiHeartbeatMissing', 'RepoGuardWorkerHeartbeatMissing',
     'RepoGuardUsageSnapshotStale', 'RepoGuardUncertainUsageAged',
-    'RepoGuardBudgetAdmissionDenied', 'RepoGuardQueueWaitHigh'}
+    'RepoGuardBudgetAdmissionDenied', 'RepoGuardQueueWaitHigh',
+    'RepoGuardReviewNoConsumers',
+    'RepoGuardReviewOldestQueued',
+    'RepoGuardReviewStalled',
+    'RepoGuardReviewRetryBurst',
+    'RepoGuardReviewDeadLetters',
+    'RepoGuardReviewEvidenceMissing'}
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}\Z')
 SHA = re.compile(r'[a-f0-9]{40}\Z')
 REPOSITORY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z')
@@ -170,7 +176,7 @@ def fetch_source(args):
                 if kind == 'sbom':
                     bom = statement['predicate']
                     require(bom['bomFormat'] == 'CycloneDX', 'unsupported_sbom')
-                    for name, version in [('stdlib', 'v1.26.11'), ('golang.org/x/net', 'v0.62.0'),
+                    for name, version in [('stdlib', 'v1.26.12'), ('golang.org/x/net', 'v0.64.0'),
                             ('github.com/go-openapi/swag/yamlutils', 'v0.27.1'),
                             ('github.com/klauspost/compress', 'v1.20.2'),
                             ('github.com/go-jose/go-jose/v4', 'v4.1.6')]:

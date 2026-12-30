@@ -16,6 +16,10 @@
       <p v-if="result.warning">评估配置或代码版本不同或缺失，差异可能来自模型以外的因素。</p>
       <p v-if="result.regressions.length" role="alert">候选组质量退化，{{ result.regressions.join("，") }}。</p>
       <p>相对第一份报告，Token 变化 {{ result.tokenChange }}，估算费用变化 {{ result.costChange }}。</p>
+      <p v-if="!sameModel">
+        {{ result.eligible ? "低风险任务可将候选模型送交人工复核。" : "低风险任务暂不建议更换模型。" }}
+        高风险任务保留已批准策略和复核流程。样本未按风险分层，不能据此自动切换。
+      </p>
       <table>
         <caption>本地文件中的聚合指标</caption>
         <thead><tr><th scope="col">指标</th><th v-for="(name, i) in result.models" :key="i" scope="col">{{ name }}</th></tr></thead>

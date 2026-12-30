@@ -136,11 +136,16 @@ class ReleaseManifestBuildOptionsTest {
                 m.resolve(argparse.Namespace(directory=temporary/'auto'))
                 assert (temporary/'output').read_text().startswith('reuse_run_id=22')
                 assert verified==[11,22]
+                with patch.dict(os.environ, GITHUB_SHA='a'*40 if sha!='a'*40 else 'b'*40):
+                    m.latest_probe(argparse.Namespace(directory=temporary/'manual'))
+                    assert (temporary/'manual/release-source-manifest.json').read_bytes()==downloads[11]
+                    rejected(lambda:m.fetch(argparse.Namespace(run_id='11',kind='source',directory=temporary/'wrong-sha',tag='')), 'Reused build does not match')
                 assert (temporary/'auto/release-source-manifest.json').read_bytes()==downloads[22]
                 rejected(lambda:m.fetch(argparse.Namespace(run_id='11',kind='source',directory=temporary/'explicit',tag='')), 'Frontend build option differs')
                 os.environ['IMAGE_TAG_INPUT']='other-version'
                 rejected(lambda:m.fetch(argparse.Namespace(run_id='22',kind='source',directory=temporary/'tag',tag='')), 'Image tag override differs')
                 os.environ['IMAGE_TAG_INPUT']=''; bad_invocation[0]=True
+                rejected(lambda:m.latest_probe(argparse.Namespace(directory=temporary/'wrong-invocation')), 'Attestation belongs to a different run')
                 rejected(lambda:m.fetch(argparse.Namespace(run_id='22',kind='source',directory=temporary/'signature',tag='')), 'Attestation belongs to a different run')
                 bad_invocation[0]=False;del available[22]
                 with patch.object(m,'api',side_effect=lambda path: {'workflow_runs':[{'id':11,'run_attempt':1}]} if '/workflows/' in path else api(path)):

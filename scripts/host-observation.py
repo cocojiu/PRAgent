@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Five-minute host-local availability samples. No external clients or credentials."""
+import argparse
+from datetime import datetime, timedelta, timezone
+import fcntl
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+ZONE = timezone(timedelta(hours=8))
+INTERVAL = 300
+SERVICES = ('backend', 'backend-worker', 'mysql', 'rabbitmq')
+CHECKS = SERVICES + ('edge',)
+
+
+def collect(root):
+    def cpu():
+        fields = list(map(int, Path('/proc/stat').read_text().splitlines()[0].split()[1:9]))
+        return sum(fields), fields[3] + fields[4]
+
+    first, idle = cpu()
+    time.sleep(1)
+    last, end_idle = cpu()
+    memory = {key: int(value.split()[0]) for key, value in
+              (line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
+              if key in ('MemTotal', 'MemAvailable')}
+    usage = shutil.disk_usage(root)
+    sample = dict(cpuPercent=round(100 * (1 - (end_idle - idle) / (last - first)), 1) if last > first else None,
+                  ramFreeMiB=memory['MemAvailable'] // 1024, ramTotalMiB=memory['MemTotal'] // 1024,
+                  diskFreeMiB=usage.free // 1048576, diskTotalMiB=usage.total // 1048576)
+    for service in SERVICES:
+        try:
+            status = subprocess.check_output(
+                ['docker', 'inspect', '--type', 'container', '--format',
+                 '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}unknown{{end}}{{else}}stopped{{end}}',
+                 'repoguard-' + service], stderr=subprocess.DEVNULL, timeout=5, text=True).strip()
+            sample[service] = {'healthy': True, 'unhealthy': False, 'stopped': False}.get(status)
+        except (OSError, subprocess.SubprocessError):
+            sample[service] = None
+    start = time.monotonic()
+    connection = http.client.HTTPConnection('127.0.0.1', 80, timeout=5)
+    try:
+        connection.request('GET', '/healthz')
+        response = connection.getresponse()
+        sample['edge'] = response.status == 200 and response.read(64).strip() == b'ok'
+    except (OSError, http.client.HTTPException):
+        sample['edge'] = False
+    finally:
+        connection.close()
+    sample['edgeMs'] = round((time.monotonic() - start) * 1000)
+    return sample
+
+
+def advance(state, now, sample):
+    slot = now // INTERVAL
+    last = state.get('slot', -1)
+    if slot <= last:
+        return state
+    previous = state.get('streak', {}) if slot == last + 1 else {}
+    streak, alarms = {}, set(state.get('alarms', []))
+    for key in CHECKS:
+        for name, failed in ((key, sample[key] is False), ('unknown_' + key, sample[key] is None)):
+            streak[name] = previous.get(name, 0) + 1 if failed else 0
+            if streak[name] >= 3:
+                alarms.add(name)
+            if sample[key] is True or (name.startswith('unknown_') and sample[key] is not None):
+                alarms.discard(name)
+    return dict(slot=slot, sampled=now, streak=streak, alarms=sorted(alarms),
+                rows=[r for r in state.get('rows', []) if r['slot'] > slot - 576] +
+                     [dict(sample, slot=slot)])
+
+
+def report(state, day, now):
+    start = int(datetime.strptime(day, '%Y-%m-%d').replace(tzinfo=ZONE).timestamp()) // INTERVAL
+    end = min(start + 288, now // INTERVAL + 1)
+    if not 0 < end - start <= 288:
+        raise ValueError('invalid_report_window')
+    rows = [r for r in state['rows'] if start <= r['slot'] < end]
+    latency = sorted(r['edgeMs'] for r in rows)
+    return dict(date=day, expected=end - start, sampled=len(rows), missing=end - start - len(rows),
+                checks={key: dict(ok=sum(r[key] is True for r in rows),
+                                  failed=sum(r[key] is False for r in rows),
+                                  unknown=sum(r[key] is None for r in rows)) for key in CHECKS},
+                peakCpuPercent=max((r['cpuPercent'] for r in rows if r['cpuPercent'] is not None), default=None),
+                minRamFreeMiB=min((r['ramFreeMiB'] for r in rows), default=None),
+                minDiskFreeMiB=min((r['diskFreeMiB'] for r in rows), default=None),
+                edgeP95Ms=latency[math.ceil(.95 * len(latency)) - 1] if latency else None)
+
+
+def publish(path, data):
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False)
+    try:
+        with stream:
+            json.dump(data, stream, separators=(',', ':'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(stream.name, path)
+    finally:
+        Path(stream.name).unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('mode', choices=['sample', 'status'])
+    parser.add_argument('--root', type=Path, default=Path('/opt/repoguard'))
+    args = parser.parse_args()
+    directory = args.root / '.deploy-state'
+    for folder in (args.root, directory):
+        if folder.resolve(strict=True) != folder or folder.stat().st_uid != os.geteuid() or folder.stat().st_mode & 0o022:
+            raise RuntimeError('unsafe_state_directory')
+    path = directory / 'host-observation.json'
+    descriptor = os.open(directory / 'host-observation.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, 'r+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        now = int(time.time())
+        if path.is_symlink() or (path.exists() and path.stat().st_size > 1048576):
+            raise RuntimeError('unsafe_state')
+        state = json.loads(path.read_bytes()) if path.exists() else {}
+        if args.mode == 'sample' and now // INTERVAL > state.get('slot', -1):
+            state = advance(state, now, collect(args.root))
+            publish(path, state)
+        today = datetime.fromtimestamp(now, ZONE).date()
+        if not state:
+            print('host_observation=NO_DATA')
+            return 2
+        current = report(state, str(today), now)
+        if args.mode == 'sample':
+            publish(directory / 'host-observation-yesterday.json', report(state, str(today - timedelta(days=1)), now))
+        stale = not 0 <= now - state['sampled'] < 3 * INTERVAL
+        print(json.dumps(dict(stale=stale, alarms=state['alarms'], today=current, latest=state['rows'][-1])))
+        return 2 if stale or state['alarms'] else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

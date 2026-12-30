@@ -48,7 +48,20 @@ class LlmUsageMetricsCollectorTest {
     private LlmUsageMetricsCollector collector(String role, boolean enabled) {
         var environment = new MockEnvironment().withProperty("app.runtime.role", role);
         if (role.equals("worker")) environment.withProperty("app.runtime.api.instance-count", "0");
-        return new LlmUsageMetricsCollector(jdbc, registry, RuntimeRoleContract.resolve(environment), enabled, clock);
+        return new LlmUsageMetricsCollector(jdbc, registry, RuntimeRoleContract.resolve(environment), enabled, clock, null);
+    }
+    @Test
+    void samplesQueuesOnApiEvenWithoutAccountingAndNeverOnWorker() {
+        var probe = mock(LlmUsageMetricsCollector.QueueSampler.class);
+        for (String role : List.of("worker", "api")) {
+            var environment = new MockEnvironment().withProperty("app.runtime.role", role);
+            if (role.equals("worker")) environment.withProperty("app.runtime.api.instance-count", "0");
+            new LlmUsageMetricsCollector(jdbc, registry, RuntimeRoleContract.resolve(environment), false, clock, probe)
+                .sample();
+            if (role.equals("worker")) verifyNoInteractions(probe);
+        }
+        verify(probe).sample();
+        verifyNoInteractions(jdbc);
     }
     @Test
     void failedCollectionRetainsUnknownUsageAndLastSuccessfulEvidence() {

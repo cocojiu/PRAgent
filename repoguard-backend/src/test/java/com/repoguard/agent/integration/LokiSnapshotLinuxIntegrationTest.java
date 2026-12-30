@@ -104,7 +104,7 @@ class LokiSnapshotLinuxIntegrationTest {
             assert not any(binding for binding in (state['NetworkSettings']['Ports'] or {}).values())
             base='http://'+state['NetworkSettings']['Networks'][network]['IPAddress']+':3100'
             wait(lambda:http(base,'/ready')[0]==200,phase+' Loki readiness')
-            wait(lambda:len(json.loads(http(base,'/prometheus/api/v1/rules')[1])['data']['groups'][0]['rules'])==6,phase+' runtime rules')
+            wait(lambda:len(json.loads(http(base,'/prometheus/api/v1/rules')[1])['data']['groups'][0]['rules'])==12,phase+' runtime rules')
             docker('run','-d','--name',alloy,'--label',label,'--network',network,'--user','473:473',
                 '--memory','256m','--cpus','0.25','--cap-drop','ALL','--security-opt','no-new-privileges',
                 '-v',data['alloy'][0]+':/var/lib/alloy/data','-v',str(config)+':/etc/alloy/config.alloy:ro',
@@ -161,7 +161,7 @@ class LokiSnapshotLinuxIntegrationTest {
             for image in (baseline,collector):docker('pull',image)
             loaded=json.loads(docker('image','inspect',candidate))[0]
             assert loaded['Id']==candidate and loaded['Os']=='linux' and loaded['Architecture']=='amd64'
-            assert loaded['Config']['Labels']['org.opencontainers.image.version']=='3.7.8-repoguard.6'
+            assert loaded['Config']['Labels']['org.opencontainers.image.version']=='3.7.8-repoguard.7'
             docker('network','create','--internal','--label',label,network);network_created=True
             original={role:new_volume('original-'+role) for role in ('loki','alloy')}
             for role,uid in [('loki',10001),('alloy',473)]:os.chown(original[role][1],uid,uid)

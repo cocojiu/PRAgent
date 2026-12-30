@@ -47,6 +47,7 @@ function readReport(text: string) {
   return {
     provider, model, datasetId, datasetVersion, sampleFingerprint, sampleCount, status, expectedFindings,
     falsePositives, falseNegatives, precision, recall, anchorRate, predictedFindings, totalTokens, totalCost,
+    p95: count(p95) ? p95 : 0,
     versions: settings.map(key => row[key]),
     values: [
       evaluationRate(1 - (falsePositives + falseNegatives) / sampleCount, sampleCount),
@@ -80,13 +81,19 @@ export function compareModels(first: string, second: string, sameModel = false) 
     const percent = (after / before - 1) * 100;
     return Number.isFinite(percent) ? percent.toFixed(1) + "%" : "无法比较";
   };
+  const warning = a.versions.some((value, i) => value == null || value === "" || value !== b.versions[i]);
+  const eligible = !sameModel && !warning && !regressions.length && a.status === "COMPLETED"
+    && a.sampleCount >= 30 && a.expectedFindings > 0 && b.predictedFindings > 0
+    && b.falseNegatives === 0 && b.precision >= 0.95 && b.anchorRate >= 0.95
+    && b.totalCost > 0 && b.totalCost < a.totalCost && b.p95 > 0 && b.p95 <= a.p95;
   return {
+    eligible,
     regressions,
     tokenChange: change(a.totalTokens, b.totalTokens),
     costChange: change(a.totalCost, b.totalCost),
     dataset: [a.datasetId, a.datasetVersion, a.sampleCount + " 个样本", a.status].join(" · "),
     models: [a, b].map((row, i) => (sameModel ? (i ? "候选组 " : "基准组 ") : "") + row.provider + " / " + row.model),
-    warning: a.versions.some((value, i) => value == null || value === "" || value !== b.versions[i]),
+    warning,
     rows: ["准确率", "精确率", "召回率", "锚点命中率", "误报", "漏报", "P95 耗时", "累计耗时", "总 Token", "总估算费用"]
       .map((metric, i) => [metric, a.values[i], b.values[i]] as const)
   };

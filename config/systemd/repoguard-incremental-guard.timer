@@ -1,0 +1,10 @@
+[Unit]
+Description=Evaluate active incremental review once per minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

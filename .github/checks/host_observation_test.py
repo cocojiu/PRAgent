@@ -1,0 +1,111 @@
+"""Offline checks for time windows, local probes and opt-in host alerts."""
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch, Mock
+
+if sys.platform == 'win32':
+    sys.modules['fcntl'] = Mock()
+
+
+def module(name):
+    script = Path(__file__).resolve().parents[2] / 'scripts' / (name + '.py')
+    spec = importlib.util.spec_from_file_location(name, script)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+host = module('host-observation')
+notify = module('disk-notify')
+START = 1798560000  # Aligned to a five-minute slot.
+
+
+def sample(**changes):
+    data = dict.fromkeys(host.CHECKS, True)
+    data.update(cpuPercent=20, edgeMs=10, diskFreeMiB=7000, ramFreeMiB=1000)
+    data.update(changes)
+    return data
+
+
+class ObservationTest(unittest.TestCase):
+    def test_streak_does_not_bridge_a_gap_or_repeat_slot(self):
+        state = {}
+        for i in (0, 0, 1, 3, 4):
+            state = host.advance(state, START + i * 300, sample(mysql=False))
+            self.assertEqual([], state['alarms'])
+        state = host.advance(state, START + 1500, sample(mysql=False))
+        self.assertEqual(['mysql'], state['alarms'])
+        self.assertEqual(5, len(state['rows']))
+        for i in range(6, 9):
+            state = host.advance(state, START + i * 300, sample(mysql=None))
+        self.assertEqual(['mysql', 'unknown_mysql'], state['alarms'])
+        self.assertEqual([], host.advance(state, START + 2700, sample())['alarms'])
+
+    def test_daily_statistics_use_local_midnight_and_bound_history(self):
+        midnight = int(host.datetime(2026, 12, 30, tzinfo=host.ZONE).timestamp())
+        state = {}
+        for i in range(-600, 1):
+            if i != -2:
+                state = host.advance(state, midnight + 300 * i, sample(edgeMs=99 if i == 0 else 8))
+        yesterday = host.report(state, '2026-12-29', midnight)
+        self.assertEqual((288, 287, 1, 8), tuple(yesterday[k] for k in ('expected', 'sampled', 'missing', 'edgeP95Ms')))
+        self.assertEqual(99, host.report(state, '2026-12-30', midnight)['edgeP95Ms'])
+        self.assertLessEqual(len(state['rows']), 576)
+
+    def test_docker_errors_do_not_become_failed_health_checks(self):
+        with patch.object(host.Path, 'read_text', side_effect=['cpu 1 0 1 3 0', 'cpu 2 0 1 4 0',
+                                                             'MemTotal: 4096 kB\nMemAvailable: 1024 kB']), \
+                patch.object(host.time, 'sleep'), patch.object(host.http.client, 'HTTPConnection') as http, \
+                patch.object(subprocess, 'check_output', side_effect=['healthy', 'unhealthy', OSError(), 'starting']):
+            http.return_value.getresponse.return_value.status = 302
+            data = host.collect(Path.cwd())
+            self.assertEqual([True, False, None, None, False], [data[key] for key in host.CHECKS])
+            self.assertEqual(50, data['cpuPercent'])
+            http.return_value.request.assert_called_once_with('GET', '/healthz')
+
+    def test_notifications_are_deduplicated_and_require_recovery_evidence(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(notify.time, 'time', return_value=START), \
+                patch.object(notify, 'request_json', return_value={'errcode': 0}) as send, \
+                patch.object(notify, 'signed_url', return_value='unused'), \
+                patch.object(notify, 'secure_path') if sys.platform == 'win32' else patch.dict(os.environ, {}):
+            root = Path(folder)
+            directory = root / '.deploy-state'
+            directory.mkdir(mode=0o700)
+            path = directory / 'host-observation.json'
+            host.publish(path, dict(sampled=START, alarms=['edge'], rows=[sample(edge=False)]))
+            self.assertTrue(notify.notify_host(root, {}, False))
+            send.assert_not_called()
+            self.assertTrue(notify.notify_host(root, {}, True))
+            self.assertFalse(notify.notify_host(root, {}, True))
+            path.unlink()
+            self.assertTrue(notify.notify_host(root, {}, True))
+            self.assertIn('telemetry_missing', str(send.call_args))
+            host.publish(path, dict(sampled=START, alarms=[], rows=[sample()]))
+            self.assertTrue(notify.notify_host(root, {}, True))
+            self.assertIn('恢复', str(send.call_args))
+            self.assertFalse(notify.notify_host(root, {}, True))
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux systemd host')
+    def test_local_service_and_status(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(host, 'collect', return_value=sample()) as collect:
+            root = Path(folder)
+            directory = root / '.deploy-state'
+            directory.mkdir(mode=0o700)
+            with patch.object(host.time, 'time', return_value=START), \
+                    patch.object(sys, 'argv', ['probe', 'sample', '--root', folder]):
+                self.assertEqual(0, host.main())
+                self.assertEqual(0, host.main())
+                collect.assert_called_once()
+            self.assertTrue((directory / 'host-observation-yesterday.json').is_file())
+            with patch.object(host.time, 'time', return_value=START + 900), \
+                    patch.object(sys, 'argv', ['probe', 'status', '--root', folder]):
+                self.assertEqual(2, host.main())
+
+
+if __name__ == '__main__':
+    unittest.main()

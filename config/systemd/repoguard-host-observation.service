@@ -1,0 +1,20 @@
+[Unit]
+Description=Record private RepoGuard host health and capacity samples
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /opt/repoguard/scripts/host-observation.py sample
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/repoguard/.deploy-state
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+TimeoutStartSec=60
+MemoryMax=128M
+CPUQuota=25%

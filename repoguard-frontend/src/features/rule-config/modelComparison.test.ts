@@ -11,6 +11,19 @@ const report = (model: string, changes: Record<string, unknown> = {}) => JSON.st
   metrics: { p95LatencyMs: 123 }, createdBy: "not-for-display", ...changes
 });
 const first = report("a");
+
+it("only shortlists lower-cost alternatives with complete aligned evidence and no regression", () => {
+  const settings = { promptVersion: "1", schemaVersion: "1", contextVersion: "1", chunkPolicyVersion: "1",
+    ruleVersion: "1", codeRevision: "1", verifierVersion: "1", aggregationVersion: "1", temperature: 0,
+    sampleCount: 30, predictedFindings: 5, truePositives: 5, falsePositives: 0, falseNegatives: 0, precision: 1, recall: 1 };
+  const baseline = report("base", settings);
+  const candidate = (changes = {}) => report("next", { ...settings, totalCost: 0.005, ...changes });
+  expect(compareModels(baseline, candidate()).eligible).toBe(true);
+  for (const change of [{ metrics: null }, { anchorRate: 0.9 }, { promptVersion: "2" }, { totalCost: 0 }]) {
+    expect(compareModels(baseline, candidate(change)).eligible).toBe(false);
+  }
+  expect(compareModels(baseline, baseline, true).eligible).toBe(false);
+});
 const second = report("b", { predictedFindings: 4, falsePositives: 0, precision: 1, totalCost: 0, metrics: null });
 
 it("compares aggregate accuracy, time and usage without retaining operator data", () => {

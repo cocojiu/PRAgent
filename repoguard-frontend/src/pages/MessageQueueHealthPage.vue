@@ -36,6 +36,7 @@
     </section>
 
     <MetricGrid v-if="health" :metrics="metricItems" :resolve-icon="getMetricIcon" />
+    <HostReport />
 
     <section v-if="health" class="mq-dashboard-grid">
       <article class="dashboard-card mq-topology-card">
@@ -201,6 +202,7 @@
 </template>
 
 <script setup lang="ts">
+import HostReport from "@/features/message-queue/HostReport.vue";
 import { formatDateTime } from "@/utils/dateTime";
 import "@/features/message-queue/messageQueue.css";
 import { computed } from "vue";

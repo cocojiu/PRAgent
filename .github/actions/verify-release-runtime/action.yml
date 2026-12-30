@@ -1,0 +1,40 @@
+name: Verify signed release runtime
+description: Exercise a verified backend digest on an isolated runner
+outputs:
+  checksum:
+    description: SHA256 of the tested manifest
+    value: ${{ steps.identity.outputs.checksum }}
+runs:
+  using: composite
+  steps:
+    - id: identity
+      shell: bash
+      run: |
+        set -euo pipefail
+        file="$RUNNER_TEMP/release/release-source-manifest.json"
+        jq -e '.images.backend.source.repository == "ghcr.io/cocojiu/pragent-backend"' "$file" >/dev/null
+        echo "BACKEND_DIGEST=$(jq -er .images.backend.source.digest "$file")" >> "$GITHUB_ENV"
+        echo "RELEASE_REVISION=$(jq -er .gitSha "$file")" >> "$GITHUB_ENV"
+        echo "checksum=$(sha256sum "$file" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: '25'
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    - name: Check admission and revocation inside the released runtime
+      shell: bash
+      run: bash .github/checks/verify-incremental-rollout.sh "$BACKEND_DIGEST" "$RELEASE_REVISION"
+    - name: Verify released Worker readiness and RabbitMQ consumer lifecycle
+      env:
+        PROBE_RUNNER: ${{ runner.environment }}
+      shell: bash
+      run: bash .github/checks/verify-worker-startup.sh "$BACKEND_DIGEST" "$RELEASE_REVISION"
+    - if: ${{ always() }}
+      shell: bash
+      run: |
+        printf '### Isolated API and Worker checks (%s)\n\nRevision `%s` · backend `%s`\n' \
+          "${{ job.status }}" "${RELEASE_REVISION:-unknown}" "${BACKEND_DIGEST:-unknown}" >> "$GITHUB_STEP_SUMMARY"
