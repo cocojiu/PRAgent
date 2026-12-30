@@ -139,10 +139,18 @@ class GithubFeedbackMysqlIntegrationTest {
         verifier = mock(GithubFeedbackVerifier.class);
         var risk = new ReviewFindingRiskRecalibrator(session.getMapper(ReviewFindingMapper.class),
             new ServerRiskAggregator(), new HumanReviewPolicyEvaluator(new RiskLevelRanker(), new ReviewHumanReviewProperties()));
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        var registry = mock(com.repoguard.agent.review.ReviewRuleRegistry.class);
+        when(registry.contains("RG-FIXTURE")).thenReturn(true);
+        beans.addBean("proposals", new com.repoguard.agent.review.RepositorySuppressionService(
+            new com.repoguard.agent.review.RepositorySuppressionRepository(jdbc),
+            session.getMapper(ReviewFindingMapper.class), registry, tenancy));
         feedback = new FindingFeedbackServiceImpl(session.getMapper(ReviewTaskMapper.class),
             session.getMapper(ReviewFindingMapper.class), new ReviewTimelineAppender(session.getMapper(ReviewTimelineMapper.class)),
             mock(CacheEvictionService.class), risk,
-            new ReviewTaskTransitionStore(session.getMapper(ReviewTaskMapper.class), new ReviewTaskStateMachine()));
+            new ReviewTaskTransitionStore(session.getMapper(ReviewTaskMapper.class), new ReviewTaskStateMachine()),
+            beans.getBeanProvider(com.repoguard.agent.review.ReviewTaskCheckRunLifecycle.class),
+            beans.getBeanProvider(com.repoguard.agent.review.RepositorySuppressionService.class));
         var properties = new GithubWebhookProperties(); properties.setFeedbackEnabled(true);
         properties.setAllowedRepositories(List.of(OWNER + "/" + REPOSITORY));
         service = new GithubFeedbackService(properties, bindings, store, verifier, feedback, transactions, new SimpleMeterRegistry());
@@ -152,10 +160,46 @@ class GithubFeedbackMysqlIntegrationTest {
     void cleanup() {
         for (long id : new long[] {tenant, otherTenant}) {
             if (id == 0) continue;
-            for (String table : List.of("github_feedback_event", "github_comment_publication", "review_timeline", "review_finding",
+            for (String table : List.of("review_repository_suppression_audit", "review_repository_suppression",
+                "github_feedback_event", "github_comment_publication", "review_timeline", "review_finding",
                 "review_execution_attempt", "review_task", "tenant")) {
                 jdbc.update("delete from " + table + " where " + (table.equals("tenant") ? "id" : "tenant_id") + "=?", id);
             }
+        }
+    }
+
+    @Test
+    void feedbackCorrectionOnlyWithdrawsThePendingProposalForTheSameTenant() {
+        jdbc.update("update review_finding set rule_id='RG-FIXTURE' where id=?", finding);
+        var tx = new TransactionTemplate(transactions);
+        try (var _ = TenantContext.withTenant(tenant)) {
+            var request = new FindingFeedbackRequest("false_positive", "fixture");
+            for (int i = 0; i < 2; i++) {
+                tx.executeWithoutResult(s -> feedback.updateFindingFeedback(task, finding, request, "reviewer"));
+            }
+            String lookup = "select status from review_repository_suppression where tenant_id=? and source_finding_id=?";
+            assertThat(jdbc.queryForList(lookup, String.class, tenant, finding)).containsExactly("PROPOSED");
+            var repository = new com.repoguard.agent.review.RepositorySuppressionRepository(jdbc);
+            var manual = repository.insert(tenant, OWNER, REPOSITORY, "RG-FIXTURE", "src/Fixture.java", null,
+                "independent", "admin", firstTime.plusDays(1), 0);
+            tx.executeWithoutResult(s -> feedback.updateFindingFeedback(task, finding,
+                new FindingFeedbackRequest("valid", "corrected"), "reviewer"));
+            assertThat(jdbc.queryForList(lookup, String.class, tenant, finding)).containsExactly("REVOKED");
+            assertThat(repository.find(tenant, manual.id()).status()).isEqualTo("PROPOSED");
+            assertThat(repository.find(otherTenant, manual.id())).isNull();
+            assertThat(jdbc.queryForObject("""
+                select count(*) from review_repository_suppression_audit
+                 where tenant_id=? and action='REVOKED' and reason='source_feedback_corrected'
+                """, Integer.class, tenant)).isEqualTo(1);
+            tx.executeWithoutResult(s -> feedback.updateFindingFeedback(task, finding, request, "reviewer"));
+            long approved = jdbc.queryForObject("""
+                select id from review_repository_suppression
+                 where tenant_id=? and source_finding_id=? and status='PROPOSED'
+                """, Long.class, tenant, finding);
+            repository.transition(tenant, approved, "PROPOSED", "ACTIVE", "admin", "approved");
+            tx.executeWithoutResult(s -> feedback.updateFindingFeedback(task, finding,
+                new FindingFeedbackRequest("fixed", "fixed after approval"), "reviewer"));
+            assertThat(repository.find(tenant, approved).status()).isEqualTo("ACTIVE");
         }
     }
 

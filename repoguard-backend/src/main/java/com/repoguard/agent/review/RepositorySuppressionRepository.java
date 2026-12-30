@@ -67,6 +67,24 @@ public class RepositorySuppressionRepository {
         return find(tenantId, id.longValue());
     }
 
+    void linkFeedback(long tenantId, long proposalId, long findingId) {
+        int linked = jdbcTemplate.update("""
+            update review_repository_suppression set source_finding_id = ?
+             where tenant_id = ? and id = ? and status = 'PROPOSED' and source_finding_id is null
+            """, findingId, tenantId, proposalId);
+        if (linked != 1) throw new IllegalStateException("Feedback proposal link failed");
+    }
+
+    void withdrawPendingFeedback(long tenantId, long findingId, String operator) {
+        var pending = jdbcTemplate.queryForList("""
+            select id from review_repository_suppression
+             where tenant_id = ? and source_finding_id = ? and status = 'PROPOSED' for update
+            """, Long.class, tenantId, findingId);
+        for (long id : pending) {
+            transition(tenantId, id, "PROPOSED", "REVOKED", operator, "source_feedback_corrected");
+        }
+    }
+
     public StoredSuppression find(long tenantId, long id) {
         List<StoredSuppression> rows = jdbcTemplate.query("""
             select id, tenant_id, organization, repository, rule_id, file_glob, symbol, reason, status,

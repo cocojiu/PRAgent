@@ -53,56 +53,14 @@ public class FindingFeedbackServiceImpl implements FindingFeedbackService {
         ObjectProvider<ReviewTaskCheckRunLifecycle> checkRunLifecycleProvider,
         ObjectProvider<RepositorySuppressionService> suppressionServiceProvider
     ) {
-        this(
-            reviewTaskMapper,
-            reviewFindingMapper,
-            reviewTimelineAppender,
-            cacheEvictionService,
-            riskRecalibrator,
-            transitionStore,
-            checkRunLifecycleProvider.getIfAvailable(),
-            suppressionServiceProvider == null ? null : suppressionServiceProvider.getIfAvailable()
-        );
-    }
-
-    public FindingFeedbackServiceImpl(
-        ReviewTaskMapper reviewTaskMapper,
-        ReviewFindingMapper reviewFindingMapper,
-        ReviewTimelineAppender reviewTimelineAppender,
-        CacheEvictionService cacheEvictionService,
-        ReviewFindingRiskRecalibrator riskRecalibrator,
-        ReviewTaskTransitionStore transitionStore
-    ) {
-        this(
-            reviewTaskMapper,
-            reviewFindingMapper,
-            reviewTimelineAppender,
-            cacheEvictionService,
-            riskRecalibrator,
-            transitionStore,
-            (ReviewTaskCheckRunLifecycle) null,
-            null
-        );
-    }
-
-    private FindingFeedbackServiceImpl(
-        ReviewTaskMapper reviewTaskMapper,
-        ReviewFindingMapper reviewFindingMapper,
-        ReviewTimelineAppender reviewTimelineAppender,
-        CacheEvictionService cacheEvictionService,
-        ReviewFindingRiskRecalibrator riskRecalibrator,
-        ReviewTaskTransitionStore transitionStore,
-        ReviewTaskCheckRunLifecycle checkRunLifecycle,
-        RepositorySuppressionService suppressionService
-    ) {
         this.reviewTaskMapper = reviewTaskMapper;
         this.reviewFindingMapper = reviewFindingMapper;
         this.reviewTimelineAppender = reviewTimelineAppender;
         this.cacheEvictionService = Objects.requireNonNull(cacheEvictionService, "cacheEvictionService");
         this.riskRecalibrator = Objects.requireNonNull(riskRecalibrator, "riskRecalibrator");
         this.transitionStore = Objects.requireNonNull(transitionStore, "transitionStore");
-        this.checkRunLifecycle = checkRunLifecycle;
-        this.suppressionService = suppressionService;
+        this.checkRunLifecycle = checkRunLifecycleProvider.getIfAvailable();
+        this.suppressionService = suppressionServiceProvider.getIfAvailable();
     }
 
     @Override
@@ -142,7 +100,7 @@ public class FindingFeedbackServiceImpl implements FindingFeedbackService {
         if (task == null) {
             throw new BusinessException(ErrorCode.TASK_NOT_FOUND, "Review task not found: " + taskId);
         }
-        ReviewFinding finding = reviewFindingMapper.selectById(findingId);
+        ReviewFinding finding = reviewFindingMapper.lockForFeedback(taskId, findingId);
         if (finding == null
             || !taskId.equals(finding.getTaskId())
             || !"FINDING".equals(finding.getCategory())
@@ -152,6 +110,7 @@ public class FindingFeedbackServiceImpl implements FindingFeedbackService {
 
         FindingFeedbackStatus status = normalizeFindingFeedbackStatus(request.status());
         LocalDateTime feedbackAt = decisionTime.get().withNano(0);
+        boolean wasFalsePositive = FindingFeedbackStatus.fromFinding(finding) == FindingFeedbackStatus.FALSE_POSITIVE;
         finding.setFeedbackStatus(status.code());
         finding.setFeedbackNote(cleanNote(request.note()));
         finding.setFeedbackBy(cleanOperator(operator));
@@ -163,7 +122,9 @@ public class FindingFeedbackServiceImpl implements FindingFeedbackService {
             .set(ReviewFinding::getFeedbackNote, finding.getFeedbackNote())
             .set(ReviewFinding::getFeedbackBy, finding.getFeedbackBy())
             .set(ReviewFinding::getFeedbackAt, feedbackAt));
-        if (status == FindingFeedbackStatus.FALSE_POSITIVE && suppressionService != null) {
+        if (suppressionService != null && wasFalsePositive && status != FindingFeedbackStatus.FALSE_POSITIVE) {
+            suppressionService.withdrawPendingFeedback(findingId, operator);
+        } else if (suppressionService != null && !wasFalsePositive && status == FindingFeedbackStatus.FALSE_POSITIVE) {
             suppressionService.createFromFinding(task, finding, operator, finding.getFeedbackNote());
         }
         ReviewFindingRiskRecalibrator.Outcome recalibrated = riskRecalibrator.recalculate(taskId);

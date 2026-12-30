@@ -76,17 +76,28 @@ public class RepositorySuppressionService {
             || !StringUtils.hasText(finding.getFilePath())) {
             return null;
         }
+        String path = finding.getFilePath();
+        if (path.length() > 256 || path.startsWith("/") || path.contains("..") || path.contains("\\")
+            || path.chars().anyMatch(c -> "*?[]{}".indexOf(c) >= 0)) return null;
+        String rule = finding.getRuleId().trim().toUpperCase(java.util.Locale.ROOT);
+        if (!ruleRegistry.contains(rule)) return null;
         String reason = StringUtils.hasText(note) ? note.trim() : "finding marked as false positive";
         LocalDateTime expiresAt = LocalDateTime.now(ZoneOffset.UTC).plusDays(DEFAULT_FEEDBACK_EXPIRY_DAYS);
         int previewHits = replay(
-            task.getOrganization(), task.getRepository(), normalizeRule(finding.getRuleId()), finding.getFilePath(), null
+            task.getOrganization(), task.getRepository(), rule, path, null
         );
         RepositorySuppressionRepository.StoredSuppression stored = repository.insert(
             tenancy.currentTenantId(), task.getOrganization(), task.getRepository(),
-            normalizeRule(finding.getRuleId()), finding.getFilePath(), null, reason,
+            rule, path, null, reason,
             operatorName(operator), expiresAt, previewHits
         );
+        if (finding.getId() != null) repository.linkFeedback(tenancy.currentTenantId(), stored.id(), finding.getId());
         return response(stored);
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void withdrawPendingFeedback(long findingId, String operator) {
+        repository.withdrawPendingFeedback(tenancy.currentTenantId(), findingId, operatorName(operator));
     }
 
     public List<RepositorySuppressionResponse> list(String organization, String repositoryName, int limit) {
