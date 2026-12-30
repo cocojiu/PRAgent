@@ -167,6 +167,18 @@ class LlmIncrementalReviewTest {
         }
     }
 
+    @Test
+    void expiryCountsEvictionAndRequiresAnotherFullReview() {
+        try (var _ = TenantContext.withTenant(7L)) {
+            assertThat(reused(context(FIRST))).isFalse();
+            assertThat(reused(context(NEXT))).isTrue();
+            assertThat(cache.evictions()).isZero();
+            clock.addAndGet(Duration.ofMinutes(11).toNanos());
+            assertThat(cache.evictions()).isOne();
+            assertThat(reused(context(NEXT))).isFalse();
+        }
+    }
+
     private static ReviewResult completed() {
         return ReviewResult.completed("INFO", List.of(), null, null, null, "parsed", "complete");
     }
