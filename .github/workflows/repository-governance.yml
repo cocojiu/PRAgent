@@ -52,29 +52,17 @@ jobs:
     permissions:
       contents: read
       packages: read
-    env:
-      # Release Images run 52535137260, source manifest artifact 18151317667.
-      BACKEND_DIGEST: sha256:83c45e8ac15469a334bb1e9b5cda1c497e66810677639f74e805ab480ef1d14e
-      RELEASE_REVISION: e6ce1b13c9cbae9f488f69d859ff583c69a9c536
+      actions: read
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '25'
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Check admission and revocation inside the released runtime
-        run: bash .github/checks/verify-incremental-rollout.sh "$BACKEND_DIGEST" "$RELEASE_REVISION"
-      - name: Verify released Worker readiness and RabbitMQ consumer lifecycle
+      - name: Load latest signed main release
         env:
-          PROBE_RUNNER: ${{ runner.environment }}
-        run: bash .github/checks/verify-worker-startup.sh "$BACKEND_DIGEST" "$RELEASE_REVISION"
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-manifest.py latest-probe --directory "$RUNNER_TEMP/release"
+      - uses: ./.github/actions/verify-release-runtime
 
   linux-quality:
     name: Isolated Linux quality

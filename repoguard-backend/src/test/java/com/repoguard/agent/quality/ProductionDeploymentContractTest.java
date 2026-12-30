@@ -20,6 +20,26 @@ import org.yaml.snakeyaml.Yaml;
  * timeout layering, pre-mutation validation, and asset-aware rollback.
  */
 class ProductionDeploymentContractTest {
+    @Test
+    void sourceDeploymentRequiresTheSameIsolatedRuntimeManifest() throws IOException {
+        Path path = repositoryRoot().resolve(".github/workflows/release-images.yml");
+        Map<String, Object> jobs = map(yaml(path).get("jobs"));
+        Map<String, Object> probe = map(jobs.get("verify-runtime"));
+        assertThat(probe).doesNotContainKey("environment");
+        assertThat(map(probe.get("permissions")).values()).containsOnly("read");
+        assertThat(probe.get("steps").toString()).contains("fetch --kind source", "verify-release-runtime");
+        Map<String, Object> deploy = map(jobs.get("deploy"));
+        assertThat(deploy.get("needs")).isEqualTo(List.of("resolve", "build", "verify-runtime"));
+        assertThat(deploy.get("if").toString()).contains("needs.verify-runtime.result == 'success'",
+            "needs.resolve.outputs.manifest_kind == 'approved' && needs.verify-runtime.result == 'skipped'");
+        assertThat(read(path)).containsSubsequence("needs.verify-runtime.outputs.checksum",
+            "sha256sum --check -", "Prepare SSH key");
+        Path action = repositoryRoot().resolve(".github/actions/verify-release-runtime/action.yml");
+        assertThat(map(yaml(action).get("runs")).get("using")).isEqualTo("composite");
+        assertThat(read(action)).containsSubsequence(".images.backend.source.digest", ".gitSha",
+            "verify-incremental-rollout.sh", "verify-worker-startup.sh");
+    }
+
 
     @Test
     void frontendSseBuildRequiresExplicitManualOptInAndImmutableImageLabel() throws IOException {
