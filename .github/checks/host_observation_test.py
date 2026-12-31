@@ -202,6 +202,27 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual((1, 1, 6), (counts['ok'], counts['failed'], counts['unknown']))
         self.assertEqual(dict.fromkeys((*host.UNKNOWN_REASONS, 'unspecified'), 1), counts['unknownReasons'])
 
+    def test_timeline_splits_at_gaps_and_requires_adjacent_lifecycle_evidence(self):
+        rows = {i: sample(backend=value, lifecycle={'backend': [i, i // 2]})
+                for i, value in enumerate([True, False, None, True, False, True, False])}
+        del rows[5]
+        latest, gap, recovered = host.timeline(rows, 7)['events']
+        self.assertFalse(latest['restarted'])
+        self.assertIsNone(gap['recovery'])
+        self.assertEqual((1, 1, 1, 3), tuple(recovered[k] for k in ('start', 'failed', 'unknown', 'recovery')))
+        self.assertTrue(recovered['restarted'] and recovered['imageChanged'])
+        result = host.timeline({i: sample(edge=bool(i % 2)) for i in range(288)}, 288)
+        self.assertEqual((24, 120), (len(result['events']), result['omitted']))
+
+    def test_lifecycle_accepts_only_docker_metadata(self):
+        lifecycle = {}
+        with patch.object(host.subprocess, 'check_output', return_value='healthy|2026-12-31T23:00:00.123Z|sha256:' + 'f'*64):
+            self.assertEqual((True, None), host.probe_container('mysql', lifecycle))
+        self.assertEqual('f'*16, lifecycle['mysql'][1])
+        with patch.object(host.subprocess, 'check_output', return_value='healthy|private|secret'):
+            host.probe_container('backend', lifecycle)
+        self.assertNotIn('backend', lifecycle)
+
     def test_notifications_are_deduplicated_and_require_recovery_evidence(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(notify.time, 'time', return_value=START), \
                 patch.object(notify, 'request_json', return_value={'errcode': 0}) as send, \

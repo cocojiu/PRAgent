@@ -9,6 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 from statistics import median
 import subprocess
@@ -23,16 +24,23 @@ CHECKS = SERVICES + ('edge',)
 UNKNOWN_REASONS = ('starting', 'no_healthcheck', 'inspect_timeout', 'inspect_error', 'unrecognized')
 
 
-def probe_container(service):
+def probe_container(service, lifecycle=None):
     try:
         status = subprocess.check_output(
             ['docker', 'inspect', '--type', 'container', '--format',
-             '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}no_healthcheck{{end}}{{else}}stopped{{end}}',
+             '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}no_healthcheck{{end}}{{else}}stopped{{end}}'
+             '|{{.State.StartedAt}}|{{.Image}}',
              'repoguard-' + service], stderr=subprocess.DEVNULL, timeout=5, text=True).strip()
     except subprocess.TimeoutExpired:
         return None, 'inspect_timeout'
     except (OSError, subprocess.SubprocessError):
         return None, 'inspect_error'
+    status, *details = status.split('|')
+    if lifecycle is not None and len(details) == 2:
+        started, image = details
+        if re.fullmatch(r'[2-9][0-9]{3}-[0-9-]{5}T[0-9:]{8}(?:[.][0-9]{1,9})?Z', started) and re.fullmatch(
+                'sha256:[0-9a-f]{64}', image):
+            lifecycle[service] = [started, image[7:23]]
     if status in ('healthy', 'unhealthy', 'stopped'):
         return status == 'healthy', None
     return None, status if status in ('starting', 'no_healthcheck') else 'unrecognized'
@@ -67,7 +75,7 @@ def collect(root):
                   ramFreeMiB=memory['MemAvailable'] // 1024, ramTotalMiB=memory['MemTotal'] // 1024,
                   diskFreeMiB=usage.free // 1048576, diskTotalMiB=usage.total // 1048576)
     for service in SERVICES:
-        sample[service], reason = probe_container(service)
+        sample[service], reason = probe_container(service, sample.setdefault('lifecycle', {}))
         if reason:
             sample.setdefault('unknownReasons', {})[service] = reason
     start = time.monotonic()
@@ -122,6 +130,34 @@ def summarize(state, start, end):
                 edgeP95Ms=latency[math.ceil(.95 * len(latency)) - 1] if latency else None)
 
 
+def timeline(rows, end):
+    events = []
+    for key in CHECKS:
+        current = None
+        for slot in range(end - 288, end):
+            row = rows.get(slot)
+            if row is None:
+                current = None
+                continue
+            if row[key] is not True:
+                if not current:
+                    current = dict(service=key, start=slot, failed=0, unknown=0,
+                                   recovery=None, restarted=False, imageChanged=False)
+                    events.append(current)
+                current['failed' if row[key] is False else 'unknown'] += 1
+            if current:
+                before = rows.get(slot - 1, {}).get('lifecycle', {}).get(key)
+                after = row.get('lifecycle', {}).get(key)
+                if before and after:
+                    current['restarted'] |= before[0] != after[0]
+                    current['imageChanged'] |= before[1] != after[1]
+                if row[key] is True:
+                    current['recovery'] = slot
+                    current = None
+    events.sort(key=lambda event: event['start'], reverse=True)
+    return dict(events=events[:24], omitted=max(0, len(events) - 24))
+
+
 def rolling(state, now):
     end = now // INTERVAL + 1
     windows = []
@@ -134,7 +170,7 @@ def rolling(state, now):
         row = rows.get(slot)
         points.append([row['cpuPercent'], row['ramFreeMiB'], row['diskFreeMiB']] if row else None)
     days = None if is_stale(state, now) else disk_days(points)
-    return dict(windows=windows, resources=points, diskDays=days)
+    return dict(windows=windows, resources=points, diskDays=days, timeline=timeline(rows, end))
 
 
 def is_stale(state, now):

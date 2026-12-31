@@ -37,6 +37,21 @@
         <p role="status">{{ simulation }}。仅本地试算，不发送告警。</p>
         <template v-if="analysis">
           <h3>报告截止前 24 小时</h3>
+          <template v-if="report.trend.timeline">
+            <p>异常按五分钟采样估算，同期变化仅供排查。另有 {{ report.trend.timeline.omitted }} 段较早异常未展示。</p>
+            <div class="timeline" v-if="report.trend.timeline.rows.length">
+              <table>
+                <thead><tr><th>服务</th><th>首次观测</th><th>失败 / 未知</th><th>估计时长</th><th>恢复观测</th><th>同期变化</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in report.trend.timeline.rows" :key="row.name + row.first">
+                    <th scope="row">{{ row.name }}</th><td>{{ row.first }}</td><td>{{ row.failed }} / {{ row.unknown }}</td>
+                    <td>{{ row.minutes }} 分钟</td><td>{{ row.recovery }}</td><td>{{ row.changes }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-else>已采样时段未发现异常。</p>
+          </template>
           <p v-if="analysis.gap.count">最长连续缺测 {{ analysis.gap.count * 5 }} 分钟，从 {{ report.trend.times[analysis.gap.start] }} 开始。</p>
           <p v-if="analysis.memoryDelta != null">可用内存变化 {{ analysis.memoryDelta > 0 ? "+" : "" }}{{ analysis.memoryDelta }} MiB（首尾小时中位数之差）。</p>
           <p v-if="analysis.days != null">按小时中位数之间的下降速度中位数估算，磁盘约剩 {{ analysis.days }} 天。备份轮换可能影响结果。</p>
@@ -101,6 +116,7 @@ async function load(event: Event) {
 </script>
 
 <style scoped>
+.timeline { overflow-x: auto; white-space: nowrap; }
 .host-report summary { cursor: pointer; font-weight: 600; }
 .host-report table { width: 100%; max-width: 640px; font-variant-numeric: tabular-nums; }
 .host-report th, .host-report td { padding: 6px; text-align: right; }
