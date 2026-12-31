@@ -15,6 +15,19 @@ it("projects the leap month from consecutive completed days only", () => {
   expect(budgetTrend([...days, { ...days[0], label: today, uncertain: 1 }], false, "2024-02-05")).toBeNull();
 });
 
+it("stops at older gaps or unsettled days without dropping the usable suffix", () => {
+  const today = "2024-02-04";
+  for (const older of [{ label: "2024-01-30" }, { label: "2024-01-31", missing: 1 }]) {
+    const rows = [{ ...days[0], ...older }, ...days].reverse();
+    expect(budgetTrend(rows, false, today)).toEqual(budgetTrend(days, false, today));
+  }
+  const fortnight = Array.from({ length: 16 }, (_, i) => ({
+    ...days[0], label: new Date(Date.parse(today) - (i + 1) * 86400000).toISOString().slice(0, 10)
+  }));
+  expect(budgetTrend(fortnight, false, today)?.days).toBe(14);
+  expect(budgetTrend([...days, days[2]], false, today)).toBeNull();
+});
+
 const scope = { tenant: "t", repository: "repo", currency: "CNY", cohort: "a", model: "m" };
 const full = ["a", "b", "c"].map(caseId => ({ ...scope, caseId, costMicros: 100 }));
 const input = (incremental: unknown) => JSON.stringify({ ...scope, full, incremental });
