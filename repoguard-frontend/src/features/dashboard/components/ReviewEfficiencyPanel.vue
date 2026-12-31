@@ -35,11 +35,13 @@
       <el-table-column prop="latency" label="P50 / P95" min-width="120" />
     </el-table>
     <p>按任务创建日分组，含重试，费用按已结算用量估算。耗时取任务总时长。命中率仅统计可复用查询。明细按任务数显示前 10 项。</p>
+    <CostInsights :days="days" :limited="limited" />
   </article>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import CostInsights from "./CostInsights.vue";
 import type { ReviewEfficiency } from "@/types";
 import DeferredEChartPanel from "@/components/DeferredEChartPanel.vue";
 import { averageCost, costNumber, efficiencyTrend, hitRate, yuan } from "../reviewEfficiency";
