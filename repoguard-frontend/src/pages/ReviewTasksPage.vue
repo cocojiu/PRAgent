@@ -55,6 +55,7 @@
       />
     </section>
 
+    <RepositoryHealth v-if="repoFilter" :repository="repoFilter" />
     <FeedbackSummaryPanel v-if="canManage" />
 
     <ReviewTaskPullRequestDialog
@@ -94,6 +95,8 @@ import {
   useReviewTaskRetry,
   useReviewTasksList
 } from "@/features/review-tasks";
+
+import RepositoryHealth from "@/features/review-tasks/components/RepositoryHealth.vue";
 
 const router = useRouter();
 const route = useRoute();
