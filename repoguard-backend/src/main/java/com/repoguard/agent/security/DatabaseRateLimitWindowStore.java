@@ -37,6 +37,9 @@ public class DatabaseRateLimitWindowStore {
         "repoguard.security.shared_rate_limit.database.failures";
     private static final String FAIL_CLOSED = "repoguard.security.shared_rate_limit.fail_closed";
 
+    private static final String PHASE_DURATION = "repoguard.security.shared_rate_limit.phase.duration";
+    private final Timer upsertTimer;
+    private final Timer readTimer;
     private final JdbcTemplate jdbcTemplate;
     private final MeterRegistry meterRegistry;
     private final TransactionOperations transactionOperations;
@@ -74,6 +77,8 @@ public class DatabaseRateLimitWindowStore {
     ) {
         this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate must not be null");
         this.meterRegistry = Objects.requireNonNull(meterRegistry, "meterRegistry must not be null");
+        this.upsertTimer = meterRegistry.timer(PHASE_DURATION, "phase", "upsert");
+        this.readTimer = meterRegistry.timer(PHASE_DURATION, "phase", "read");
         this.transactionOperations = Objects.requireNonNull(
             transactionOperations,
             "transactionOperations must not be null"
@@ -123,7 +128,7 @@ public class DatabaseRateLimitWindowStore {
     }
 
     private Long incrementAndRead(String scope, byte[] bucketKey, long windowEpochMinute) {
-        jdbcTemplate.update(
+        upsertTimer.record(() -> jdbcTemplate.update(
             """
             INSERT INTO api_rate_limit_window (
                 rate_limit_scope,
@@ -140,8 +145,8 @@ public class DatabaseRateLimitWindowStore {
             scope,
             bucketKey,
             windowEpochMinute
-        );
-        Long count = jdbcTemplate.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+        ));
+        Long count = readTimer.record(() -> jdbcTemplate.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
         if (count == null) {
             throw new IllegalStateException("Shared rate-limit count query returned no value");
         }
