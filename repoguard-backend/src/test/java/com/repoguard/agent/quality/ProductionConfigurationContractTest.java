@@ -826,7 +826,7 @@ class ProductionConfigurationContractTest {
         assertThat(triggers).containsOnlyKeys("workflow_dispatch");
         var inputs = map(map(triggers.get("workflow_dispatch")).get("inputs"));
         assertThat(map(inputs.get("host_operation"))).containsEntry("default", "inventory")
-            .containsEntry("options", List.of("inventory", "status", "install", "upgrade"));
+            .containsEntry("options", List.of("inventory", "status", "install", "upgrade", "install-audit", "audit-status"));
         assertThat(map(workflow.get("permissions"))).containsOnlyKeys("contents").containsEntry("contents", "read");
         assertThat(map(map(workflow.get("jobs")).get("inventory")).get("if").toString())
             .isEqualTo("${{ inputs.host_operation == 'inventory' || inputs.host_operation == '' }}");
@@ -834,10 +834,17 @@ class ProductionConfigurationContractTest {
         assertThat(job).containsEntry("environment", "production");
         assertThat(job.get("if").toString()).contains("inputs.capacity_only == false", "github.ref == 'refs/heads/main'",
             "inputs.host_operation == 'status'", "inputs.host_operation == 'install' && inputs.confirmation == 'INSTALL-HOST-OBSERVATION'",
-            "inputs.host_operation == 'upgrade' && inputs.confirmation == 'UPGRADE-HOST-OBSERVATION'");
+            "inputs.host_operation == 'upgrade' && inputs.confirmation == 'UPGRADE-HOST-OBSERVATION'",
+            "inputs.host_operation == 'audit-status'", "inputs.host_operation == 'install-audit' && inputs.confirmation == 'INSTALL-DAILY-AUDIT'");
         assertThat(job.get("steps").toString()).containsSubsequence("python3 -I -B - status", "exit 0",
             "== install &&", "== upgrade &&", "action=UPGRADE-HOST-OBSERVATION", "sha256sum --check --status", "bash scripts/install-host-observation.sh")
             .doesNotContain("disk-notify", "deploy-prod.sh", "incremental-guard", "systemctl restart");
+        assertThat(job.get("steps").toString()).containsSubsequence(
+            "== install-audit &&", "action=INSTALL-DAILY-AUDIT", "action=DAILY-AUDIT-STATUS",
+            "host-daily-audit.py", "repoguard-host-{observation,daily-audit}", "sha256sum --check --status");
+        assertThat(read(root.resolve("scripts/install-host-observation.sh"))).containsSubsequence(
+            "fail audit_already_present", "trap audit_rollback EXIT", "fail unexpected_audit_unit",
+            "systemctl start", "systemctl enable --now", "audit_status", "daily_audit=verified");
         assertThat(read(root.resolve("scripts/install-host-observation.sh"))).containsSubsequence(
             "flock -n", "fail modified_unit", "fail unmanaged_collector", "trap upgrade_cleanup EXIT",
             "swapping=yes", "mv -fT", "latest > first", "host_upgrade=verified", "timer_sample_timeout");
