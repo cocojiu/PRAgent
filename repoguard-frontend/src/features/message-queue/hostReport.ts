@@ -19,6 +19,24 @@ function dayLabel(data: Record<string, unknown>) {
   return date;
 }
 
+const reasonLabels = new Map([
+  ["starting", "启动中"], ["no_healthcheck", "未配置健康检查"], ["inspect_timeout", "查询超时"],
+  ["inspect_error", "查询失败"], ["unrecognized", "状态未识别"], ["unspecified", "未记录原因"]
+]);
+
+function reasonText(value: unknown, unknown: number) {
+  if (value === undefined) return unknown ? "未记录原因" : "—";
+  let total = 0;
+  const parts = Object.entries(object(value)).map(([code, amount]) => {
+    const label = reasonLabels.get(code);
+    if (!label || !count(amount)) throw new Error("未知原因无效");
+    total += count(amount);
+    return label + " " + amount;
+  });
+  if (total !== unknown) throw new Error("未知原因数量不匹配");
+  return parts.join("、") || "—";
+}
+
 function summary(data: Record<string, unknown>, date: string) {
   const expected = count(data.expected);
   const sampled = count(data.sampled);
@@ -31,7 +49,7 @@ function summary(data: Record<string, unknown>, date: string) {
     const failed = count(item.failed);
     const unknown = count(item.unknown);
     if (ok + failed + unknown !== sampled) throw new Error("样本数不一致");
-    return { name, ok, failed, unknown };
+    return { name, ok, failed, unknown, reasons: reasonText(item.unknownReasons, unknown) };
   });
   const metric = (key: string) => data[key] == null ? "—" : count(data[key]).toLocaleString("zh-CN");
   return { date, expected, sampled, missing, rows,

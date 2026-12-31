@@ -14,10 +14,11 @@
         <strong v-if="report.stale">导出时数据已过期</strong>
       </p>
       <table>
-        <thead><tr><th>服务</th><th>正常</th><th>失败</th><th>未知</th></tr></thead>
+        <thead><tr><th>服务</th><th>正常</th><th>失败</th><th>未知</th><th>未知原因</th></tr></thead>
         <tbody>
           <tr v-for="row in period.rows" :key="row.name">
             <th scope="row">{{ row.name }}</th><td>{{ row.ok }}</td><td>{{ row.failed }}</td><td>{{ row.unknown }}</td>
+            <td>{{ row.reasons }}</td>
           </tr>
         </tbody>
       </table>

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Five-minute host-local availability samples. No external clients or credentials."""
 import argparse
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import fcntl
 import http.client
@@ -11,6 +12,7 @@ from pathlib import Path
 import shutil
 from statistics import median
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -18,6 +20,35 @@ ZONE = timezone(timedelta(hours=8))
 INTERVAL = 300
 SERVICES = ('backend', 'backend-worker', 'mysql', 'rabbitmq')
 CHECKS = SERVICES + ('edge',)
+UNKNOWN_REASONS = ('starting', 'no_healthcheck', 'inspect_timeout', 'inspect_error', 'unrecognized')
+
+
+def probe_container(service):
+    try:
+        status = subprocess.check_output(
+            ['docker', 'inspect', '--type', 'container', '--format',
+             '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}no_healthcheck{{end}}{{else}}stopped{{end}}',
+             'repoguard-' + service], stderr=subprocess.DEVNULL, timeout=5, text=True).strip()
+    except subprocess.TimeoutExpired:
+        return None, 'inspect_timeout'
+    except (OSError, subprocess.SubprocessError):
+        return None, 'inspect_error'
+    if status in ('healthy', 'unhealthy', 'stopped'):
+        return status == 'healthy', None
+    return None, status if status in ('starting', 'no_healthcheck') else 'unrecognized'
+
+
+def check_counts(rows, key):
+    reasons = Counter()
+    for row in rows:
+        if row[key] is None:
+            code = row.get('unknownReasons', {}).get(key)
+            reasons[code if code in UNKNOWN_REASONS else 'unspecified'] += 1
+    counts = dict(ok=sum(r[key] is True for r in rows), failed=sum(r[key] is False for r in rows),
+                  unknown=sum(reasons.values()))
+    if reasons:
+        counts['unknownReasons'] = dict(reasons)
+    return counts
 
 
 def collect(root):
@@ -36,14 +67,9 @@ def collect(root):
                   ramFreeMiB=memory['MemAvailable'] // 1024, ramTotalMiB=memory['MemTotal'] // 1024,
                   diskFreeMiB=usage.free // 1048576, diskTotalMiB=usage.total // 1048576)
     for service in SERVICES:
-        try:
-            status = subprocess.check_output(
-                ['docker', 'inspect', '--type', 'container', '--format',
-                 '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}unknown{{end}}{{else}}stopped{{end}}',
-                 'repoguard-' + service], stderr=subprocess.DEVNULL, timeout=5, text=True).strip()
-            sample[service] = {'healthy': True, 'unhealthy': False, 'stopped': False}.get(status)
-        except (OSError, subprocess.SubprocessError):
-            sample[service] = None
+        sample[service], reason = probe_container(service)
+        if reason:
+            sample.setdefault('unknownReasons', {})[service] = reason
     start = time.monotonic()
     connection = http.client.HTTPConnection('127.0.0.1', 80, timeout=5)
     try:
@@ -89,9 +115,7 @@ def summarize(state, start, end):
     rows = [r for r in state['rows'] if start <= r['slot'] < end]
     latency = sorted(r['edgeMs'] for r in rows)
     return dict(expected=end - start, sampled=len(rows), missing=end - start - len(rows),
-                checks={key: dict(ok=sum(r[key] is True for r in rows),
-                                  failed=sum(r[key] is False for r in rows),
-                                  unknown=sum(r[key] is None for r in rows)) for key in CHECKS},
+                checks={key: check_counts(rows, key) for key in CHECKS},
                 peakCpuPercent=max((r['cpuPercent'] for r in rows if r['cpuPercent'] is not None), default=None),
                 minRamFreeMiB=min((r['ramFreeMiB'] for r in rows), default=None),
                 minDiskFreeMiB=min((r['diskFreeMiB'] for r in rows), default=None),
@@ -109,13 +133,23 @@ def rolling(state, now):
     for slot in range(end - 288, end):
         row = rows.get(slot)
         points.append([row['cpuPercent'], row['ramFreeMiB'], row['diskFreeMiB']] if row else None)
-    days = None
-    if None not in points:
-        # Hourly medians suppress short-lived backup spikes. Their centers are 23 hours apart.
-        used = median(p[2] for p in points[:12]) - median(p[2] for p in points[-12:])
-        if used > 0:
-            days = round(points[-1][2] * 23 / (used * 24), 1)
+    days = None if is_stale(state, now) else disk_days(points)
     return dict(windows=windows, resources=points, diskDays=days)
+
+
+def is_stale(state, now):
+    return not 0 <= now - state['sampled'] < 3 * INTERVAL
+
+
+def disk_days(points):
+    # Match resourceTrend.ts, including rounding positive half-tenths up.
+    if len(points) != 288 or None in points:
+        return None
+    hourly = [median(p[2] for p in points[i:i + 12]) for i in range(0, 288, 12)]
+    rates = [(hourly[i] - hourly[j]) / (j - i) for i in range(24) for j in range(i + 1, 24)]
+    if hourly[-1] >= hourly[0] or sum(rate > 0 for rate in rates) * 4 < 3 * len(rates):
+        return None
+    return math.floor(hourly[-1] * 10 / (24 * median(rates)) + 0.5) / 10
 
 
 def publish(path, data):
@@ -130,11 +164,38 @@ def publish(path, data):
         Path(stream.name).unlink(missing_ok=True)
 
 
+def check_day(data, requested):
+    previous = data['yesterday']
+    date = datetime.strptime(requested, '%Y-%m-%d').date()
+    if requested != str(date) or previous['date'] != requested or data['today']['date'] != str(date + timedelta(days=1)):
+        raise ValueError('unexpected_report_date')
+    if data['stale'] is not False or previous['expected'] != 288 or previous['sampled'] != 288 or previous['missing'] != 0:
+        raise ValueError('incomplete_daily_coverage')
+    for key in CHECKS:
+        check = previous['checks'][key]
+        counts = [check[field] for field in ('ok', 'failed', 'unknown')]
+        if any(type(n) is not int or n < 0 for n in counts) or sum(counts) != 288:
+            raise ValueError('invalid_daily_counts')
+    return previous
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['sample', 'status'])
+    parser.add_argument('mode', choices=['sample', 'status', 'check-day'])
     parser.add_argument('--root', type=Path, default=Path('/opt/repoguard'))
+    parser.add_argument('--date')
     args = parser.parse_args()
+    if args.mode == 'check-day':
+        if not args.date:
+            parser.error('check-day requires --date')
+        previous = check_day(json.load(sys.stdin), args.date)
+        print(f"coverage_date={args.date} sampled=288 missing=0")
+        for key in CHECKS:
+            check = previous['checks'][key]
+            print(f"{key} failed={check['failed']} unknown={check['unknown']}")
+        return 0
+    if args.date is not None:
+        parser.error('--date requires check-day')
     directory = args.root / '.deploy-state'
     for folder in (args.root, directory):
         if folder.resolve(strict=True) != folder or folder.stat().st_uid != os.geteuid() or folder.stat().st_mode & 0o022:
@@ -165,7 +226,7 @@ def main():
         current = report(state, str(today), now)
         if args.mode == 'sample':
             publish(directory / 'host-observation-yesterday.json', report(state, str(today - timedelta(days=1)), now))
-        stale = not 0 <= now - state['sampled'] < 3 * INTERVAL
+        stale = is_stale(state, now)
         result = dict(stale=stale, alarms=state['alarms'], today=current, latest=state['rows'][-1])
         if not writing:
             result.update(rolling(state, now))
