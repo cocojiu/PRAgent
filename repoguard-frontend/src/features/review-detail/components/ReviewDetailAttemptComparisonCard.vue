@@ -28,13 +28,13 @@
       <p v-if="exportError" role="alert">{{ exportError }}</p>
       <section v-if="timing && timedAttempt" class="stage-timing" aria-label="分阶段耗时">
         <h3>第 {{ timedAttempt.attemptNo }} 次执行 · {{ timing.execution }}</h3>
-        <p>{{ timedAttempt.attemptNo === 1 ? "首次排队" : "任务创建至本次开始（含此前执行）" }} · {{ timing.wait }}</p>
+        <p>{{ timedAttempt.attemptNo === 1 ? "首次排队" : "重试等待" }} · {{ timing.wait }}</p>
         <div v-for="stage in timing.stages" :key="stage.label">
           <span>{{ stage.label }}</span>
           <strong>{{ stage.duration }}</strong>
           <span v-if="stage.share !== null">{{ stage.share }}%</span>
         </div>
-        <small>占比按执行总时长计算。模型调用详见 LLM 状态，异步评论耗时见发布历史。</small>
+        <small>缺少入队时间或历史重试记录可能包含此前执行。占比按执行总时长计算。规则和模型分项见任务时间线，异步评论见发布历史。</small>
       </section>
     </div>
     <el-alert v-if="error" type="warning" :title="error" show-icon :closable="false" />

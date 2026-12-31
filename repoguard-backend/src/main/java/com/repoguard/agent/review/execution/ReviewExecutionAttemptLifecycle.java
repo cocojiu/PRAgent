@@ -38,17 +38,6 @@ public class ReviewExecutionAttemptLifecycle {
     private final RepoGuardMetrics metrics;
     private final ObjectMapper objectMapper;
 
-    public ReviewExecutionAttemptLifecycle(
-        ReviewExecutionAttemptMapper attemptMapper,
-        ReviewTaskMapper taskMapper,
-        ReviewFindingMapper findingMapper,
-        ChangedFileMapper changedFileMapper,
-        RepoGuardMetrics metrics
-    ) {
-        this(attemptMapper, taskMapper, findingMapper, changedFileMapper, metrics,
-            new com.repoguard.agent.config.JacksonConfig().objectMapper());
-    }
-
     @Autowired
     public ReviewExecutionAttemptLifecycle(
         ReviewExecutionAttemptMapper attemptMapper,
@@ -105,7 +94,7 @@ public class ReviewExecutionAttemptLifecycle {
         attempt.setReviewMs(0L);
         attempt.setPersistMs(0L);
         attempt.setTotalMs(0L);
-        attempt.setQueuedAt(task.getCreatedAt() == null ? startedAt : task.getCreatedAt());
+        attempt.setQueuedAt(ReviewAttemptStageDurations.queueTime(task.getCreatedAt(), startedAt));
         attempt.setStartedAt(startedAt);
         attempt.setCreatedAt(startedAt);
         if (attemptMapper.insert(attempt) != 1 || attempt.getId() == null) {
@@ -131,17 +120,8 @@ public class ReviewExecutionAttemptLifecycle {
         String budgetExhaustedStage
     ) {
         Objects.requireNonNull(result, "result");
-        ReviewExecutionProvenance provenance = result.executionProvenance();
-        finish(
-            attempt,
-            stages,
-            finishedAt,
-            attemptStatus,
-            failureCategory,
-            budgetExhaustedStage,
-            result,
-            provenance
-        );
+        finish(attempt, stages, finishedAt, attemptStatus, failureCategory, budgetExhaustedStage,
+            result, result.executionProvenance());
     }
 
     public void fail(

@@ -8,33 +8,15 @@ import java.time.LocalDateTime;
 import org.springframework.stereotype.Component;
 
 @Component
-class ReviewExecutionResultWriter {
-
-    private final RepositorySuppressionService suppressions;
-    private final ReviewExecutionTaskTerminalWriter taskTerminalWriter;
-    private final ChangedFileReplacementService changedFileReplacementService;
-    private final ReviewFindingReplacementService findingReplacementService;
-    private final ReviewExecutionTimelineRecorder timelineRecorder;
-    private final ReviewExecutionMetricsRecorder metricsRecorder;
-    private final ReviewExecutionCacheInvalidator cacheInvalidator;
-
-    ReviewExecutionResultWriter(
-        ReviewExecutionTaskTerminalWriter taskTerminalWriter,
-        ChangedFileReplacementService changedFileReplacementService,
-        ReviewFindingReplacementService findingReplacementService,
-        ReviewExecutionTimelineRecorder timelineRecorder,
-        ReviewExecutionMetricsRecorder metricsRecorder,
-        ReviewExecutionCacheInvalidator cacheInvalidator,
-        RepositorySuppressionService suppressions
-    ) {
-        this.suppressions = suppressions;
-        this.taskTerminalWriter = taskTerminalWriter;
-        this.changedFileReplacementService = changedFileReplacementService;
-        this.findingReplacementService = findingReplacementService;
-        this.timelineRecorder = timelineRecorder;
-        this.metricsRecorder = metricsRecorder;
-        this.cacheInvalidator = cacheInvalidator;
-    }
+record ReviewExecutionResultWriter(
+    ReviewExecutionTaskTerminalWriter taskTerminalWriter,
+    ChangedFileReplacementService changedFileReplacementService,
+    ReviewFindingReplacementService findingReplacementService,
+    ReviewExecutionTimelineRecorder timelineRecorder,
+    ReviewExecutionMetricsRecorder metricsRecorder,
+    ReviewExecutionCacheInvalidator cacheInvalidator,
+    RepositorySuppressionService suppressions
+) {
 
     WriteResult applyCompleted(
         ReviewTask task,

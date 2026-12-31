@@ -40,7 +40,7 @@ class ReviewExecutionAttemptLifecycleTest {
         taskMapper,
         findingMapper,
         changedFileMapper,
-        metrics
+        metrics, new com.repoguard.agent.config.JacksonConfig().objectMapper()
     );
 
     @Test

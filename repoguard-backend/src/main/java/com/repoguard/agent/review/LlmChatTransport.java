@@ -1,5 +1,7 @@
 package com.repoguard.agent.review;
 
+import com.repoguard.agent.review.execution.ReviewAttemptStageDurations;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.external.ExternalHttpRequestFactory;
@@ -75,7 +77,7 @@ final class LlmChatTransport {
             if (Thread.currentThread().isInterrupted() || remaining.getAsLong() <= 0) {
                 throw new LlmUsageBudgetLedger.AdmissionDeniedException("llm_budget_deadline_exhausted");
             }
-            return executeRequest(settings, payload, capability);
+            return ReviewAttemptStageDurations.measure(ReviewAttemptStageDurations.Phase.MODEL, () -> executeRequest(settings, payload, capability));
         };
         java.util.function.Supplier<JsonNode> accounted = ledger == null ? request : () -> ledger.execute(
             task, callKey, operation, settings, systemPrompt, userPrompt, outputLimit, payload, request, responseExtractor::extractUsage);

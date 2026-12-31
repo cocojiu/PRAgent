@@ -62,6 +62,11 @@ class ReviewExecutionWorkflow {
     }
 
     void execute(ReviewTaskMessage message, ReviewTask task) {
+        var stages = new ReviewAttemptStageDurations();
+        stages.run(message == null ? null : message.queuedAt(), () -> executeAttempt(message, task, stages));
+    }
+
+    private void executeAttempt(ReviewTaskMessage message, ReviewTask task, ReviewAttemptStageDurations stages) {
         try (var _ = executionLog.withExecutionContext(message, task)) {
             if (task == null) {
                 executionLog.taskNotFound(message);
@@ -76,7 +81,6 @@ class ReviewExecutionWorkflow {
             ReviewDeadline executionDeadline = ReviewDeadline.startingNow(Duration.ofMillis(executionBudgetMs));
             ReviewDeadline workDeadline = executionDeadline.reserving(Duration.ofMillis(persistenceReserveMs));
             ReviewDeadline terminalDeadline = executionDeadline.extending(Duration.ofMillis(terminalPersistenceGraceMs));
-            ReviewAttemptStageDurations stages = new ReviewAttemptStageDurations();
             String claimId = terminalCoordinator.newClaimId();
             ReviewExecutionTerminalCoordinator.ClaimedExecution claimed = terminalCoordinator.claim(
                 task,
