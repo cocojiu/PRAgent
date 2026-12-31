@@ -1,5 +1,7 @@
 package com.repoguard.agent.review;
 
+import com.repoguard.agent.review.execution.ReviewAttemptStageDurations;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -101,6 +103,10 @@ public class RuleBasedPullRequestReviewer {
 
     /** Uses one immutable rule snapshot supplied by an isolated preflight run. */
     public ReviewResult review(PullRequestDiff diff, ReviewDeadline deadline, Map<String, ReviewRuleSettings> configuredRules) {
+        return ReviewAttemptStageDurations.measure(ReviewAttemptStageDurations.Phase.RULES, () -> scan(diff, deadline, configuredRules));
+    }
+
+    private ReviewResult scan(PullRequestDiff diff, ReviewDeadline deadline, Map<String, ReviewRuleSettings> configuredRules) {
         List<RuleMatch> matches = new ArrayList<>();
         List<PullRequestChangedFile> files = diff.files() == null ? List.of() : diff.files();
         boolean budgetExhausted = false;

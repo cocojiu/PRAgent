@@ -1,5 +1,7 @@
 package com.repoguard.agent.review;
 
+import com.repoguard.agent.review.execution.ReviewAttemptStageDurations;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -56,7 +58,7 @@ final class LlmChunkReviewScheduler {
                 while (nextChunkIndex < llmChunkLimit && inFlight.size() < maxInFlightChunks && !budget.exhausted()) {
                     int index = nextChunkIndex++;
                     PullRequestDiffChunk chunk = chunks.get(index);
-                    FutureTask<T> future = new FutureTask<>(() -> reviewer.review(chunk)) {
+                    FutureTask<T> future = new FutureTask<>(ReviewAttemptStageDurations.capture(() -> reviewer.review(chunk))) {
                         @Override protected void done() { completed.add(index); }
                     };
                     try {

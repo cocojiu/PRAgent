@@ -18,43 +18,30 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 @Component
-class ReviewExecutionTerminalCoordinator {
-
+record ReviewExecutionTerminalCoordinator(
+    ReviewExecutionTransactionRunner transactionRunner,
+    ReviewExecutionTimelineRecorder timelineRecorder,
+    ReviewTaskClaimService claimService,
+    ReviewExecutionFailureHandler failureHandler,
+    ReviewExecutionSupersededHandler supersededHandler,
+    ReviewExecutionResultWriter resultWriter,
+    ReviewExecutionNotifier notifier,
+    ReviewExecutionAttemptLifecycle attemptLifecycle,
+    ReviewTaskRecoveryPolicy recoveryPolicy,
+    ReviewExecutionStageTimer stageTimer
+) {
     private static final Logger LOGGER = LoggerFactory.getLogger(ReviewExecutionTerminalCoordinator.class);
-
-    private final ReviewExecutionTransactionRunner transactionRunner;
-    private final ReviewExecutionTimelineRecorder timelineRecorder;
-    private final ReviewTaskClaimService claimService;
-    private final ReviewExecutionFailureHandler failureHandler;
-    private final ReviewExecutionSupersededHandler supersededHandler;
-    private final ReviewExecutionResultWriter resultWriter;
-    private final ReviewExecutionNotifier notifier;
-    private final ReviewExecutionAttemptLifecycle attemptLifecycle;
-    private final ReviewTaskRecoveryPolicy recoveryPolicy;
-    private final ReviewExecutionStageTimer stageTimer;
-
-    ReviewExecutionTerminalCoordinator(
-        ReviewExecutionTransactionRunner transactionRunner,
-        ReviewExecutionTimelineRecorder timelineRecorder,
-        ReviewTaskClaimService claimService,
-        ReviewExecutionFailureHandler failureHandler,
-        ReviewExecutionSupersededHandler supersededHandler,
-        ReviewExecutionResultWriter resultWriter,
-        ReviewExecutionNotifier notifier,
-        ReviewExecutionAttemptLifecycle attemptLifecycle,
-        ReviewTaskRecoveryPolicy recoveryPolicy,
-        ReviewExecutionStageTimer stageTimer
-    ) {
-        this.transactionRunner = Objects.requireNonNull(transactionRunner, "transactionRunner");
-        this.timelineRecorder = Objects.requireNonNull(timelineRecorder, "timelineRecorder");
-        this.claimService = Objects.requireNonNull(claimService, "claimService");
-        this.failureHandler = Objects.requireNonNull(failureHandler, "failureHandler");
-        this.supersededHandler = Objects.requireNonNull(supersededHandler, "supersededHandler");
-        this.resultWriter = Objects.requireNonNull(resultWriter, "resultWriter");
-        this.notifier = Objects.requireNonNull(notifier, "notifier");
-        this.attemptLifecycle = Objects.requireNonNull(attemptLifecycle, "attemptLifecycle");
-        this.recoveryPolicy = Objects.requireNonNull(recoveryPolicy, "recoveryPolicy");
-        this.stageTimer = Objects.requireNonNull(stageTimer, "stageTimer");
+    ReviewExecutionTerminalCoordinator {
+        Objects.requireNonNull(transactionRunner, "transactionRunner");
+        Objects.requireNonNull(timelineRecorder, "timelineRecorder");
+        Objects.requireNonNull(claimService, "claimService");
+        Objects.requireNonNull(failureHandler, "failureHandler");
+        Objects.requireNonNull(supersededHandler, "supersededHandler");
+        Objects.requireNonNull(resultWriter, "resultWriter");
+        Objects.requireNonNull(notifier, "notifier");
+        Objects.requireNonNull(attemptLifecycle, "attemptLifecycle");
+        Objects.requireNonNull(recoveryPolicy, "recoveryPolicy");
+        Objects.requireNonNull(stageTimer, "stageTimer");
     }
 
     String newClaimId() {
@@ -131,7 +118,9 @@ class ReviewExecutionTerminalCoordinator {
             () -> transactionRunner.execute(deadline, "persist_failure", () -> {
                 boolean applied = failureHandler.applyFailure(task, startedAt, claimId, failure);
                 if (applied) {
-                    failAttempt(attempt, stages, task.getFinishedAt(), failure);
+                    if (attempt != null) {
+                        attemptLifecycle.fail(attempt, stages, task.getFinishedAt(), failureHandler.failureCategory(failure));
+                    }
                     notifier.reviewFailed(task);
                 }
                 return applied;
@@ -189,17 +178,6 @@ class ReviewExecutionTerminalCoordinator {
             partial ? (budgetStage == null ? "INCOMPLETE_ASSESSMENT" : ReviewBudgetExceededException.CATEGORY) : null,
             budgetStage
         );
-    }
-
-    private void failAttempt(
-        ReviewExecutionAttempt attempt,
-        ReviewAttemptStageDurations stages,
-        LocalDateTime finishedAt,
-        RuntimeException failure
-    ) {
-        if (attempt != null) {
-            attemptLifecycle.fail(attempt, stages, finishedAt, failureHandler.failureCategory(failure));
-        }
     }
 
     private void refreshAttemptDurations(ReviewExecutionAttempt attempt, ReviewAttemptStageDurations stages) {

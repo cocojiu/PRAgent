@@ -8,14 +8,12 @@ import com.repoguard.agent.review.execution.ReviewAttemptStageDurations;
 import org.springframework.stereotype.Component;
 
 @Component
-class ReviewExecutionStageTimer {
-
-    private final ReviewExecutionClock clock;
-    private final ReviewExecutionMetricsRecorder metricsRecorder;
-
-    ReviewExecutionStageTimer(ReviewExecutionClock clock, ReviewExecutionMetricsRecorder metricsRecorder) {
-        this.clock = Objects.requireNonNull(clock, "clock");
-        this.metricsRecorder = Objects.requireNonNull(metricsRecorder, "metricsRecorder");
+record ReviewExecutionStageTimer(
+    ReviewExecutionClock clock, ReviewExecutionMetricsRecorder metricsRecorder
+) {
+    ReviewExecutionStageTimer {
+        Objects.requireNonNull(clock, "clock");
+        Objects.requireNonNull(metricsRecorder, "metricsRecorder");
     }
 
     <T> T record(String stage, Supplier<T> action) {
@@ -24,21 +22,15 @@ class ReviewExecutionStageTimer {
 
     <T> T record(String stage, ReviewAttemptStageDurations stages, Supplier<T> action) {
         LocalDateTime startedAt = clock.now();
+        String result = "failed";
         try {
-            T result = action.get();
+            T value = action.get();
+            result = "success";
+            return value;
+        } finally {
             Duration duration = Duration.between(startedAt, clock.now());
-            metricsRecorder.recordStage(duration, stage, "success");
-            if (stages != null) {
-                stages.add(stage, duration);
-            }
-            return result;
-        } catch (RuntimeException ex) {
-            Duration duration = Duration.between(startedAt, clock.now());
-            metricsRecorder.recordStage(duration, stage, "failed");
-            if (stages != null) {
-                stages.add(stage, duration);
-            }
-            throw ex;
+            metricsRecorder.recordStage(duration, stage, result);
+            if (stages != null) stages.add(stage, duration);
         }
     }
 

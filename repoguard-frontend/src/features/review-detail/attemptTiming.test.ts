@@ -15,6 +15,16 @@ it("separates initial waiting from execution and counts only measured stages", (
   expect(timing.stages[2].duration).toBe("0 毫秒");
 });
 
+it("distinguishes pending work and running placeholders from completed zero durations", () => {
+  const zero = { ...attempt, totalMs: 0, diffFetchMs: 0, reviewMs: 0 };
+  const running = attemptTiming({ ...zero, status: "RUNNING" });
+  expect(running.execution).toBe("执行中");
+  expect(running.stages.every(stage => stage.duration === "待结算" && stage.share === null)).toBe(true);
+  expect(attemptTiming({ ...zero, status: "QUEUED" }).execution).toBe("尚未开始");
+  expect(attemptTiming({ ...zero, status: "ABANDONED" }).execution).toBe("—");
+  expect(attemptTiming({ ...zero, status: "COMPLETED" }).execution).toBe("0 毫秒");
+});
+
 it("does not invent durations or percentages for inconsistent or partial records", () => {
   for (const changes of [{ reviewMs: undefined }, { totalMs: 0 }, { totalMs: 500 }, { persistMs: -1 }]) {
     expect(attemptTiming({ ...attempt, ...changes }).stages.every(item => item.share === null)).toBe(true);

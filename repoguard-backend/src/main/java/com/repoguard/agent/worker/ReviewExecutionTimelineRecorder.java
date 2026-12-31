@@ -3,6 +3,7 @@ package com.repoguard.agent.worker;
 import com.repoguard.agent.entity.ReviewTask;
 import com.repoguard.agent.github.GithubPullRequestHeadChangedException;
 import com.repoguard.agent.review.ReviewResult;
+import com.repoguard.agent.review.execution.ReviewAttemptStageDurations;
 import com.repoguard.agent.timeline.ReviewTimelineAppender;
 import com.repoguard.agent.timeline.ReviewTimelineStatus;
 import java.time.LocalDateTime;
@@ -10,17 +11,13 @@ import java.util.Objects;
 import org.springframework.stereotype.Component;
 
 @Component
-class ReviewExecutionTimelineRecorder {
-
-    private final ReviewTimelineAppender timelineAppender;
-    private final ReviewExecutionTimelineLabelFormatter labelFormatter;
-
-    ReviewExecutionTimelineRecorder(
-        ReviewTimelineAppender timelineAppender,
-        ReviewExecutionTimelineLabelFormatter labelFormatter
-    ) {
-        this.timelineAppender = Objects.requireNonNull(timelineAppender, "timelineAppender");
-        this.labelFormatter = Objects.requireNonNull(labelFormatter, "labelFormatter");
+record ReviewExecutionTimelineRecorder(
+    ReviewTimelineAppender timelineAppender,
+    ReviewExecutionTimelineLabelFormatter labelFormatter
+) {
+    ReviewExecutionTimelineRecorder {
+        Objects.requireNonNull(timelineAppender, "timelineAppender");
+        Objects.requireNonNull(labelFormatter, "labelFormatter");
     }
 
     void reviewStarted(ReviewTask task, LocalDateTime eventTime) {
@@ -32,6 +29,7 @@ class ReviewExecutionTimelineRecorder {
     }
 
     void reviewGenerated(ReviewTask task, ReviewResult reviewResult, LocalDateTime eventTime) {
+        appendTimings(task, eventTime);
         timelineAppender.append(task.getId(), labelFormatter.reviewGenerated(reviewResult), eventTime, ReviewTimelineStatus.DONE, 4);
     }
 
@@ -46,7 +44,13 @@ class ReviewExecutionTimelineRecorder {
     }
 
     void reviewFailed(ReviewTask task, RuntimeException ex, LocalDateTime eventTime) {
+        appendTimings(task, eventTime);
         timelineAppender.append(task.getId(), labelFormatter.reviewFailed(ex), eventTime, ReviewTimelineStatus.FAILED, 5);
+    }
+
+    private void appendTimings(ReviewTask task, LocalDateTime eventTime) {
+        String summary = ReviewAttemptStageDurations.summary();
+        if (summary != null) timelineAppender.append(task.getId(), summary, eventTime, ReviewTimelineStatus.DONE);
     }
 
     void reviewSuperseded(

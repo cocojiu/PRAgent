@@ -20,6 +20,10 @@ export function durationLabel(ms?: number | null) {
 }
 
 export function attemptTiming(attempt: ReviewExecutionAttempt) {
+  const status = attempt.status.toUpperCase();
+  const running = status === "RUNNING";
+  const pending = status === "QUEUED" || status === "PENDING";
+  const interrupted = ["ABANDONED", "FAILED", "SUPERSEDED"].includes(status);
   const execution = attempt.totalMs;
   const rows = [
     { label: "获取代码", ms: attempt.diffFetchMs },
@@ -28,12 +32,13 @@ export function attemptTiming(attempt: ReviewExecutionAttempt) {
   ];
   const known = rows.every(row => durationLabel(row.ms) !== "—");
   const sum = rows.reduce((acc, row) => acc + (row.ms ?? 0), 0);
-  const comparable = known && execution != null && Number.isSafeInteger(execution) && execution >= sum && execution > 0;
+  const comparable = !running && !pending && !interrupted && known && execution != null
+    && Number.isSafeInteger(execution) && execution >= sum && execution > 0;
   return {
     wait: durationLabel(elapsed(attempt.queuedAt, attempt.startedAt)),
-    execution: durationLabel(execution),
+    execution: pending ? "尚未开始" : running ? "执行中" : interrupted && execution === 0 ? "—" : durationLabel(execution),
     stages: rows.map(({ label, ms }) => ({
-      label, duration: durationLabel(ms),
+      label, duration: pending ? "未执行" : running ? "待结算" : interrupted && ms === 0 ? "—" : durationLabel(ms),
       share: comparable && ms != null ? Math.round(1000 * ms / execution) / 10 : null
     }))
   };
