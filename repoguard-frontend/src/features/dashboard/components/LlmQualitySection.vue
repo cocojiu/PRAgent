@@ -61,6 +61,7 @@
         </template>
       </el-table>
     </article>
+    <QualityReport />
     <ReviewEfficiencyPanel v-if="efficiency?.length" :rows="efficiency" :limited="efficiencyLimited" />
   </section>
 </template>
@@ -68,6 +69,7 @@
 <script setup lang="ts">
 import { qualityWarning } from "../reviewEfficiency";
 import { computed } from "vue";
+import QualityReport from "./QualityReport.vue";
 import ReviewEfficiencyPanel from "./ReviewEfficiencyPanel.vue";
 import type { ReviewEfficiency } from "@/types";
 import type { EChartsOption } from "echarts";
