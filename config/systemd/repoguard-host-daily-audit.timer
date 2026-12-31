@@ -1,0 +1,10 @@
+[Unit]
+Description=Check yesterday's observations and catch up after downtime
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:17:00 Asia/Shanghai
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

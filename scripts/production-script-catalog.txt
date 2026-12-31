@@ -1,5 +1,6 @@
 # name|owner|trigger|lifecycle
 host-observation.py|Host availability and daily coverage|repoguard-host-observation.timer or operator status|Retire after replacement measures gaps independently of the application and operator workstation.
+host-daily-audit.py|Record yesterday coverage and missed audits|Optional repoguard-host-daily-audit.timer|Retire after durable daily coverage receipts move to an independent monitor.
 install-host-observation.sh|Install the host sampler or atomically upgrade a known collector|production-observability-inventory.yml confirmed host_operation install or upgrade|Retire after a tested replacement supports protected installation, timer verification and failure cleanup.
 incremental-guard.py|Withdraw optional incremental permission on unsafe aggregate evidence|repoguard-incremental-guard.timer or offline operator preview|Retire after the Worker independently enforces matched quality and cost limits.
 backup-plan.py|MySQL backup operations|Operator local offline inventory and cost estimate|Retire when equivalent offline checks cover link ownership, checksums and dual-target cost.

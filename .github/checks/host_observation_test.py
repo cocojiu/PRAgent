@@ -262,5 +262,56 @@ class ObservationTest(unittest.TestCase):
                 self.assertEqual(2, host.main())
 
 
+class DailyAuditTest(unittest.TestCase):
+    def setUp(self):
+        self.audit = module('host-daily-audit')
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.now = int(host.datetime(2027, 1, 1, 0, 17, tzinfo=host.ZONE).timestamp())
+        self.rows = [sample(slot=self.now // 300 - 291 + i) for i in range(288)]
+
+    def save(self, rows):
+        host.publish(self.root / 'host-observation.json', dict(rows=rows))
+
+    def test_gap_repair_and_idempotent_service_failure(self):
+        audit = self.audit.audit
+        self.save(self.rows[1:])
+        self.assertEqual([0], audit(self.root, self.now)['missingSlots'])
+        self.rows[-1]['backend'] = None
+        self.save(self.rows)
+        record = audit(self.root, self.now + 30)
+        self.assertEqual('DEGRADED', record['result'])
+        self.assertEqual(['backend'], record['affected'])
+        self.save([])
+        with patch.object(self.audit.host, 'publish', side_effect=AssertionError):
+            self.assertEqual(record, audit(self.root, self.now + 3600))
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Requires private file locking')
+    def test_cli_is_offline_and_idempotent(self):
+        directory = self.root / '.deploy-state'
+        directory.mkdir(mode=0o700)
+        host.publish(directory / 'host-observation.json', dict(rows=self.rows))
+        with patch.object(host.time, 'time', return_value=self.now), patch.object(
+                sys, 'argv', ['audit', '--root', str(self.root)]):
+            self.assertEqual(0, self.audit.main())
+            self.assertEqual(0, self.audit.main())
+        self.assertEqual(0o600, (directory / 'host-daily-audit.json').stat().st_mode & 0o777)
+
+    def test_duplicate_future_and_missing_days(self):
+        audit = self.audit.audit
+        self.save(self.rows + self.rows[:1])
+        with self.assertRaises(ValueError):
+            audit(self.root, self.now)
+        with self.assertRaises(ValueError):
+            audit(self.root, self.now, '2027-01-01')
+        self.save(self.rows)
+        self.assertEqual('OK', audit(self.root, self.now)['result'])
+        later = self.now + 2 * 86400
+        self.assertEqual('INCOMPLETE', audit(self.root, later)['result'])
+        self.assertEqual('MISSED', audit(self.root, later, '2027-01-01')['result'])
+        self.assertEqual('OK', audit(self.root, later, '2026-12-31')['result'])
+
+
 if __name__ == '__main__':
     unittest.main()

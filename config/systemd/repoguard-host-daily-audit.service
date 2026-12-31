@@ -1,0 +1,18 @@
+[Unit]
+Description=Audit the previous Beijing day of RepoGuard host observations
+After=repoguard-host-observation.service
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /opt/repoguard/scripts/host-daily-audit.py
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/repoguard/.deploy-state
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=30
+MemoryMax=128M

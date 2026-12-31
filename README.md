@@ -279,6 +279,10 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 
 `host_operation` 选择 `status` 时只读检查定时器和已有快照，不主动采样。首次安装后至少跨过一个五分钟时段，核对 `LastTriggerUSec` 和新快照的 `latest.slot`。从运行制品 `host-observation-<运行编号>-<尝试次数>` 下载 `host-status.json`，保留三天。若快照过期或存在告警，检查会失败并尝试保存报告。停用使用 `systemctl disable --now repoguard-host-observation.timer`。
 
+可选的独立日报复核不依赖个人电脑。需另行批准后，在已安装采集器的主机把同版本 `scripts/host-daily-audit.py` 安装至 `/opt/repoguard/scripts/`，将 `config/systemd/repoguard-host-daily-audit.{service,timer}` 安装至 `/etc/systemd/system/`，均由 root 持有且其他用户不可写。执行 `systemctl daemon-reload` 和 `systemctl enable --now repoguard-host-daily-audit.timer`，停用使用 `systemctl disable --now repoguard-host-daily-audit.timer`。合并或发布镜像不会启用。
+
+每天北京时间 00:17 自动复核昨日 288 个时段，06:17、12:17、18:17 补查，开机可补触发。相同日期在文件锁内去重，完整回执固定，缺测回执仅在缺口严格缩小时更新。`.deploy-state/host-daily-audit.json` 保留最近 31 天。运行 `python3 -I -B /opt/repoguard/scripts/host-daily-audit.py --date YYYY-MM-DD` 复核昨日或读取已存回执。OK 返回 0，DEGRADED 表示存在失败或未知，INCOMPLETE 列出从 0 开始的缺测序号，MISSED 表示两次复核之间漏跑且无法重建，三者均返回 2。首次运行不推算此前日期。仅检查昨日，不保证当前仍然健康，也不发送通知。
+
 每五分钟检查 API、Worker、MySQL、RabbitMQ 的 Docker 健康状态，记录 CPU、内存、部署盘和本机 Caddy 的 `/healthz` 响应耗时。后者仅覆盖本机入口，公网端点仍由 GitHub Production Availability 独立探测。运行 `python3 -I -B /opt/repoguard/scripts/host-observation.py status` 查看当天覆盖率。保留最近 576 个时段，按北京时间在下一次采样时将前一天的统计写入 `.deploy-state/host-observation-yesterday.json`。每天应有 288 轮，未执行的时段记为缺测，不推断服务故障。容器状态不可读归为 unknown。
 
 同项连续三轮异常时告警，恢复后清除。间断会重置连续次数。最近样本已达 15 分钟或不可读时报告采样异常。外部通知默认关闭，需在已有授权和已配置通知通道的前提下，为独立的 `repoguard-disk-notify.service` 设置 `REPOGUARD_HOST_ALERTS=true` 并运行其定时器。相同告警每小时最多提醒一次。主机彻底停机时本机无法发送告警。
