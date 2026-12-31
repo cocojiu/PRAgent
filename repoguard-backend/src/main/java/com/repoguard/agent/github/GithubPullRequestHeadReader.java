@@ -105,7 +105,7 @@ public class GithubPullRequestHeadReader {
             throw new IllegalStateException("GitHub pull request updated_at is invalid", ex);
         }
         return new GithubPullRequestHeadSnapshot(sha.trim(), updatedAt,
-            response.base() == null ? null : response.base().sha());
+            response.base() == null ? null : response.base().sha(), response.changedFiles());
     }
 
     /** Resolve only immutable base contents, with matching PR state before and after the reads. */
@@ -170,14 +170,16 @@ public class GithubPullRequestHeadReader {
     private record GithubPullRequestResponse(
         GithubPullRequestHead head,
         GithubPullRequestHead base,
-        @JsonProperty("updated_at") String updatedAt
+        @JsonProperty("updated_at") String updatedAt,
+        @JsonProperty("changed_files") Integer changedFiles
     ) {
     }
 
     private record GithubPullRequestHead(String sha) {
     }
 
-    public record GithubPullRequestHeadSnapshot(String sha, LocalDateTime updatedAt, String baseSha) {
+    public record GithubPullRequestHeadSnapshot(String sha, LocalDateTime updatedAt, String baseSha, Integer changedFiles) {
+        public GithubPullRequestHeadSnapshot(String sha, LocalDateTime time, String base) { this(sha, time, base, null); }
         public GithubPullRequestHeadSnapshot(String sha, LocalDateTime updatedAt) { this(sha, updatedAt, null); }
         public GithubPullRequestHeadSnapshot {
             Objects.requireNonNull(sha, "sha");

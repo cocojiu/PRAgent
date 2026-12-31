@@ -42,6 +42,10 @@ export const timelineLabelText = (label: string) => {
   if (label === "Review started") {
     return "开始审查";
   }
+  if (label.startsWith("补丁覆盖 ")) {
+    const note = label.includes("请人工复核") ? "。请在原 PR 核对缺失文件，优先检查迁移、权限与配置" : "";
+    return label + note + "。仅统计拉取时可用的补丁，后续规则或模型可能只处理其中一部分。";
+  }
   if (label === "GitHub diff fetched") {
     return "已拉取 GitHub Diff";
   }

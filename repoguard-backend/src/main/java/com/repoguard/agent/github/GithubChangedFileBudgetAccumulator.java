@@ -1,6 +1,7 @@
 package com.repoguard.agent.github;
 
 import com.repoguard.agent.config.GithubDiffBudgetProperties;
+import com.repoguard.agent.review.DiffRiskClassifier;
 import com.repoguard.agent.review.PullRequestChangedFile;
 import com.repoguard.agent.review.PullRequestDiffTruncation;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +22,9 @@ final class GithubChangedFileBudgetAccumulator {
     private final EnumSet<PullRequestDiffTruncation.Reason> reasons =
         EnumSet.noneOf(PullRequestDiffTruncation.Reason.class);
     private long retainedBytes;
+    private int incomplete;
+    private int sensitiveGaps;
+    private final DiffRiskClassifier risk = new DiffRiskClassifier();
 
     GithubChangedFileBudgetAccumulator(GithubDiffBudgetProperties properties) {
         this(properties, System::nanoTime);
@@ -35,6 +39,20 @@ final class GithubChangedFileBudgetAccumulator {
         long timeoutNanos = this.properties.getTotalTimeoutMs() * 1_000_000L;
         long now = nanoTime.getAsLong();
         this.deadlineNanos = Long.MAX_VALUE - now < timeoutNanos ? Long.MAX_VALUE : now + timeoutNanos;
+    }
+
+    private boolean incompletePatch(PullRequestChangedFile file, PullRequestChangedFile retained) {
+        String patch = retained.patch();
+        if (patch == null || patch.isBlank() || !patch.equals(file.patch())) return true;
+        if (file.additions() == null || file.deletions() == null) return false;
+        int added = 0;
+        int deleted = 0;
+        for (int i = 0; i < patch.length(); i++) {
+            if (i != 0 && patch.charAt(i - 1) != '\n') continue;
+            if (patch.charAt(i) == '+') added++;
+            if (patch.charAt(i) == '-') deleted++;
+        }
+        return added != file.additions() || deleted != file.deletions();
     }
 
     boolean acceptPage(List<PullRequestChangedFile> pageItems, boolean sourceHasMore) {
@@ -56,6 +74,10 @@ final class GithubChangedFileBudgetAccumulator {
             if (fileBytes > properties.getMaxTotalBytes() - retainedBytes) {
                 reasons.add(PullRequestDiffTruncation.Reason.MAX_TOTAL_BYTES);
                 return false;
+            }
+            if (incompletePatch(file, retained)) {
+                incomplete++;
+                if (risk.priority(retained) < 4) sensitiveGaps++;
             }
             files.add(retained);
             retainedBytes += fileBytes;
@@ -89,7 +111,7 @@ final class GithubChangedFileBudgetAccumulator {
                 List.copyOf(reasons),
                 traversal.pagesFetched(),
                 files.size(),
-                retainedBytes
+                retainedBytes, null, incomplete, sensitiveGaps
             )
         );
     }

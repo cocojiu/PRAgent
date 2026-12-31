@@ -23,7 +23,7 @@ class ReviewSuppressionPersistenceTest {
         var task = new ReviewTask();
         task.setId(45L);
         task.setCurrentAttemptId(21L);
-        var diff = mock(PullRequestDiff.class);
+        var diff = new PullRequestDiff("owner", "repo", 1, java.util.List.of());
         var result = mock(ReviewResult.class);
         when(result.suppressionHits()).thenReturn(Set.of(4L, 5L));
         LocalDateTime start = LocalDateTime.now();

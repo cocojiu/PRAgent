@@ -13,6 +13,19 @@ import org.junit.jupiter.api.Test;
 class GithubChangedFileBudgetAccumulatorTest {
 
     @Test
+    void reportsMissingPartialAndUnfetchedFilesWithoutAssumingAnUnknownTotal() {
+        var accumulator = new GithubChangedFileBudgetAccumulator(properties());
+        accumulator.acceptPage(List.of(
+            new PullRequestChangedFile("a.sql", "modified", 1, 0, null),
+            new PullRequestChangedFile("b", "modified", 2, 0, "+one"),
+            new PullRequestChangedFile("c", "modified", 1, 1, "@@ hunk\n+one\n-two")
+        ), false);
+        var stats = accumulator.finish(new GithubPaginator.PageTraversal(1, false, false)).truncation();
+        assertThat(stats.withTotal(4).coverageLabel()).contains("25.0%", "可用 1", "缺失或不完整 3", "敏感缺口 1", "人工复核");
+        assertThat(stats.withTotal(2).coverageLabel()).contains("未知", "至少 2").doesNotContain("%");
+    }
+
+    @Test
     void truncatesOnePatchOnUtf8BoundaryAndReportsReason() {
         GithubDiffBudgetProperties properties = properties();
         properties.setMaxPatchBytes(5);
@@ -25,6 +38,7 @@ class GithubChangedFileBudgetAccumulatorTest {
         GithubChangedFileFetch result = accumulator.finish(new GithubPaginator.PageTraversal(1, false, false));
 
         assertThat(wantsMore).isTrue();
+        assertThat(result.truncation().incomplete()).isOne();
         assertThat(result.files().getFirst().patch()).isEqualTo("ab中");
         assertThat(result.files().getFirst().patch().getBytes(StandardCharsets.UTF_8)).hasSize(5);
         assertThat(result.truncation().reasons())

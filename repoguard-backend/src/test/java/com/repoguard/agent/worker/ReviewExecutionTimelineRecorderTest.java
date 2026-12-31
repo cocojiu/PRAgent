@@ -32,7 +32,7 @@ class ReviewExecutionTimelineRecorderTest {
         LocalDateTime eventTime = LocalDateTime.parse("2026-07-04T20:31:00");
         ReviewResult reviewResult = ReviewResult.completed("LOW", List.of());
 
-        recorder.diffFetched(task(), eventTime);
+        recorder.diffFetched(task(), eventTime, "GitHub diff fetched");
         recorder.reviewGenerated(task(), reviewResult, eventTime);
         recorder.reviewTerminal(task(), false, eventTime);
 

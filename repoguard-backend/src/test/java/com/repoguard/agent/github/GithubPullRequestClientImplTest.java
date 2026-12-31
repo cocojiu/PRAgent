@@ -222,6 +222,7 @@ class GithubPullRequestClientImplTest {
             PullRequestDiff diff = client.fetchPullRequestDiff(reviewTask());
 
             assertThat(diff.files()).hasSize(101);
+            assertThat(diff.truncation().totalFiles()).isEqualTo(101);
             assertThat(diff.files().get(100).filename()).isEqualTo("src/File101.java");
             assertThat(server.filesPageRequests()).containsExactly(1, 2);
         }
@@ -561,7 +562,7 @@ class GithubPullRequestClientImplTest {
                 && "/repos/octocat/api/pulls/7".equals(uri.getPath())) {
                 headRequests.incrementAndGet();
                 body = "{\"head\":{\"sha\":\"" + headSha.get()
-                    + "\"},\"updated_at\":\"2026-08-15T03:00:00Z\"}";
+                    + "\"},\"changed_files\":101,\"updated_at\":\"2026-08-15T03:00:00Z\"}";
             } else if ("/repos/octocat/api/pulls/7/files".equals(uri.getPath())) {
                 int failureStatus = filesFailureStatus.getAndSet(0);
                 if (failureStatus > 0) {

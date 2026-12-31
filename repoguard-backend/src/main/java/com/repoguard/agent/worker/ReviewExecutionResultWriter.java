@@ -39,7 +39,7 @@ record ReviewExecutionResultWriter(
         ReviewExecutionTaskTerminalWriter.CompletedTaskWrite taskWrite =
             taskTerminalWriter.applyCompleted(task, reviewResult, startedAt, claimId);
         changedFileReplacementService.replace(task.getId(), attemptId, diff);
-        timelineRecorder.diffFetched(task, taskWrite.finishedAt());
+        timelineRecorder.diffFetched(task, taskWrite.finishedAt(), diff.truncation().coverageLabel());
         int findingCount = findingReplacementService.replace(task.getId(), attemptId, reviewResult);
         // The terminal claim/attempt update above gates these writes in the same transaction.
         if (!reviewResult.suppressionHits().isEmpty()) {
