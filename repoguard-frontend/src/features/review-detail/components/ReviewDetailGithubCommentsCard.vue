@@ -183,6 +183,7 @@
           <div class="comment-history-batch-head">
             <div>
               <strong>{{ formatDateTime(batch.createdAt) }}</strong>
+              <span>回写批次耗时（含等待）{{ durationLabel(elapsed(batch.createdAt, batch.completedAt)) }}</span>
               <span :class="`status-pill ${publicationBatchStatusClass(batch.status)}`">
                 {{ publicationBatchStatusText(batch.status) }}
               </span>
@@ -268,6 +269,7 @@
 
 <script setup lang="ts">
 import { computed, watch } from "vue";
+import { durationLabel, elapsed } from "../attemptTiming";
 import Github from "@/components/icons/GithubIcon.vue";
 import { RouterLink } from "vue-router";
 import { formatDateTime } from "@/utils/dateTime";

@@ -26,6 +26,16 @@
       </label>
       <el-button :disabled="!selectedAttempt || exporting" @click="exportSummary">导出 JSON</el-button>
       <p v-if="exportError" role="alert">{{ exportError }}</p>
+      <section v-if="timing && timedAttempt" class="stage-timing" aria-label="分阶段耗时">
+        <h3>第 {{ timedAttempt.attemptNo }} 次执行 · {{ timing.execution }}</h3>
+        <p>{{ timedAttempt.attemptNo === 1 ? "首次排队" : "任务创建至本次开始（含此前执行）" }} · {{ timing.wait }}</p>
+        <div v-for="stage in timing.stages" :key="stage.label">
+          <span>{{ stage.label }}</span>
+          <strong>{{ stage.duration }}</strong>
+          <span v-if="stage.share !== null">{{ stage.share }}%</span>
+        </div>
+        <small>占比按执行总时长计算。模型调用详见 LLM 状态，异步评论耗时见发布历史。</small>
+      </section>
     </div>
     <el-alert v-if="error" type="warning" :title="error" show-icon :closable="false" />
     <el-skeleton v-else-if="loading" :rows="3" animated />
@@ -100,6 +110,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { attemptTiming } from "../attemptTiming";
 import { fetchReviewExecutionSummary } from "@/api/reviews";
 import { findingFeedbackStatusText } from "../reviewDetailDisplayMappers";
 import type { ReviewAttemptComparison, ReviewExecutionAttempt } from "@/types";
@@ -115,6 +126,8 @@ const props = defineProps<{
 
 const selectedAttemptId = ref<number | null>(null);
 const selectedAttempt = computed(() => props.attempts.find(item => item.id === selectedAttemptId.value));
+const timedAttempt = computed(() => selectedAttempt.value ?? props.attempts.find(item => item.current));
+const timing = computed(() => timedAttempt.value && attemptTiming(timedAttempt.value));
 const exporting = ref(false);
 const exportError = ref("");
 async function exportSummary() {
@@ -178,3 +191,10 @@ const comparabilityReason = (reason: string) => ({
 
 const shortSha = (sha: string) => sha.length > 12 ? `${sha.slice(0, 7)}…${sha.slice(-4)}` : sha;
 </script>
+
+<style scoped>
+.stage-timing { margin-top: 16px; line-height: 1.8; }
+.stage-timing div { display: flex; gap: 12px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.stage-timing strong { margin-left: auto; }
+.stage-timing small { color: var(--el-text-color-secondary); }
+</style>
