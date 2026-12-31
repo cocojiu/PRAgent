@@ -65,6 +65,30 @@ function slotTime(slot: number) {
   return new Date((slot * 300 + 28800) * 1000).toISOString().slice(0, 16).replace("T", " ");
 }
 
+function incidents(value: unknown, end: number, samples: unknown[]) {
+  if (value === undefined) return null;
+  const data = object(value);
+  if (!Array.isArray(data.events) || data.events.length > 24) throw new Error("事件数量无效");
+  const rows = data.events.map(item => {
+    const event = object(item);
+    const first = count(event.start);
+    const failed = count(event.failed);
+    const unknown = count(event.unknown);
+    const next = first + failed + unknown;
+    const present = (slot: number) => !!samples[slot - end + 288];
+    if (typeof event.service !== "string" || !Object.hasOwn(services, event.service)
+      || typeof event.restarted !== "boolean" || typeof event.imageChanged !== "boolean"
+      || first < end - 288 || next > end || next <= first
+      || event.recovery !== (present(next) ? next : null)) throw new Error("事件时间无效");
+    for (let slot = first; slot < next; slot++) if (!present(slot)) throw new Error("事件跨越缺测");
+    const changes = [event.restarted && "重新启动", event.imageChanged && "镜像变化"].filter(Boolean);
+    return { name: services[event.service as keyof typeof services], first: slotTime(first),
+      failed, unknown, minutes: (next - first) * 5, changes: changes.join("、") || "—",
+      recovery: event.recovery === null ? (next === end ? "截止时未恢复" : "后续缺测") : slotTime(next) };
+  });
+  return { rows, omitted: count(data.omitted) };
+}
+
 export function parseHostReport(text: string) {
   const input = object(JSON.parse(text));
   const data = object(input.today ?? input);
@@ -96,5 +120,5 @@ export function parseHostReport(text: string) {
   });
   const days = input.diskDays == null ? null : decimal(input.diskDays);
   if (days !== null && points.includes(null)) throw new Error("缺测无法预测");
-  return { ...base, trend: { points, days, times: points.map((_, i) => slotTime(end - 288 + i).slice(5)) } };
+  return { ...base, trend: { timeline: incidents(input.timeline, end, points), points, days, times: points.map((_, i) => slotTime(end - 288 + i).slice(5)) } };
 }

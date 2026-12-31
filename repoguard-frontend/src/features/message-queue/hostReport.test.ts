@@ -88,3 +88,16 @@ it("explains unknown worker checks without rendering arbitrary diagnostic string
   expect(() => parse({ starting: 1 })).toThrow();
   expect(() => parse({ private: 2 })).toThrow();
 });
+
+it("validates incident boundaries against available samples", () => {
+  const input = snapshot();
+  const start = input.windows[0].startSlot + 5;
+  const event = { service: "backend-worker", start, failed: 1, unknown: 2, recovery: start + 3,
+    restarted: true, imageChanged: true };
+  const parse = (changes = {}) => parseHostReport(JSON.stringify({ ...input,
+    timeline: { events: [{ ...event, ...changes }], omitted: 0 } })).trend?.timeline;
+  expect(parse()?.rows[0]).toMatchObject({ name: "Worker", minutes: 15, changes: "重新启动、镜像变化" });
+  for (const invalid of [{ service: "secret" }, { start: start - 1 }, { recovery: null }, { failed: 10 }]) {
+    expect(() => parse(invalid)).toThrow();
+  }
+});

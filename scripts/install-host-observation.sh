@@ -63,6 +63,7 @@ upgrade_collector() {
     fi
     # First managed version (6f36e157) and rolling report version (4824cc87).
     case "$(sha256sum "$collector" | cut -d ' ' -f1)" in
+        512bd432cacf4e4865adbc1194e466a8692f7de2c5aee1a35c595a3aeb8329cb|\
         23aa067ab0a47956636beac5b70423e9db7a28e4967c5763f8adc78868c760ca|\
         06225afea095fac8899501fcccc43aa4ecd06212201bde6074e22eeab7008e5e) ;;
         *) fail unmanaged_collector ;;
