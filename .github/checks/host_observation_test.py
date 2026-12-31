@@ -33,6 +33,61 @@ def sample(**changes):
     return data
 
 
+class DiskAttributionTest(unittest.TestCase):
+    disk = module('disk-maintenance')
+
+    def test_reports_exact_calendar_growth_and_unknown_baselines(self):
+        disk = self.disk
+        day = host.datetime(2027, 1, 1).date()
+        history = {'2026-12-25': dict(images=40, backups=15), '2026-12-02': dict(mysql=7)}
+        values = dict.fromkeys(disk.CATEGORIES)
+        values.update(images=35, mysql=9, backups=20)
+        delta = disk.compare_usage(history, day, values)
+        self.assertEqual((-5, 5, 2), (delta['7']['images'], delta['7']['backups'], delta['30']['mysql']))
+        self.assertIsNone(delta['7']['mysql'])
+        self.assertIsNone(delta['30']['images'])
+
+    def test_failed_probe_does_not_hide_other_usage_or_invent_zero(self):
+        disk = self.disk
+        with patch.object(disk, 'docker_output', side_effect=['{"Type":"Images","Size":"1.2GB"}',
+                                                             subprocess.TimeoutExpired('docker', 30), '/db']), \
+                patch.object(disk, 'directory_bytes', side_effect=[1, 2, 3]):
+            self.assertEqual(dict(images=1200000000, containerLogs=None, hostLogs=1, backups=2, mysql=3),
+                             disk.attribute(Path('/opt/repoguard')))
+
+    def test_daily_save_expires_old_days_and_never_persists_simulated_space(self):
+        disk = self.disk
+        now = host.datetime(2027, 1, 1, tzinfo=disk.BEIJING)
+        old = {str(now.date() - host.timedelta(days=i)): dict.fromkeys(disk.CATEGORIES, i)
+               for i in range(1, 32)}
+        with tempfile.TemporaryDirectory() as folder, patch.object(disk, 'datetime', wraps=host.datetime) as clock, \
+                patch.object(disk, 'attribute', return_value=dict.fromkeys(disk.CATEGORIES, 33)), \
+                patch.object(disk, 'capacity_sample', return_value={'filesystems': [{'availableBytes': 10}]}), \
+                patch.object(os, 'statvfs', create=True, return_value=Mock(f_frsize=1, f_blocks=100, f_bfree=10)), \
+                patch.object(disk, 'read_json', return_value=old):
+            root = Path(folder)
+            path = root / '.deploy-state/disk-attribution.json'
+            path.parent.mkdir()
+            path.touch()
+            clock.now.return_value = now
+            result = disk.attribution_report(root, True, 100)
+            saved = host.json.loads(path.read_text())
+            self.assertEqual(31, len(saved))
+            self.assertEqual(3, result['changeBytes']['30']['images'])
+            self.assertNotIn('2026-12-01', saved)
+            self.assertEqual(dict.fromkeys(disk.CATEGORIES, 33), saved['2027-01-01'])
+
+    def test_simulation_is_bounded_and_no_write_is_default(self):
+        disk = self.disk
+        with tempfile.TemporaryDirectory() as folder, patch.object(disk, 'attribute', return_value=dict.fromkeys(disk.CATEGORIES)), \
+                patch.object(disk, 'capacity_sample', return_value={'filesystems': [{'availableBytes': 10}]}), \
+                patch.object(os, 'statvfs', create=True, return_value=Mock(f_frsize=1, f_blocks=100, f_bfree=10)), \
+                patch.object(disk, 'write_json') as write:
+            result = disk.attribution_report(Path(folder), False, 100)
+            self.assertEqual(100, result['simulatedRootFreeBytes'])
+            write.assert_not_called()
+
+
 class ObservationTest(unittest.TestCase):
     def test_rolling_windows_cross_midnight_and_preserve_missing_slots(self):
         end = int(host.datetime(2026, 12, 31, tzinfo=host.ZONE).timestamp())
