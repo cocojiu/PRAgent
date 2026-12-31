@@ -325,6 +325,100 @@ def cleanup(root, apply=False):
         raise
 
 
+CATEGORIES = ('images', 'containerLogs', 'hostLogs', 'backups', 'mysql')
+BEIJING = timezone(timedelta(hours=8))
+
+
+def docker_output(*args):
+    return subprocess.check_output(['docker', *args], timeout=30, text=True, stderr=subprocess.DEVNULL).strip()
+
+
+def image_bytes():
+    # Docker's summary accounts for shared layers. Its human-readable units are decimal.
+    for line in docker_output('system', 'df', '--format', '{{json .}}').splitlines():
+        row = json.loads(line)
+        if row.get('Type') == 'Images':
+            match = re.fullmatch(r'(\d+(?:\.\d+)?)\s*([kKMGT]?)B', row['Size'])
+            if match:
+                return round(float(match[1]) * 1000 ** (' KMGT'.index(match[2].upper() or ' ')))
+    raise ValueError('unknown_docker_summary')
+
+
+def directory_bytes(path):
+    if not path.is_absolute() or not path.is_dir() or path.resolve() != path or path == Path('/'):
+        raise ValueError('unknown_directory')
+    return int(subprocess.check_output(['du', '-sx', '-B1', '--', str(path)], timeout=45,
+                                       text=True, stderr=subprocess.DEVNULL).split()[0])
+
+
+def container_log_bytes():
+    ids = docker_output('ps', '-aq', '--filter', 'name=^/repoguard-').splitlines()
+    if not ids or len(ids) > 100 or not all(re.fullmatch('[0-9a-f]{12,64}', v) for v in ids):
+        raise ValueError('unknown_containers')
+    logs = docker_output('inspect', '--format', '{{json .LogPath}}', *ids).splitlines()
+    if len(logs) != len(ids):
+        raise ValueError('partial_log_list')
+    files = set()
+    for line in logs:
+        path = Path(json.loads(line))
+        if not path.is_absolute() or not path.is_file() or path.resolve() != path:
+            raise ValueError('unsupported_log_driver')
+        files.add(path)
+        files.update(p for p in path.parent.iterdir() if p.name.startswith(path.name + '.') and
+                     stat.S_ISREG(p.lstat().st_mode))
+    return sum(p.stat().st_blocks * 512 for p in files)
+
+
+def attribute(root):
+    mysql = '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Source}}{{end}}{{end}}'
+    probes = (image_bytes, container_log_bytes, lambda: directory_bytes(Path('/var/log')),
+              lambda: directory_bytes(root / 'backups'),
+              lambda: directory_bytes(Path(docker_output('inspect', '--format', mysql, 'repoguard-mysql'))))
+    values = {}
+    for name, probe in zip(CATEGORIES, probes, strict=True):
+        try:
+            values[name] = probe()
+        except (ValueError, TypeError, KeyError, OverflowError, OSError, subprocess.SubprocessError):
+            values[name] = None
+    return values
+
+
+def compare_usage(history, day, values):
+    changes = {}
+    for days in (7, 30):
+        baseline = history.get(str(day - timedelta(days=days)), {})
+        changes[str(days)] = {key: values[key] - baseline[key]
+                              if values[key] is not None and baseline.get(key) is not None else None
+                              for key in CATEGORIES}
+    return changes
+
+
+def attribution_report(root, save, simulate):
+    path = root / '.deploy-state/disk-attribution.json'
+    history = read_json(path) if path.exists() or path.is_symlink() else {}
+    day = datetime.now(BEIJING).date()
+    if not isinstance(history, dict) or len(history) > 31:
+        raise RuntimeError('invalid_attribution_history')
+    for label, row in history.items():
+        if str(datetime.strptime(label, '%Y-%m-%d').date()) != label or label > str(day) or not isinstance(row, dict) \
+                or set(row) != set(CATEGORIES) or any(v is not None and (type(v) is not int or v < 0)
+                                                     for v in row.values()):
+            raise RuntimeError('invalid_attribution_history')
+    values = attribute(root)
+    changes = compare_usage(history, day, values)
+    if save:
+        history[str(day)] = values
+        write_json(path, {k: v for k, v in history.items() if k >= str(day - timedelta(days=30))})
+    sample = capacity_sample(root)
+    mount = sample['filesystems'][0]
+    fs = os.statvfs(root)
+    release = min(simulate * 1024**2, fs.f_frsize * (fs.f_blocks - fs.f_bfree))
+    return dict(date=str(day), bytes=values, changeBytes=changes, saved=save,
+                unavailable=[k for k, v in values.items() if v is None],
+                filesystems=sample['filesystems'], simulatedRootFreeBytes=mount['availableBytes'] + release,
+                simulatedReleaseBytes=release)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("/opt/repoguard"))
@@ -332,6 +426,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check")
     check.add_argument("--publish", action="store_true")
+    attribution = commands.add_parser("attribute")
+    attribution.add_argument("--save", action="store_true")
+    attribution.add_argument("--simulate-mib", type=int, default=0)
     commands.add_parser("capacity")
     commands.add_parser("plan")
     clean = commands.add_parser("cleanup")
@@ -350,7 +447,15 @@ def main():
         raise RuntimeError("unsafe_deployment_state")
     if not state.exists() and args.command not in ("capacity", "check"):
         raise RuntimeError("deployment_state_missing")
-    if args.command == "check":
+    if args.command == "attribute":
+        if args.simulate_mib < 0:
+            parser.error("simulation must be nonnegative")
+        if args.save:
+            with locked(root, args.deployment_lock_held):
+                result = attribution_report(root, True, args.simulate_mib)
+        else:
+            result = attribution_report(root, False, args.simulate_mib)
+    elif args.command == "check":
         result = capacity_sample(root)
         if args.publish:
             publish(root, result)

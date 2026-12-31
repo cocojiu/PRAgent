@@ -839,3 +839,9 @@ This project is licensed under the MIT License. See [LICENSE](./LICENSE) for det
 ```
 
 每个发现按最后状态互斥计数，findings 含未反馈项。有效发现含 valid 和 fixed，采纳按 fixed 占有效发现的比例估算。仅在有独立人工真值集时同时填写真实问题总数 labeled 与漏报数 missed。费用 costYuan 使用该组完整的人民币成本，多条规则共用一次调用且无法分摊时省略。浏览器不核验数据来源和时间范围，不上传或持久化报告。
+
+## 磁盘增长归因
+
+在 Linux 主机的部署目录执行 `python3 -I -B scripts/disk-maintenance.py attribute`，可选 `--simulate-mib 1024` 模拟部署盘释放空间。默认只读，不删除文件、不发送告警。沿用容量检查的分盘预警，模拟值不会替代实测值。Docker 镜像为整机共享层汇总估值，容器日志为 RepoGuard 容器当前和轮转日志，系统日志取 /var/log，备份取部署目录的 backups，数据库取 MySQL 数据卷。目录使用分配块，可能跨不同文件系统或重叠，禁止直接相加。
+
+获授权后每天同一时段执行 `attribute --save`，在 .deploy-state/disk-attribution.json 按北京时间保留 31 个自然日的每日最后一份汇总。changeBytes 按恰好 7 天、30 天前的快照计算正负变化，缺少快照或探测失败显示 null。扫描有超时，建议避开备份高峰，未加入每分钟定时器。
