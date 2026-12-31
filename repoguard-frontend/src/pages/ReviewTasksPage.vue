@@ -42,6 +42,7 @@
         @refresh="refreshTasks"
       />
 
+      <TaskDiagnosis v-if="!loading && !errorMessage" :tasks="reviewTasks" @view="goDetail" />
       <ReviewTaskTable
         v-model:current-page="currentPage"
         v-model:page-size="pageSize"
@@ -80,6 +81,7 @@ import { useRouter } from "vue-router";
 import { useRoute } from "vue-router";
 import { canManage } from "@/stores/authState";
 import { CheckCircle, Clock, GitPullRequestArrow, ListTodo, ShieldAlert, XCircle } from "@lucide/vue";
+import TaskDiagnosis from "@/features/review-tasks/components/TaskDiagnosis.vue";
 import FeedbackSummaryPanel from "@/features/review-tasks/components/FeedbackSummaryPanel.vue";
 import MetricGrid from "@/components/MetricGrid.vue";
 import { useMetricIcon } from "@/composables/useMetricIcon";
