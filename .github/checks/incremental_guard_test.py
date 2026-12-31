@@ -11,12 +11,28 @@ spec.loader.exec_module(guard)
 
 def report(**change):
     base = dict(samples=100, parsed=100, fallback=0, p95Ms=100, costMicros=100,
-                cohort='paired', model='fixture', currency='USD')
+                tenant='t1', repository='r1', cohort='paired', model='fixture', currency='USD')
     return dict(observedAt=100, tenantViolations=0, newConfirmedHighRiskMisses=0,
                 full=base, incremental={**base, **change})
 
 
 class GuardTest(unittest.TestCase):
+    def test_import_requires_same_explicit_scope(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'input.json'
+            for key in ('tenant', 'repository', 'cohort', 'model', 'currency'):
+                for value in ('other', ' padded', 'x\ny', '', None, 'x' * 129):
+                    data = report(**{key: value})
+                    if value != 'other':
+                        data['full'][key] = value
+                    path.write_text(guard.json.dumps(data))
+                    self.assertEqual('invalid_or_stale', guard.evaluate(path, 101), key)
+                data = report()
+                for arm in ('incremental', 'full'):
+                    del data[arm][key]
+                    path.write_text(guard.json.dumps(data))
+                    self.assertEqual('invalid_or_stale', guard.evaluate(path, 101))
+
     def paired(self, size=30):
         scope = dict(tenant='t1', repository='r1', cohort='paired', model='fixture', currency='USD')
         rows = [dict(**scope, caseId=f'private-{i}', latencyMs=i + 1, parsed=True, fallback=False,
