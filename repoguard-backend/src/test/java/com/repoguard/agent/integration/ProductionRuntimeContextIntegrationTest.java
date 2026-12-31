@@ -170,7 +170,7 @@ class ProductionRuntimeContextIntegrationTest {
     }
 
     @Test
-    void databaseRateLimitStoreSupportsSharedApiScaleOutAndTargetRps() {
+    void databaseRateLimitStoreSupportsSharedApiScaleOutAndTargetRps() throws Exception {
         String[] scaleOutArguments = {
             "--app.runtime.api.instance-count=2",
             "--app.security.rate-limit-store=database"
@@ -182,57 +182,61 @@ class ProductionRuntimeContextIntegrationTest {
             JdbcTemplate jdbcTemplate = instanceA.getBean(JdbcTemplate.class);
             DatabaseRateLimitWindowStore storeA = instanceA.getBean(DatabaseRateLimitWindowStore.class);
             DatabaseRateLimitWindowStore storeB = instanceB.getBean(DatabaseRateLimitWindowStore.class);
-            String suffix = Long.toUnsignedString(System.nanoTime());
-            String scope = "integration-atomic-" + suffix;
-            List<String> capacityScopes = List.of(
-                "integration-single-5-" + suffix,
-                "integration-single-10-" + suffix,
-                "integration-dual-5-" + suffix,
-                "integration-dual-10-" + suffix
-            );
-            long minute = System.currentTimeMillis() / 60_000L;
-            try {
-                assertThat(storeA.tryAcquire(scope, "same-client", minute, 2)).isTrue();
-                assertThat(storeB.tryAcquire(scope, "same-client", minute, 2)).isTrue();
-                assertThat(storeA.tryAcquire(scope, "same-client", minute, 2)).isFalse();
-                assertThat(jdbcTemplate.queryForObject(
-                    "select request_count from api_rate_limit_window where rate_limit_scope = ?",
-                    Long.class,
-                    scope
-                )).isEqualTo(3L);
-
-                List<RateLimitCapacitySample> samples = List.of(
-                    measureRateLimitCapacity(List.of(storeA), capacityScopes.get(0), minute, 5),
-                    measureRateLimitCapacity(List.of(storeA), capacityScopes.get(1), minute, 10),
-                    measureRateLimitCapacity(List.of(storeA, storeB), capacityScopes.get(2), minute, 5),
-                    measureRateLimitCapacity(List.of(storeA, storeB), capacityScopes.get(3), minute, 10)
+            var evidence = new RateLimitEvidence(jdbcTemplate, List.of(
+                instanceA.getBean(MeterRegistry.class), instanceB.getBean(MeterRegistry.class)));
+            for (int round = 1; round <= 3; round++) {
+                String suffix = Long.toUnsignedString(System.nanoTime());
+                String scope = "integration-atomic-" + suffix;
+                List<String> capacityScopes = List.of(
+                    "integration-single-5-" + suffix,
+                    "integration-single-10-" + suffix,
+                    "integration-dual-5-" + suffix,
+                    "integration-dual-10-" + suffix
                 );
-                assertThat(samples).allSatisfy(sample -> {
-                    assertThat(sample.allowedRequests()).isEqualTo(sample.targetRps());
-                    assertThat(sample.p95Nanos()).isLessThan(TimeUnit.SECONDS.toNanos(1));
-                    assertThat(sample.p99Nanos()).isLessThan(TimeUnit.SECONDS.toNanos(1));
-                    LOGGER.info(
-                        "Shared rate-limit capacity evidence instances={} targetRps={} requests={} p95Ms={} p99Ms={}",
-                        sample.instanceCount(),
-                        sample.targetRps(),
-                        sample.allowedRequests(),
-                        nanosToMillis(sample.p95Nanos()),
-                        nanosToMillis(sample.p99Nanos())
-                    );
-                });
-                for (int index = 0; index < capacityScopes.size(); index++) {
+                long minute = System.currentTimeMillis() / 60_000L;
+                try {
+                    assertThat(storeA.tryAcquire(scope, "same-client", minute, 2)).isTrue();
+                    assertThat(storeB.tryAcquire(scope, "same-client", minute, 2)).isTrue();
+                    assertThat(storeA.tryAcquire(scope, "same-client", minute, 2)).isFalse();
                     assertThat(jdbcTemplate.queryForObject(
                         "select request_count from api_rate_limit_window where rate_limit_scope = ?",
                         Long.class,
-                        capacityScopes.get(index)
-                    )).isEqualTo(index % 2 == 0 ? 5L : 10L);
-                }
-                assertThat(databaseFailureCount(instanceA.getBean(MeterRegistry.class))).isZero();
-                assertThat(databaseFailureCount(instanceB.getBean(MeterRegistry.class))).isZero();
-            } finally {
-                jdbcTemplate.update("delete from api_rate_limit_window where rate_limit_scope = ?", scope);
-                for (String capacityScope : capacityScopes) {
-                    jdbcTemplate.update("delete from api_rate_limit_window where rate_limit_scope = ?", capacityScope);
+                        scope
+                    )).isEqualTo(3L);
+
+                    List<RateLimitCapacitySample> samples = List.of(
+                        measureRateLimitCapacity(evidence, round, List.of(storeA), capacityScopes.get(0), minute, 5),
+                        measureRateLimitCapacity(evidence, round, List.of(storeA), capacityScopes.get(1), minute, 10),
+                        measureRateLimitCapacity(evidence, round, List.of(storeA, storeB), capacityScopes.get(2), minute, 5),
+                        measureRateLimitCapacity(evidence, round, List.of(storeA, storeB), capacityScopes.get(3), minute, 10)
+                    );
+                    assertThat(samples).allSatisfy(sample -> {
+                        assertThat(sample.allowedRequests()).isEqualTo(sample.targetRps());
+                        assertThat(sample.p95Nanos()).isLessThan(TimeUnit.SECONDS.toNanos(1));
+                        assertThat(sample.p99Nanos()).isLessThan(TimeUnit.SECONDS.toNanos(1));
+                        LOGGER.info(
+                            "Shared rate-limit capacity evidence instances={} targetRps={} requests={} p95Ms={} p99Ms={}",
+                            sample.instanceCount(),
+                            sample.targetRps(),
+                            sample.allowedRequests(),
+                            nanosToMillis(sample.p95Nanos()),
+                            nanosToMillis(sample.p99Nanos())
+                        );
+                    });
+                    for (int index = 0; index < capacityScopes.size(); index++) {
+                        assertThat(jdbcTemplate.queryForObject(
+                            "select request_count from api_rate_limit_window where rate_limit_scope = ?",
+                            Long.class,
+                            capacityScopes.get(index)
+                        )).isEqualTo(index % 2 == 0 ? 5L : 10L);
+                    }
+                    assertThat(databaseFailureCount(instanceA.getBean(MeterRegistry.class))).isZero();
+                    assertThat(databaseFailureCount(instanceB.getBean(MeterRegistry.class))).isZero();
+                } finally {
+                    jdbcTemplate.update("delete from api_rate_limit_window where rate_limit_scope = ?", scope);
+                    for (String capacityScope : capacityScopes) {
+                        jdbcTemplate.update("delete from api_rate_limit_window where rate_limit_scope = ?", capacityScope);
+                    }
                 }
             }
         }
@@ -1747,12 +1751,14 @@ class ProductionRuntimeContextIntegrationTest {
     }
 
     private RateLimitCapacitySample measureRateLimitCapacity(
+        RateLimitEvidence evidence, int round,
         List<DatabaseRateLimitWindowStore> stores,
         String scope,
         long windowEpochMinute,
         int targetRps
-    ) {
+    ) throws Exception {
         long intervalNanos = TimeUnit.SECONDS.toNanos(1) / targetRps;
+        var before = evidence.snapshot(stores.size(), true);
         long nextStartNanos = System.nanoTime();
         List<Long> durations = new ArrayList<>(targetRps);
         int allowedRequests = 0;
@@ -1769,13 +1775,15 @@ class ProductionRuntimeContextIntegrationTest {
             nextStartNanos += intervalNanos;
         }
         durations.sort(Long::compareTo);
-        return new RateLimitCapacitySample(
+        var sample = new RateLimitCapacitySample(
             stores.size(),
             targetRps,
             allowedRequests,
             percentile(durations, 0.95d),
             percentile(durations, 0.99d)
         );
+        evidence.record(round, stores.size(), targetRps, before, durations, sample.p95Nanos(), sample.p99Nanos());
+        return sample;
     }
 
     private Long ensureExecutionAttemptFixture(JdbcTemplate jdbcTemplate, Long taskId) {

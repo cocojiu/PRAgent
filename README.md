@@ -561,6 +561,8 @@ LLM 评测与模型发布中心：
 - `monolith` 必须搭配 `combined`；`split` 必须使用 `api` + `worker`。
 - 横向扩展 API 前必须确认共享限流、数据库连接和缓存失效策略已经启用。
 
+MySQL 集成演练对单实例和双实例分别以 5、10 RPS 各测三轮，沿用每轮 P95、P99 均低于一秒的断言。每轮仅 5 或 10 个样本，尾延迟易受单次抖动影响。CI 的 optimization-mysql 制品包含 rate-limit.csv，记录各轮最慢请求、超过 100 ms 的请求数、窗口写入及计数读取总耗时、连接池获取累计耗时和 MySQL 全局行锁等待增量。计时单位见列名，NA 表示指标缺失或计数器重置。连接池和行锁计数可能包含同一时段的其他操作，不直接推断某次请求的原因。
+
 共享限流默认使用 `local`。选择 `REPOGUARD_RATE_LIMIT_STORE=database` 时，认证请求仅在同一事务中递增和读取当前窗口计数；数据库或提交失败仍拒绝请求。过期窗口由 `worker`/`combined` 的全局租约任务清理，API 角色不执行清理。
 
 后台清理默认每60秒运行，每批500行、每轮最多10批；只删除早于当前分钟减2的窗口。`REPOGUARD_RATE_LIMIT_CLEANUP_ENABLED=false` 可停止清理。`REPOGUARD_RATE_LIMIT_CLEANUP_INTERVAL_MS`、`REPOGUARD_RATE_LIMIT_CLEANUP_BATCH_SIZE`、`REPOGUARD_RATE_LIMIT_CLEANUP_MAX_BATCHES_PER_RUN` 和 `REPOGUARD_RATE_LIMIT_CLEANUP_MAX_RUN_MS` 可调整间隔和预算。默认3秒预算用于停止启动新批次，每条删除语句及事务另有2秒超时；它不是整轮执行的硬截止时间。

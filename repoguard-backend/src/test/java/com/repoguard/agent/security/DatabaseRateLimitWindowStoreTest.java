@@ -36,6 +36,10 @@ class DatabaseRateLimitWindowStoreTest {
 
         assertThat(store.tryAcquire("auth-ip", "login:203.0.113.10", 42L, 2)).isFalse();
 
+        for (String phase : java.util.List.of("upsert", "read")) {
+            assertThat(meterRegistry.get("repoguard.security.shared_rate_limit.phase.duration")
+                .tag("phase", phase).timer().count()).isEqualTo(1L);
+        }
         verify(jdbcTemplate).update(
             argThat(sql -> sql.contains("INSERT INTO api_rate_limit_window")),
             eq("auth-ip"),
