@@ -34,8 +34,13 @@
           {{ metric === 0 ? '%' : 'MiB' }}
         </label>
         <p role="status">{{ simulation }}。仅本地试算，不发送告警。</p>
-        <p v-if="report.trend.days != null && !report.stale">按近 24 小时首尾各一小时的可用空间中位数估算，磁盘约剩 {{ report.trend.days }} 天。备份轮换可能影响结果。</p>
-        <p v-else>仅在近 24 小时数据完整、未过期且磁盘可用空间下降时估算剩余天数。</p>
+        <template v-if="analysis">
+          <h3>报告截止前 24 小时</h3>
+          <p v-if="analysis.gap.count">最长连续缺测 {{ analysis.gap.count * 5 }} 分钟，从 {{ report.trend.times[analysis.gap.start] }} 开始。</p>
+          <p v-if="analysis.memoryDelta != null">可用内存变化 {{ analysis.memoryDelta > 0 ? "+" : "" }}{{ analysis.memoryDelta }} MiB（首尾小时中位数之差）。</p>
+          <p v-if="analysis.days != null">按小时中位数之间的下降速度中位数估算，磁盘约剩 {{ analysis.days }} 天。备份轮换可能影响结果。</p>
+          <p v-else>数据缺测、导出时过期或磁盘下降趋势不稳定时，暂停预测。</p>
+        </template>
       </template>
     </template>
   </details>
@@ -46,8 +51,11 @@ import { computed, ref } from "vue";
 import type { EChartsOption } from "echarts";
 import DeferredEChartPanel from "@/components/DeferredEChartPanel.vue";
 import { parseHostReport } from "./hostReport";
+import { longestRun, resourceTrend } from "./resourceTrend";
 
 const report = ref<ReturnType<typeof parseHostReport>>();
+const analysis = computed(() => report.value?.trend
+  ? resourceTrend(report.value.trend.points, report.value.stale) : null);
 const selection = ref(0);
 const period = computed(() => report.value?.periods[selection.value]);
 const metric = ref(0);
@@ -60,7 +68,8 @@ const simulation = computed(() => {
   if (!Number.isFinite(limit) || limit < 0 || (metric.value === 0 && limit > 100)) return "请输入有效阈值";
   const known = values.value.filter(v => v !== null);
   const hits = known.filter(v => metric.value === 0 ? v > limit : v < limit);
-  return `有效采样 ${known.length} 次，越界 ${hits.length} 次`;
+  const run = longestRun(values.value.map(v => v !== null && (metric.value === 0 ? v > limit : v < limit)));
+  return `有效采样 ${known.length} 次，越界 ${hits.length} 次，最长连续越界 ${run.count * 5} 分钟`;
 });
 const chart = computed<EChartsOption>(() => ({
   tooltip: { trigger: "axis" },
