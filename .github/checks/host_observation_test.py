@@ -44,7 +44,7 @@ class ObservationTest(unittest.TestCase):
         for size, window in zip((12, 72, 288), data['windows'], strict=True):
             self.assertEqual((end // 300 - size + 1, size, size - 1, 1, 10),
                              tuple(window[k] for k in ('startSlot', 'expected', 'sampled', 'missing', 'edgeP95Ms')))
-            self.assertEqual(dict(ok=size - 2, unknown=1, failed=0), window['checks']['mysql'])
+            self.assertEqual(dict(ok=size - 2, unknown=1, failed=0, unknownReasons={'unspecified': 1}), window['checks']['mysql'])
         self.assertIsNone(data['resources'][-2])
         self.assertEqual([20, 1000, 7000], data['resources'][-1])
         self.assertIsNone(data['diskDays'])
@@ -104,8 +104,23 @@ class ObservationTest(unittest.TestCase):
             http.return_value.getresponse.return_value.status = 302
             data = host.collect(Path.cwd())
             self.assertEqual([True, False, None, None, False], [data[key] for key in host.CHECKS])
+            self.assertEqual({'mysql': 'inspect_error', 'rabbitmq': 'starting'}, data['unknownReasons'])
             self.assertEqual(50, data['cpuPercent'])
             http.return_value.request.assert_called_once_with('GET', '/healthz')
+
+    def test_worker_unknown_reasons_preserve_legacy_samples_and_hide_diagnostics(self):
+        worker = 'backend-worker'
+        rows = [{worker: None}]
+        with patch.object(subprocess, 'check_output', side_effect=[
+            'starting', 'no_healthcheck', subprocess.TimeoutExpired('docker', 5),
+            OSError('private diagnostic'), 'untrusted response', 'stopped', 'healthy'
+        ]):
+            for _ in range(7):
+                value, reason = host.probe_container(worker)
+                rows.append({worker: value, 'unknownReasons': {worker: reason}})
+        counts = host.check_counts(rows, worker)
+        self.assertEqual((1, 1, 6), (counts['ok'], counts['failed'], counts['unknown']))
+        self.assertEqual(dict.fromkeys((*host.UNKNOWN_REASONS, 'unspecified'), 1), counts['unknownReasons'])
 
     def test_notifications_are_deduplicated_and_require_recovery_evidence(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(notify.time, 'time', return_value=START), \

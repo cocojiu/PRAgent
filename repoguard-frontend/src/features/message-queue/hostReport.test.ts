@@ -66,7 +66,7 @@ it("switches periods and simulates thresholds using known samples only", async (
 it("keeps missing checks separate from failed and unknown samples", () => {
   const result = parseHostReport(JSON.stringify({ today: day, stale: true, latest: { secret: "never-render" } }));
   expect(result.stale).toBe(true);
-  expect(result.rows[1]).toEqual({ name: "Worker", ok: 4, failed: 1, unknown: 2 });
+  expect(result.rows[1]).toEqual({ name: "Worker", ok: 4, failed: 1, unknown: 2, reasons: "未记录原因" });
   expect(result.missing).toBe(3);
   expect(JSON.stringify(result)).not.toContain("never-render");
   expect(parseHostReport(JSON.stringify(day)).latency).toBe("—");
@@ -77,4 +77,14 @@ it("rejects partial or inconsistent exports", () => {
     { checks: { ...checks, mysql: { ok: 7, failed: 1, unknown: 0 } } }]) {
     expect(() => parseHostReport(JSON.stringify({ ...day, ...invalid }))).toThrow();
   }
+});
+
+it("explains unknown worker checks without rendering arbitrary diagnostic strings", () => {
+  const parse = (unknownReasons?: Record<string, number>) => parseHostReport(JSON.stringify({
+    ...day, checks: { ...checks, "backend-worker": { ...checks["backend-worker"], unknownReasons } }
+  })).rows[1].reasons;
+  expect(parse()).toBe("未记录原因");
+  expect(parse({ starting: 1, inspect_timeout: 1 })).toBe("启动中 1、查询超时 1");
+  expect(() => parse({ starting: 1 })).toThrow();
+  expect(() => parse({ private: 2 })).toThrow();
 });

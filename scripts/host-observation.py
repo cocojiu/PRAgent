@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Five-minute host-local availability samples. No external clients or credentials."""
 import argparse
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import fcntl
 import http.client
@@ -18,6 +19,35 @@ ZONE = timezone(timedelta(hours=8))
 INTERVAL = 300
 SERVICES = ('backend', 'backend-worker', 'mysql', 'rabbitmq')
 CHECKS = SERVICES + ('edge',)
+UNKNOWN_REASONS = ('starting', 'no_healthcheck', 'inspect_timeout', 'inspect_error', 'unrecognized')
+
+
+def probe_container(service):
+    try:
+        status = subprocess.check_output(
+            ['docker', 'inspect', '--type', 'container', '--format',
+             '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}no_healthcheck{{end}}{{else}}stopped{{end}}',
+             'repoguard-' + service], stderr=subprocess.DEVNULL, timeout=5, text=True).strip()
+    except subprocess.TimeoutExpired:
+        return None, 'inspect_timeout'
+    except (OSError, subprocess.SubprocessError):
+        return None, 'inspect_error'
+    if status in ('healthy', 'unhealthy', 'stopped'):
+        return status == 'healthy', None
+    return None, status if status in ('starting', 'no_healthcheck') else 'unrecognized'
+
+
+def check_counts(rows, key):
+    reasons = Counter()
+    for row in rows:
+        if row[key] is None:
+            code = row.get('unknownReasons', {}).get(key)
+            reasons[code if code in UNKNOWN_REASONS else 'unspecified'] += 1
+    counts = dict(ok=sum(r[key] is True for r in rows), failed=sum(r[key] is False for r in rows),
+                  unknown=sum(reasons.values()))
+    if reasons:
+        counts['unknownReasons'] = dict(reasons)
+    return counts
 
 
 def collect(root):
@@ -36,14 +66,9 @@ def collect(root):
                   ramFreeMiB=memory['MemAvailable'] // 1024, ramTotalMiB=memory['MemTotal'] // 1024,
                   diskFreeMiB=usage.free // 1048576, diskTotalMiB=usage.total // 1048576)
     for service in SERVICES:
-        try:
-            status = subprocess.check_output(
-                ['docker', 'inspect', '--type', 'container', '--format',
-                 '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}unknown{{end}}{{else}}stopped{{end}}',
-                 'repoguard-' + service], stderr=subprocess.DEVNULL, timeout=5, text=True).strip()
-            sample[service] = {'healthy': True, 'unhealthy': False, 'stopped': False}.get(status)
-        except (OSError, subprocess.SubprocessError):
-            sample[service] = None
+        sample[service], reason = probe_container(service)
+        if reason:
+            sample.setdefault('unknownReasons', {})[service] = reason
     start = time.monotonic()
     connection = http.client.HTTPConnection('127.0.0.1', 80, timeout=5)
     try:
@@ -89,9 +114,7 @@ def summarize(state, start, end):
     rows = [r for r in state['rows'] if start <= r['slot'] < end]
     latency = sorted(r['edgeMs'] for r in rows)
     return dict(expected=end - start, sampled=len(rows), missing=end - start - len(rows),
-                checks={key: dict(ok=sum(r[key] is True for r in rows),
-                                  failed=sum(r[key] is False for r in rows),
-                                  unknown=sum(r[key] is None for r in rows)) for key in CHECKS},
+                checks={key: check_counts(rows, key) for key in CHECKS},
                 peakCpuPercent=max((r['cpuPercent'] for r in rows if r['cpuPercent'] is not None), default=None),
                 minRamFreeMiB=min((r['ramFreeMiB'] for r in rows), default=None),
                 minDiskFreeMiB=min((r['diskFreeMiB'] for r in rows), default=None),
