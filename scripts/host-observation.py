@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 from statistics import median
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -163,11 +164,38 @@ def publish(path, data):
         Path(stream.name).unlink(missing_ok=True)
 
 
+def check_day(data, requested):
+    previous = data['yesterday']
+    date = datetime.strptime(requested, '%Y-%m-%d').date()
+    if requested != str(date) or previous['date'] != requested or data['today']['date'] != str(date + timedelta(days=1)):
+        raise ValueError('unexpected_report_date')
+    if data['stale'] is not False or previous['expected'] != 288 or previous['sampled'] != 288 or previous['missing'] != 0:
+        raise ValueError('incomplete_daily_coverage')
+    for key in CHECKS:
+        check = previous['checks'][key]
+        counts = [check[field] for field in ('ok', 'failed', 'unknown')]
+        if any(type(n) is not int or n < 0 for n in counts) or sum(counts) != 288:
+            raise ValueError('invalid_daily_counts')
+    return previous
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['sample', 'status'])
+    parser.add_argument('mode', choices=['sample', 'status', 'check-day'])
     parser.add_argument('--root', type=Path, default=Path('/opt/repoguard'))
+    parser.add_argument('--date')
     args = parser.parse_args()
+    if args.mode == 'check-day':
+        if not args.date:
+            parser.error('check-day requires --date')
+        previous = check_day(json.load(sys.stdin), args.date)
+        print(f"coverage_date={args.date} sampled=288 missing=0")
+        for key in CHECKS:
+            check = previous['checks'][key]
+            print(f"{key} failed={check['failed']} unknown={check['unknown']}")
+        return 0
+    if args.date is not None:
+        parser.error('--date requires check-day')
     directory = args.root / '.deploy-state'
     for folder in (args.root, directory):
         if folder.resolve(strict=True) != folder or folder.stat().st_uid != os.geteuid() or folder.stat().st_mode & 0o022:

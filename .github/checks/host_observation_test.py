@@ -1,5 +1,6 @@
 """Offline checks for time windows, local probes and opt-in host alerts."""
 import importlib.util
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -84,6 +85,30 @@ class ObservationTest(unittest.TestCase):
             state = host.advance(state, START + i * 300, sample(mysql=None))
         self.assertEqual(['mysql', 'unknown_mysql'], state['alarms'])
         self.assertEqual([], host.advance(state, START + 2700, sample())['alarms'])
+
+    def test_next_day_check_requires_matching_complete_snapshot(self):
+        midnight = int(host.datetime(2027, 1, 1, tzinfo=host.ZONE).timestamp())
+        state = {}
+        for offset in range(-288, 1):
+            state = host.advance(state, midnight + offset * 300, sample(mysql=None if offset == -1 else True))
+        date = '2026-12-31'
+        data = dict(yesterday=host.report(state, date, midnight), stale=False,
+                    today=host.report(state, '2027-01-01', midnight))
+        self.assertEqual(1, host.check_day(data, date)['checks']['mysql']['unknown'])
+        with patch.object(sys, 'argv', ['probe', 'check-day', '--date', date]), \
+                patch.object(sys, 'stdin', io.StringIO(host.json.dumps(data))), \
+                patch.object(sys, 'stdout', io.StringIO()) as output:
+            self.assertEqual(0, host.main())
+            self.assertIn('mysql failed=0 unknown=1', output.getvalue())
+        with self.assertRaises(ValueError):
+            host.check_day(data, '2027-01-01')
+        for patch_data in (dict(stale=True), dict(today={'date': date}),
+                           dict(yesterday=dict(data['yesterday'], sampled=287, missing=1))):
+            with self.assertRaises(ValueError):
+                host.check_day(dict(data, **patch_data), date)
+        data['yesterday']['checks']['mysql']['ok'] = 288
+        with self.assertRaises(ValueError):
+            host.check_day(data, date)
 
     def test_daily_statistics_use_local_midnight_and_bound_history(self):
         midnight = int(host.datetime(2026, 12, 30, tzinfo=host.ZONE).timestamp())
