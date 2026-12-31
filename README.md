@@ -808,3 +808,18 @@ This project is licensed under the MIT License. See [LICENSE](./LICENSE) for det
 ## 人工反馈统计
 
 审查任务页向管理员展示近 30 天最近最多 1000 条反馈的观察统计，按 RULE 与 LLM 分开展示有效、误报、人工确认修复和忽略数量，以及最近 20 条可追溯明细。只纳入当前执行、有效 PR 版本和有确认人的反馈；同一仓库、PR、版本和发现指纹去重，评估及缺少依据的记录排除。界面明确标记排除数量和样本截断，不代表全量统计；单来源不足 30 条显示“数据不足”，不推算质量百分比或节省收益。
+
+## 两期质量报告
+
+在仪表盘的“人工反馈与标注质量对比”中选择本地 JSON 文件。只导入同一租户、相同口径、等长相邻周期的脱敏汇总。每个维度和名称组合只能出现一次，支持 model、repository、rule，最多 500 组、1 MiB。示例数据为虚构数据。
+
+```json
+[{
+  "dimension": "model",
+  "name": "sample",
+  "previous": {"findings": 10, "valid": 2, "fixed": 1, "falsePositive": 1, "ignored": 2},
+  "current": {"findings": 12, "valid": 3, "fixed": 2, "falsePositive": 1, "ignored": 1, "costYuan": 1.25, "labeled": 10, "missed": 1}
+}]
+```
+
+每个发现按最后状态互斥计数，findings 含未反馈项。有效发现含 valid 和 fixed，采纳按 fixed 占有效发现的比例估算。仅在有独立人工真值集时同时填写真实问题总数 labeled 与漏报数 missed。费用 costYuan 使用该组完整的人民币成本，多条规则共用一次调用且无法分摊时省略。浏览器不核验数据来源和时间范围，不上传或持久化报告。
