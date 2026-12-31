@@ -109,13 +109,23 @@ def rolling(state, now):
     for slot in range(end - 288, end):
         row = rows.get(slot)
         points.append([row['cpuPercent'], row['ramFreeMiB'], row['diskFreeMiB']] if row else None)
-    days = None
-    if None not in points:
-        # Hourly medians suppress short-lived backup spikes. Their centers are 23 hours apart.
-        used = median(p[2] for p in points[:12]) - median(p[2] for p in points[-12:])
-        if used > 0:
-            days = round(points[-1][2] * 23 / (used * 24), 1)
+    days = None if is_stale(state, now) else disk_days(points)
     return dict(windows=windows, resources=points, diskDays=days)
+
+
+def is_stale(state, now):
+    return not 0 <= now - state['sampled'] < 3 * INTERVAL
+
+
+def disk_days(points):
+    # Match resourceTrend.ts, including rounding positive half-tenths up.
+    if len(points) != 288 or None in points:
+        return None
+    hourly = [median(p[2] for p in points[i:i + 12]) for i in range(0, 288, 12)]
+    rates = [(hourly[i] - hourly[j]) / (j - i) for i in range(24) for j in range(i + 1, 24)]
+    if hourly[-1] >= hourly[0] or sum(rate > 0 for rate in rates) * 4 < 3 * len(rates):
+        return None
+    return math.floor(hourly[-1] * 10 / (24 * median(rates)) + 0.5) / 10
 
 
 def publish(path, data):
@@ -165,7 +175,7 @@ def main():
         current = report(state, str(today), now)
         if args.mode == 'sample':
             publish(directory / 'host-observation-yesterday.json', report(state, str(today - timedelta(days=1)), now))
-        stale = not 0 <= now - state['sampled'] < 3 * INTERVAL
+        stale = is_stale(state, now)
         result = dict(stale=stale, alarms=state['alarms'], today=current, latest=state['rows'][-1])
         if not writing:
             result.update(rolling(state, now))

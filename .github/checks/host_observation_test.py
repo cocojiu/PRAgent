@@ -59,6 +59,19 @@ class ObservationTest(unittest.TestCase):
             self.assertEqual(288, len(data['resources']))
             self.assertLess(len(host.json.dumps(data)), 60000)
 
+    def test_rotation_spike_and_stale_snapshot_do_not_distort_forecast(self):
+        def forecast(values, stale=False):
+            state = dict(sampled=287 * 300, rows=[dict(sample(diskFreeMiB=value), slot=i)
+                                                 for i, value in enumerate(values)])
+            if stale:
+                state['sampled'] = 284 * 300
+            return host.rolling(state, 287 * 300)['diskDays']
+
+        self.assertIsNone(forecast([5000] * 144 + [1000] * 144))
+        declining = [2400 - i // 12 * 10 for i in range(288)]
+        self.assertEqual(9, forecast(declining[:-1] + [0]))
+        self.assertIsNone(forecast(declining, stale=True))
+
     def test_streak_does_not_bridge_a_gap_or_repeat_slot(self):
         state = {}
         for i in (0, 0, 1, 3, 4):
