@@ -44,6 +44,7 @@ jobs:
           python3 -I -B .github/checks/host_observation_test.py -v
           python3 -I -B .github/checks/incremental_guard_test.py -v
           python3 -I -B .github/checks/release_acceptance_test.py -v
+          python3 -I -B .github/checks/runtime_cache_test.py -v
 
   host-observation:
     name: Isolated host observation and timer recovery
@@ -54,6 +55,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Load the first managed collector for the upgrade rehearsal
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 6f36e157bc04a5c7fdd2d702b20d7b8df5b7fa10
+          path: previous-host
+          persist-credentials: false
+          sparse-checkout: scripts/host-observation.py
+          sparse-checkout-cone-mode: false
       - name: Install on a disposable runner and wait for a new timer sample
         env:
           PROBE_RUNNER: ${{ runner.environment }}
@@ -220,18 +229,7 @@ jobs:
           build_runtime --pull
           build_runtime 2>&1 | tee backend-runtime-cache.log
           build_runtime --no-cache-filter runtime 2>&1 | tee backend-runtime-refresh.log
-          python3 - <<'PY'
-          import json,pathlib,re,subprocess
-          for kind,cached in [('cache',True),('refresh',False)]:
-              text=pathlib.Path('backend-runtime-'+kind+'.log').read_text()
-              ids=re.findall(r'^(#\d+) \[[^\]]+\] RUN apk upgrade --no-cache(?:\s|$)',text,re.M)
-              assert len(ids)==1,'runtime APK step missing or ambiguous'
-              hit=bool(re.search(r'^'+re.escape(ids[0])+r' CACHED\s*$',text,re.M))
-              assert hit==cached,'runtime cache policy did not execute as requested'
-              if not cached:assert re.search(r'^'+re.escape(ids[0])+r' DONE(?:\s|$)',text,re.M)
-          image_id=subprocess.check_output(['docker','image','inspect','--format','{{.Id}}','repoguard/backend:pr-runtime'],text=True,timeout=10).strip()
-          pathlib.Path('backend-runtime-cache-verification.json').write_text(json.dumps({'state':'verified','runtimeStage':'runtime','baselineCacheHit':True,'filteredRuntimeExecuted':True,'imageId':image_id}))
-          PY
+          python3 -I -B .github/checks/runtime_cache.py backend
           test "$(docker image inspect --format '{{.Config.User}}' repoguard/backend:pr-runtime)" = '10001:10001'
           docker image inspect --format '{{.Id}} {{.Config.User}}' repoguard/backend:pr-runtime > backend-runtime-identity.txt
           timeout 30s docker run --rm --network none --read-only --cap-drop ALL \
@@ -317,18 +315,7 @@ jobs:
           build_runtime --pull
           build_runtime 2>&1 | tee frontend-runtime-cache.log
           build_runtime --no-cache-filter runtime 2>&1 | tee frontend-runtime-refresh.log
-          python3 - <<'PY'
-          import json,pathlib,re,subprocess
-          for kind,cached in [('cache',True),('refresh',False)]:
-              text=pathlib.Path('frontend-runtime-'+kind+'.log').read_text()
-              ids=re.findall(r'^(#\d+) \[[^\]]+\] RUN apk upgrade --no-cache(?:\s|$)',text,re.M)
-              assert len(ids)==1,'runtime APK step missing or ambiguous'
-              hit=bool(re.search(r'^'+re.escape(ids[0])+r' CACHED\s*$',text,re.M))
-              assert hit==cached,'runtime cache policy did not execute as requested'
-              if not cached:assert re.search(r'^'+re.escape(ids[0])+r' DONE(?:\s|$)',text,re.M)
-          image_id=subprocess.check_output(['docker','image','inspect','--format','{{.Id}}','repoguard/frontend:pr-runtime'],text=True,timeout=10).strip()
-          pathlib.Path('frontend-runtime-cache-verification.json').write_text(json.dumps({'state':'verified','runtimeStage':'runtime','baselineCacheHit':True,'filteredRuntimeExecuted':True,'imageId':image_id}))
-          PY
+          python3 -I -B .github/checks/runtime_cache.py frontend
           test "$(docker image inspect --format '{{.Config.User}}' repoguard/frontend:pr-runtime)" = '101'
           docker image inspect --format '{{.Id}} {{.Config.User}}' repoguard/frontend:pr-runtime > frontend-runtime-identity.txt
           timeout 30s docker run --rm --network none --read-only --cap-drop ALL \
