@@ -1,6 +1,7 @@
 import { createApp, nextTick, reactive } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import OperationsBoard from "./OperationsBoard.vue";
+import { boardTrend } from "../boardTrend";
 import type { ReviewEfficiency } from "@/types";
 
 vi.mock("@/components/DeferredEChartPanel.vue", () => ({ default: { render: () => null } }));
@@ -16,13 +17,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function render(efficiency: ReviewEfficiency[]) {
+function render(efficiency: ReviewEfficiency[], status = "UP") {
   const root = document.createElement("div");
   const healthState = state();
   const qualityState = state();
   const refresh = vi.fn();
   const app = createApp(OperationsBoard, {
-    services: [{ name: "API", status: "UP" }], efficiency, quality: [], healthState, qualityState,
+    services: [{ name: "API", status }], efficiency, quality: [], healthState, qualityState,
     limited: true, onRefresh: refresh
   });
   app.mount(root);
@@ -45,6 +46,44 @@ it("keeps unknown charges separate and identifies stale module data", async () =
   expect(dialog.textContent).toContain("请求失败");
   expect(dialog.textContent).toContain("上次成功数据");
   app.unmount();
+});
+
+it("shows abnormal services and catches up once after a hidden interval", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const { app, dialog, refresh } = render([], "异常");
+  await nextTick();
+  expect(dialog.textContent).toContain("需关注 · API");
+  const input = dialog.querySelector("input")!;
+  input.checked = true;
+  input.dispatchEvent(new Event("change"));
+  await nextTick();
+  const change = (state: boolean) => {
+    hidden.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  change(true);
+  vi.advanceTimersByTime(180000);
+  expect(refresh).not.toHaveBeenCalled();
+  change(false);
+  change(false);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(60000);
+  expect(refresh).toHaveBeenCalledTimes(2);
+  app.unmount();
+  vi.advanceTimersByTime(60000);
+  change(false);
+  expect(refresh).toHaveBeenCalledTimes(2);
+});
+
+it("only compares adjacent dates with known costs and no truncation", () => {
+  const a = { ...total, label: "2026-12-31", uncertain: 0 };
+  const b = { ...a, label: "2027-01-01", accountedCost: "9.5", calls: 68 };
+  expect(boardTrend([b, a], false)).toContain("调用变化 +2 次，已记费用增加 ¥1.00");
+  expect(boardTrend([a, b], true)).toBe("");
+  for (const change of [{ label: "2027-01-02" }, { missing: 1 }, { accountedCost: null }]) {
+    expect(boardTrend([a, { ...b, ...change }], false)).toBe("");
+  }
 });
 
 it("only refreshes on opt-in, without overlap, while open and visible", async () => {
