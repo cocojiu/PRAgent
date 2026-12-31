@@ -7,8 +7,32 @@ public record PullRequestDiffTruncation(
     List<Reason> reasons,
     int pagesFetched,
     int filesReturned,
-    long retainedBytes
+    long retainedBytes,
+    Integer totalFiles,
+    int incomplete,
+    int sensitiveGaps
 ) {
+
+    public PullRequestDiffTruncation(List<Reason> reasons, int pages, int files, long bytes) {
+        this(reasons, pages, files, bytes, null, 0, 0);
+    }
+
+    public PullRequestDiffTruncation withTotal(Integer total) {
+        return new PullRequestDiffTruncation(reasons, pagesFetched, filesReturned, retainedBytes,
+            total != null && total >= filesReturned ? total : null, incomplete, sensitiveGaps);
+    }
+
+    public String coverageLabel() {
+        if (pagesFetched == 0 && totalFiles == null) return "GitHub diff fetched";
+        int usable = filesReturned - incomplete;
+        boolean known = totalFiles != null && totalFiles > 0;
+        String ratio = known ? String.format(Locale.ROOT, "%.1f%%", 100.0 * usable / totalFiles) : "未知";
+        String gaps = known ? String.valueOf(totalFiles - usable) : "至少 " + incomplete;
+        return "补丁覆盖 " + ratio + " · 变更文件 " + (totalFiles == null ? "未知" : totalFiles)
+            + " · 获取 " + filesReturned + " · 可用 " + usable + " · 缺失或不完整 " + gaps
+            + " · 已知敏感缺口 " + sensitiveGaps
+            + (truncated() || !known || usable < totalFiles ? "，请人工复核" : "");
+    }
 
     public PullRequestDiffTruncation {
         reasons = reasons == null ? List.of() : List.copyOf(reasons);

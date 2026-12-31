@@ -38,17 +38,14 @@ public class GithubPullRequestClientImpl implements GithubPullRequestClient {
         GithubIntegrationHealthReporter healthReporter,
         OutboundEndpointPolicy endpointPolicy
     ) {
-        this(
-            githubIntegrationProvider,
-            resilience,
-            pullRequestReader,
-            headReader,
-            changedFileReader,
-            commentWriter,
-            healthReporter,
-            endpointPolicy,
-            true
-        );
+        this.githubIntegrationProvider = Objects.requireNonNull(githubIntegrationProvider, "githubIntegrationProvider");
+        this.resilience = Objects.requireNonNull(resilience, "resilience");
+        this.pullRequestReader = Objects.requireNonNull(pullRequestReader, "pullRequestReader");
+        this.headReader = Objects.requireNonNull(headReader, "headReader");
+        this.changedFileReader = Objects.requireNonNull(changedFileReader, "changedFileReader");
+        this.commentWriter = Objects.requireNonNull(commentWriter, "commentWriter");
+        this.healthReporter = Objects.requireNonNull(healthReporter, "healthReporter");
+        this.endpointPolicy = endpointPolicy;
     }
 
     public GithubPullRequestClientImpl(
@@ -60,38 +57,8 @@ public class GithubPullRequestClientImpl implements GithubPullRequestClient {
         GithubCommentWriter commentWriter,
         GithubIntegrationHealthReporter healthReporter
     ) {
-        this(
-            githubIntegrationProvider,
-            resilience,
-            pullRequestReader,
-            headReader,
-            changedFileReader,
-            commentWriter,
-            healthReporter,
-            null,
-            true
-        );
-    }
-
-    private GithubPullRequestClientImpl(
-        GithubIntegrationProvider githubIntegrationProvider,
-        ExternalCallResilience resilience,
-        GithubPullRequestReader pullRequestReader,
-        GithubPullRequestHeadReader headReader,
-        GithubChangedFileReader changedFileReader,
-        GithubCommentWriter commentWriter,
-        GithubIntegrationHealthReporter healthReporter,
-        OutboundEndpointPolicy endpointPolicy,
-        boolean ignored
-    ) {
-        this.githubIntegrationProvider = Objects.requireNonNull(githubIntegrationProvider, "githubIntegrationProvider");
-        this.resilience = Objects.requireNonNull(resilience, "resilience");
-        this.pullRequestReader = Objects.requireNonNull(pullRequestReader, "pullRequestReader");
-        this.headReader = Objects.requireNonNull(headReader, "headReader");
-        this.changedFileReader = Objects.requireNonNull(changedFileReader, "changedFileReader");
-        this.commentWriter = Objects.requireNonNull(commentWriter, "commentWriter");
-        this.healthReporter = Objects.requireNonNull(healthReporter, "healthReporter");
-        this.endpointPolicy = endpointPolicy;
+        this(githubIntegrationProvider, resilience, pullRequestReader, headReader, changedFileReader,
+            commentWriter, healthReporter, null);
     }
 
     @Override
@@ -157,41 +124,16 @@ public class GithubPullRequestClientImpl implements GithubPullRequestClient {
         String expectedHeadSha = requiredTaskCommitSha(task);
 
         return healthReporter.recordReadOperation(settings, "fetch_pull_request_diff", () -> {
-            GithubPullRequestHeadReader.GithubPullRequestHeadSnapshot headBeforeFetch = headReader.fetchHead(
-                settings,
-                baseUrl,
-                owner,
-                repository,
-                task.getPrNumber(),
-                resilience
-            );
-            ensureExpectedHead(expectedHeadSha, headBeforeFetch);
-            GithubChangedFileFetch changedFileFetch = changedFileReader.fetchChangedFiles(
-                settings,
-                baseUrl,
-                owner,
-                repository,
-                task.getPrNumber(),
-                expectedHeadSha,
-                resilience
-            );
-            GithubPullRequestHeadReader.GithubPullRequestHeadSnapshot headAfterFetch = headReader.fetchHead(
-                settings,
-                baseUrl,
-                owner,
-                repository,
-                task.getPrNumber(),
-                resilience
-            );
-            ensureExpectedHead(expectedHeadSha, headAfterFetch);
-            return new PullRequestDiff(
-                owner,
-                repository,
-                task.getPrNumber(),
-                expectedHeadSha,
-                changedFileFetch.files(),
-                changedFileFetch.truncation()
-            );
+            var number = task.getPrNumber();
+            var before = headReader.fetchHead(settings, baseUrl, owner, repository, number, resilience);
+            ensureExpectedHead(expectedHeadSha, before);
+            var fetched = changedFileReader.fetchChangedFiles(settings, baseUrl, owner, repository, number,
+                expectedHeadSha, resilience);
+            var after = headReader.fetchHead(settings, baseUrl, owner, repository, number, resilience);
+            ensureExpectedHead(expectedHeadSha, after);
+            Integer total = before.equals(after) ? after.changedFiles() : null;
+            return new PullRequestDiff(owner, repository, number, expectedHeadSha, fetched.files(),
+                fetched.truncation().withTotal(total));
         });
     }
 

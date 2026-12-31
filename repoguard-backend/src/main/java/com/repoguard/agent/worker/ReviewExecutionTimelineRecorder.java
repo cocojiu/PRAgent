@@ -27,8 +27,8 @@ class ReviewExecutionTimelineRecorder {
         timelineAppender.append(task.getId(), "Review started", eventTime, ReviewTimelineStatus.CURRENT, 2);
     }
 
-    void diffFetched(ReviewTask task, LocalDateTime eventTime) {
-        timelineAppender.append(task.getId(), "GitHub diff fetched", eventTime, ReviewTimelineStatus.DONE, 3);
+    void diffFetched(ReviewTask task, LocalDateTime eventTime, String coverage) {
+        timelineAppender.append(task.getId(), coverage, eventTime, ReviewTimelineStatus.DONE, 3);
     }
 
     void reviewGenerated(ReviewTask task, ReviewResult reviewResult, LocalDateTime eventTime) {
