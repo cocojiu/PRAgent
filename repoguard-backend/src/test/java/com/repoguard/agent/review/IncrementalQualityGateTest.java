@@ -33,8 +33,15 @@ class IncrementalQualityGateTest {
         try (var input = getClass().getResourceAsStream("/review-quality/incremental-replay.json")) {
             pairs = mapper.readValue(input, Pair[].class);
         }
-        assertThat(pairs).hasSizeGreaterThanOrEqualTo(16).extracting(Pair::id).doesNotHaveDuplicates();
+        assertThat(pairs).hasSizeGreaterThanOrEqualTo(100).extracting(Pair::id).doesNotHaveDuplicates();
         assertThat(pairs).extracting(Pair::category).contains("FIX", "REGRESSION", "ACCESS", "CLEAN", "PERSIST");
+        assertThat(pairs).extracting(Pair::before, Pair::after, Pair::helperBefore, Pair::helperAfter)
+            .doesNotHaveDuplicates();
+        assertThat(pairs).filteredOn(pair -> "ACCESS".equals(pair.category()))
+            .hasSizeGreaterThanOrEqualTo(52).allSatisfy(pair -> {
+                assertThat(pair.before()).isEqualTo(pair.after());
+                assertThat(pair.helperBefore()).isNotEqualTo(pair.helperAfter());
+            });
         var cold = new ArrayList<LlmEvaluationObservation>();
         var warm = new ArrayList<LlmEvaluationObservation>();
         int saved = 0;
@@ -70,9 +77,11 @@ class IncrementalQualityGateTest {
         assertThat(actual.falsePositives()).isZero();
         assertThat(actual.precision()).isEqualByComparingTo(BigDecimal.ONE);
         assertThat(actual.recall()).isEqualByComparingTo(BigDecimal.ONE);
-        assertThat(saved).isGreaterThanOrEqualTo(14);
+        assertThat(saved).isGreaterThanOrEqualTo(50);
         assertThat(actual.totalTokens()).isLessThan(baseline.totalTokens());
         assertThat(actual.totalCost()).isPositive().isLessThan(baseline.totalCost());
+        System.out.printf("OFFLINE_BENEFIT pairs=%d savedTokens=%d savedCost=%s%n",
+            pairs.length, baseline.totalTokens() - actual.totalTokens(), baseline.totalCost().subtract(actual.totalCost()));
         System.out.printf("OFFLINE_COST baseline=%s candidate=%s%n", baseline.totalCost(), actual.totalCost());
         System.out.printf("OFFLINE_REPLAY samples=%d precision=%s recall=%s FP=%d FN=%d savedCalls=%d tokens=%d->%d%n",
             actual.totalSamples(), actual.precision(), actual.recall(), actual.falsePositives(), actual.falseNegatives(),

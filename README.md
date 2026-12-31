@@ -360,7 +360,7 @@ Worker 启动参数示例仅供隔离验证，所有 Worker 应使用相同配�
 
 后端测试 `LlmIncrementalReviewTest` 用固定响应回放两次提交，对照全量审查检查已修复、新增和保留的问题、风险等级、复核次数及 Token 用量。该回放验证处理逻辑，真实模型准确率和费用仍需用同一数据集的评估报告比较。
 
-`IncrementalQualityGateTest` 读取 `repoguard-backend/src/test/resources/review-quality/incremental-replay.json`，按每组的前后两个版本分别执行全量审查和增量审查。每组 `truth` 的两位分别表示两个版本是否应有发现。`provider` 独立记录固定响应，`-` 表示无候选，`V` 表示复核通过，`R` 表示复核剔除。PR 检查要求回放无跳过、无误报或漏报、结果与全量一致、复核不减少，且至少节省 14 次初审调用。CI 摘要中的 Token 来自固定样本，不作为模型上线或计费依据。
+`IncrementalQualityGateTest` 读取 `repoguard-backend/src/test/resources/review-quality/incremental-replay.json`，按每组的前后两个版本分别执行全量审查和增量审查。至少 100 组、200 个版本，包含至少 52 组仅依赖文件变化的场景，覆盖跨租户、权限、异步幂等、回退和并发。修复和回归方向分别验证，跨文件依赖变化时禁止复用。每组 `truth` 的两位分别表示两个版本是否应有发现。`provider` 独立记录固定响应，`-` 表示无候选，`V` 表示复核通过，`R` 表示复核剔除。PR 检查要求回放无跳过、无误报或漏报、结果与全量一致、复核不减少，且至少节省 50 次初审调用。CI 摘要中的 Token 来自固定样本，不作为模型上线或计费依据。
 
 仅当 Worker 成功保存完整审查结果后才写入候选缓存。无效新增行、未知严重性或置信度、部分降级结果不能写入。即使相关文件因展示预算没有进入提示词，已识别的关联上下文和关联变更文件源码仍参与缓存判断。
 
