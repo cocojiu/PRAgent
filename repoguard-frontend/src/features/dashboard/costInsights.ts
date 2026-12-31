@@ -3,20 +3,24 @@ import { averageCost, costNumber } from "./reviewEfficiency";
 
 export function budgetTrend(rows: ReviewEfficiency[], limited: boolean, today: string) {
   if (limited) return null;
-  const latest = rows.filter(row => row.label < today).sort((a, b) => a.label.localeCompare(b.label)).slice(-14);
-  if (latest.length < 3) return null;
+  const midnight = Date.parse(today);
+  if (!Number.isFinite(midnight)) return null;
   const costs: number[] = [];
   const averages: number[] = [];
-  for (const [i, row] of latest.entries()) {
-    const expected = Date.parse(today) - (latest.length - i) * 86400000;
+  for (let offset = 1; offset <= 14; offset++) {
+    const date = new Date(midnight - offset * 86400000).toISOString().slice(0, 10);
+    const matches = rows.filter(item => item.label === date);
+    if (matches.length !== 1) break;
+    const row = matches[0];
     const cost = costNumber(row.accountedCost);
     const average = averageCost(row);
-    if (row.label !== new Date(expected).toISOString().slice(0, 10) || average === null || cost === null) return null;
+    if (average === null || cost === null) break;
     costs.push(cost);
     averages.push(average);
   }
-  const last = averages.at(-1)!;
-  const history = averages.slice(0, -1).sort((a, b) => a - b);
+  if (costs.length < 3) return null;
+  const last = averages[0];
+  const history = averages.slice(1).sort((a, b) => a - b);
   const middle = history.length >> 1;
   const typical = (history[middle] + history[(history.length - 1) >> 1]) / 2;
   const monthDays = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).getUTCDate();
