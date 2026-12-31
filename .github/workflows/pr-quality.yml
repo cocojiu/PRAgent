@@ -54,6 +54,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Load the first managed collector for the upgrade rehearsal
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 6f36e157bc04a5c7fdd2d702b20d7b8df5b7fa10
+          path: previous-host
+          persist-credentials: false
+          sparse-checkout: scripts/host-observation.py
+          sparse-checkout-cone-mode: false
       - name: Install on a disposable runner and wait for a new timer sample
         env:
           PROBE_RUNNER: ${{ runner.environment }}

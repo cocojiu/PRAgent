@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       host_operation:
-        description: Keep inventory mode, read a local report, or install the five-minute timer
+        description: Keep inventory mode, read a local report, install the timer, or upgrade its collector
         type: choice
         options:
           - inventory
           - status
           - install
+          - upgrade
         default: inventory
         required: false
       report_date:
@@ -17,7 +18,7 @@ on:
         type: string
         required: false
       confirmation:
-        description: Type INSTALL-HOST-OBSERVATION only for installation
+        description: Type INSTALL-HOST-OBSERVATION for installation or UPGRADE-HOST-OBSERVATION for upgrade
         type: string
         required: false
       capacity_only:
@@ -35,10 +36,10 @@ concurrency:
 
 jobs:
   host-observation:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.capacity_only == false && (inputs.host_operation == 'status' || (inputs.host_operation == 'install' && inputs.confirmation == 'INSTALL-HOST-OBSERVATION')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.capacity_only == false && (inputs.host_operation == 'status' || (inputs.host_operation == 'install' && inputs.confirmation == 'INSTALL-HOST-OBSERVATION') || (inputs.host_operation == 'upgrade' && inputs.confirmation == 'UPGRADE-HOST-OBSERVATION')) }}
     environment: production
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,14 +72,20 @@ jobs:
               python3 -I -B - status' < scripts/host-observation.py > "$RUNNER_TEMP/host-status.json"
             exit 0
           fi
-          [[ "$OPERATION" == install && "$CONFIRMATION" == INSTALL-HOST-OBSERVATION ]]
+          if [[ "$OPERATION" == install && "$CONFIRMATION" == INSTALL-HOST-OBSERVATION ]]; then
+            action=INSTALL-HOST-OBSERVATION
+          elif [[ "$OPERATION" == upgrade && "$CONFIRMATION" == UPGRADE-HOST-OBSERVATION ]]; then
+            action=UPGRADE-HOST-OBSERVATION
+          else
+            exit 2
+          fi
           bundle="$RUNNER_TEMP/host-observation.tar.gz"
           tar -czf "$bundle" scripts/{host-observation.py,install-host-observation.sh} \
             config/systemd/repoguard-host-observation.{service,timer}
           digest=$(sha256sum "$bundle" | cut -d ' ' -f1)
           "${remote[@]}" "set -eu; umask 077; work=\$(mktemp -d); trap 'rm -rf -- \"\$work\"' EXIT;
             cd \"\$work\"; cat > bundle.tar.gz; echo '$digest  bundle.tar.gz' | sha256sum --check --status;
-            tar -xzf bundle.tar.gz; bash scripts/install-host-observation.sh INSTALL-HOST-OBSERVATION" < "$bundle"
+            tar -xzf bundle.tar.gz; bash scripts/install-host-observation.sh $action" < "$bundle"
       - name: Verify requested full day from the existing snapshot
         if: inputs.host_operation == 'status' && inputs.report_date != ''
         env:

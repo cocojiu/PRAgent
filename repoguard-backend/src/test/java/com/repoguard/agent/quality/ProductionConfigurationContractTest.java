@@ -826,17 +826,21 @@ class ProductionConfigurationContractTest {
         assertThat(triggers).containsOnlyKeys("workflow_dispatch");
         var inputs = map(map(triggers.get("workflow_dispatch")).get("inputs"));
         assertThat(map(inputs.get("host_operation"))).containsEntry("default", "inventory")
-            .containsEntry("options", List.of("inventory", "status", "install"));
+            .containsEntry("options", List.of("inventory", "status", "install", "upgrade"));
         assertThat(map(workflow.get("permissions"))).containsOnlyKeys("contents").containsEntry("contents", "read");
         assertThat(map(map(workflow.get("jobs")).get("inventory")).get("if").toString())
             .isEqualTo("${{ inputs.host_operation == 'inventory' || inputs.host_operation == '' }}");
         var job = map(map(workflow.get("jobs")).get("host-observation"));
         assertThat(job).containsEntry("environment", "production");
         assertThat(job.get("if").toString()).contains("inputs.capacity_only == false", "github.ref == 'refs/heads/main'",
-            "inputs.host_operation == 'status'", "inputs.host_operation == 'install' && inputs.confirmation == 'INSTALL-HOST-OBSERVATION'");
+            "inputs.host_operation == 'status'", "inputs.host_operation == 'install' && inputs.confirmation == 'INSTALL-HOST-OBSERVATION'",
+            "inputs.host_operation == 'upgrade' && inputs.confirmation == 'UPGRADE-HOST-OBSERVATION'");
         assertThat(job.get("steps").toString()).containsSubsequence("python3 -I -B - status", "exit 0",
-            "== install &&", "sha256sum --check --status", "bash scripts/install-host-observation.sh")
+            "== install &&", "== upgrade &&", "action=UPGRADE-HOST-OBSERVATION", "sha256sum --check --status", "bash scripts/install-host-observation.sh")
             .doesNotContain("disk-notify", "deploy-prod.sh", "incremental-guard", "systemctl restart");
+        assertThat(read(root.resolve("scripts/install-host-observation.sh"))).containsSubsequence(
+            "flock -n", "fail modified_unit", "fail unmanaged_collector", "trap upgrade_cleanup EXIT",
+            "swapping=yes", "mv -fT", "latest > first", "host_upgrade=verified", "timer_sample_timeout");
         assertThat(read(root.resolve("scripts/install-host-observation.sh"))).containsSubsequence(
             "flock -n", "systemd-analyze verify", "trap rollback EXIT", "systemctl start",
             "host_install=unhealthy_first_sample", "systemctl enable --now", "host_install=verified");

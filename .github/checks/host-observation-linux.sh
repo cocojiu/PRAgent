@@ -51,8 +51,42 @@ done
 "${installer[@]}" INSTALL-HOST-OBSERVATION
 if "${installer[@]}" INSTALL-HOST-OBSERVATION; then exit 1; fi
 systemctl is-active --quiet "$unit.timer"
-sudo -n cmp scripts/host-observation.py "$root/scripts/host-observation.py"
+collector="$root/scripts/host-observation.py"
+legacy=previous-host/scripts/host-observation.py
+upgrade=UPGRADE-HOST-OBSERVATION
+sudo -n cmp scripts/host-observation.py "$collector"
 first=$("${status[@]}" < scripts/host-observation.py | jq -er .latest.slot)
+# Refuse a modified collector, a changed unit and incorrect confirmation.
+cp scripts/host-observation.py "$RUNNER_TEMP/modified.py"
+echo '# unmanaged' >> "$RUNNER_TEMP/modified.py"
+sudo -n install -m 0644 "$RUNNER_TEMP/modified.py" "$collector"
+if "${installer[@]}" "$upgrade" > "$RUNNER_TEMP/unmanaged.log" 2>&1; then exit 1; fi
+grep -qx host_install=unmanaged_collector "$RUNNER_TEMP/unmanaged.log"
+sudo -n install -m 0644 "$legacy" "$collector"
+if "${installer[@]}" WRONG; then exit 1; fi
+fixture=$(mktemp -d)
+mkdir -p "$fixture/scripts" "$fixture/config/systemd"
+cp scripts/{install-host-observation.sh,host-observation.py} "$fixture/scripts/"
+cp config/systemd/"$unit".{service,timer} "$fixture/config/systemd/"
+echo '# changed' >> "$fixture/config/systemd/$unit.service"
+if (cd "$fixture" && "${installer[@]}" "$upgrade") > "$RUNNER_TEMP/unit.log" 2>&1; then exit 1; fi
+grep -qx host_install=modified_unit "$RUNNER_TEMP/unit.log"
+cp "config/systemd/$unit.service" "$fixture/config/systemd/"
+# A candidate that passes the staging check but fails after the atomic rename.
+cat > "$fixture/scripts/host-observation.py" <<'PY'
+import sys
+if __file__ == "/opt/repoguard/scripts/host-observation.py" and sys.argv[1] == "status":
+    sys.exit(42)
+PY
+cat scripts/host-observation.py >> "$fixture/scripts/host-observation.py"
+if (cd "$fixture" && "${installer[@]}" "$upgrade") > "$RUNNER_TEMP/rollback.log" 2>&1; then exit 1; fi
+grep -qx host_upgrade=rolled_back "$RUNNER_TEMP/rollback.log"
+sudo -n cmp "$legacy" "$collector"
+systemctl is-active --quiet "$unit.timer"
+"${installer[@]}" "$upgrade" | grep -x host_upgrade=verified
+sudo -n cmp scripts/host-observation.py "$collector"
+"${installer[@]}" "$upgrade" | grep -x host_upgrade=already_current
+sudo -n jq -e --argjson first "$first" 'any(.rows[]; .slot == $first)' "$state/host-observation.json"
 for i in {1..70}; do
     sleep 5
     "${status[@]}" < scripts/host-observation.py > "$RUNNER_TEMP/report.json"

@@ -9,7 +9,7 @@ unit=repoguard-host-observation
 units=/etc/systemd/system
 fail() { echo "host_install=$1" >&2; exit 1; }
 
-[[ $EUID == 0 && $# == 1 && $1 == INSTALL-HOST-OBSERVATION ]] || fail confirmation_required
+[[ $EUID == 0 && $# == 1 && ( $1 == INSTALL-HOST-OBSERVATION || $1 == UPGRADE-HOST-OBSERVATION ) ]] || fail confirmation_required
 for directory in /opt "$root" "$root/scripts" "$state"; do
     [[ -d "$directory" && "$(realpath -e "$directory")" == "$directory" &&
        "$(stat -c %u "$directory")" == 0 ]] || fail unsafe_directory
@@ -18,6 +18,96 @@ done
 [[ ! -L "$root/.deploy.lock" ]] || fail unsafe_lock
 exec 9>>"$root/.deploy.lock"
 flock -n 9 || fail deployment_in_progress
+
+managed_file() {
+    [[ -f "$1" && ! -L "$1" && "$(stat -c '%u:%h' "$1")" == 0:1 ]] || fail unsafe_managed_file
+    (( (8#$(stat -c %a "$1") & 0022) == 0 )) || fail writable_managed_file
+}
+
+verify_timer() {
+    systemctl is-enabled --quiet "$unit.timer"
+    systemctl is-active --quiet "$unit.timer"
+}
+
+upgrade_cleanup() {
+    local code=$?
+    trap - EXIT HUP INT TERM
+    if [[ "$swapping" == yes ]]; then
+        if ! mv -fT -- "$work/original" "$collector"; then
+            echo host_upgrade=rollback_failed >&2
+            exit 1
+        fi
+        echo host_upgrade=rolled_back >&2
+    fi
+    rm -f -- "$work/candidate" "$work/original"
+    rmdir "$work"
+    exit "$code"
+}
+
+upgrade_collector() {
+    managed_file "$collector"
+    managed_file "$state/host-observation.lock"
+    managed_file "$state/host-observation.json"
+    for name in "$unit".{service,timer}; do
+        managed_file "$units/$name"
+        cmp -s "config/systemd/$name" "$units/$name" || fail modified_unit
+        [[ "$(systemctl show -p FragmentPath --value "$name")" == "$units/$name" &&
+           -z "$(systemctl show -p DropInPaths --value "$name")" &&
+           "$(systemctl show -p NeedDaemonReload --value "$name")" == no ]] || fail unexpected_unit
+    done
+    verify_timer
+    if cmp -s scripts/host-observation.py "$collector"; then
+        timeout 20s python3 -I -B "$collector" status >/dev/null
+        echo host_upgrade=already_current
+        return
+    fi
+    # First managed version (6f36e157) and rolling report version (4824cc87).
+    case "$(sha256sum "$collector" | cut -d ' ' -f1)" in
+        23aa067ab0a47956636beac5b70423e9db7a28e4967c5763f8adc78868c760ca|\
+        06225afea095fac8899501fcccc43aa4ecd06212201bde6074e22eeab7008e5e) ;;
+        *) fail unmanaged_collector ;;
+    esac
+    work=$(mktemp -d "$root/scripts/.host-upgrade.XXXXXXXX")
+    swapping=no
+    trap upgrade_cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    install -m 0644 scripts/host-observation.py "$work/candidate"
+    # Read the existing state without running a sample or touching the timer.
+    timeout 20s python3 -I -B "$work/candidate" status >/dev/null
+    cp -p -- "$collector" "$work/original"
+    swapping=yes
+    mv -fT -- "$work/candidate" "$collector"
+    local first
+    first=$(timeout 20s python3 -I -B "$collector" status | python3 -I -B -c '
+import json, sys, time
+print(max(json.load(sys.stdin)["latest"]["slot"], int(time.time()) // 300))
+')
+    for _ in {1..72}; do
+        sleep 5
+        verify_timer
+        local latest
+        latest=$(timeout 20s python3 -I -B "$collector" status | python3 -I -B -c '
+import json, sys
+latest = json.load(sys.stdin)["latest"]
+if not all(latest[k] is True for k in ("backend", "backend-worker", "mysql", "rabbitmq", "edge")):
+    sys.exit("host_upgrade=unhealthy_sample")
+print(latest["slot"])
+')
+        if (( latest > first )); then
+            cmp -s scripts/host-observation.py "$collector" || fail changed_collector
+            swapping=no
+            echo host_upgrade=verified
+            return
+        fi
+    done
+    fail timer_sample_timeout
+}
+
+if [[ $1 == UPGRADE-HOST-OBSERVATION ]]; then
+    upgrade_collector
+    exit 0
+fi
+
 for file in "$collector" "$state"/host-observation{.lock,.json,-yesterday.json}; do
     [[ ! -e "$file" && ! -L "$file" ]] || fail already_present
 done
