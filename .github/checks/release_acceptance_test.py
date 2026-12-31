@@ -55,5 +55,83 @@ class AcceptanceTest(unittest.TestCase):
                 self.assertEqual(expected, check['public_check']('/actuator/health/readiness'))
 
 
+class ComparisonTest(unittest.TestCase):
+    def setUp(self):
+        script = Path(__file__).resolve().parents[2] / 'scripts' / 'compare-release-observations.py'
+        self.cli = runpy.run_path(str(script))
+
+        def fixture(start, revision):
+            window = dict(hours=1, startSlot=start, expected=12, sampled=12, missing=0, edgeP95Ms=10,
+                          peakCpuPercent=30.5, minRamFreeMiB=1000,
+                          checks={key: dict(ok=12, failed=0, unknown=0) for key in self.cli['SERVICES']})
+            group = dict(scope='repo1', revision=revision * 40, startSlot=start, reviews=[
+                dict(id=revision + str(i), slot=start + i % 12, durationMs=100, success=True) for i in range(21)])
+            return dict(stale=False, latest=dict(slot=start + 11), windows=[window]), group
+
+        self.before, base = fixture(100, 'a')
+        self.after, candidate = fixture(113, 'b')
+        self.evidence = dict(before=base, after=candidate, hours=1, cutoverSlot=112)
+
+    def compare(self):
+        return self.cli['compare'](self.before, self.after, self.evidence)
+
+    def test_cli_with_collector_windows(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+        from unittest.mock import Mock
+
+        script = Path(self.cli['__file__'])
+        with patch.dict(sys.modules, {'fcntl': Mock()}):
+            host = runpy.run_path(str(script.with_name('host-observation.py')))
+        with tempfile.TemporaryDirectory() as temp:
+            paths = [Path(temp) / name for name in ('before', 'after', 'evidence')]
+            paths[2].write_text(json.dumps(self.evidence))
+            for latency, missing, code in [(10, False, 0), (12, False, 1), (10, True, 2)]:
+                for path, start in zip(paths, (100, 113)):
+                    rows = [dict.fromkeys(host['CHECKS'], True) | dict(slot=start + i, cpuPercent=20,
+                            ramFreeMiB=1000, diskFreeMiB=5000, edgeMs=10 if start == 100 else latency)
+                            for i in range(12)]
+                    now = (start + 11) * 300
+                    window = host['rolling'](dict(rows=rows[int(missing):], sampled=now), now)
+                    path.write_text(json.dumps(dict(window, stale=False, latest=rows[-1])))
+                result = subprocess.run([sys.executable, '-I', '-B', script, *paths], capture_output=True,
+                                        text=True, timeout=15)
+                self.assertEqual(code, result.returncode, result.stderr)
+                if code != 2:
+                    self.assertEqual(['edgeP95Ms'] if code else [], json.loads(result.stdout)['warnings'])
+
+    def test_regression_and_private_output(self):
+        self.assertEqual([], self.compare()['warnings'])
+        window = self.after['windows'][0]
+        window.update(edgeP95Ms=12, peakCpuPercent=40.5, minRamFreeMiB=800)
+        window['checks']['edge'].update(ok=11, failed=1)
+        rows = self.evidence['after']['reviews']
+        rows[0].update(success=False, durationMs=50000)
+        for row in rows[1:]:
+            row['durationMs'] = 120
+        report = self.compare()
+        self.assertEqual(120, report['metrics']['reviewP95Ms']['after'])
+        self.assertNotIn('repo1', str(report))
+        self.assertCountEqual(report['warnings'], ['edgeP95Ms', 'peakCpuPercent', 'minRamFreeMiB',
+                                                  'edgeFailurePercent', 'reviewFailurePercent', 'reviewP95Ms'])
+
+    def test_reject_incomparable_samples(self):
+        group = self.evidence['after']
+        window = self.after['windows'][0]
+        for obj, changes in [
+            (self.after, dict(stale=True)), (self.evidence, dict(cutoverSlot=113)),
+            (group, dict(scope='repo2')), (group, dict(revision='a' * 40)),
+            (group, dict(reviews=group['reviews'][:19])), (group, dict(startSlot=114)),
+            (window, dict(missing=1)), (window, dict(peakCpuPercent=float('nan'))),
+            (window['checks']['backend'], dict(ok=11, unknown=1)),
+            (group['reviews'][0], dict(slot=112)), (group['reviews'][0], dict(id='a1')),
+            (group['reviews'][0], dict(id='b1')), (group['reviews'][0], dict(durationMs=True))
+        ]:
+            with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(ValueError):
+                self.compare()
+
+
 if __name__ == '__main__':
     unittest.main()
