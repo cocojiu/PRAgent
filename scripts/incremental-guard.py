@@ -25,6 +25,15 @@ def number(value):
     return value
 
 
+def scope_of(data):
+    scope = {}
+    for field in ('tenant', 'repository', 'cohort', 'model', 'currency'):
+        value = data[field]
+        require(isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable() and value == value.strip())
+        scope[field] = value
+    return scope
+
+
 def reason(report, now):
     require(isinstance(report, dict))
     if number(report['tenantViolations']):
@@ -33,10 +42,9 @@ def reason(report, now):
         return 'high_risk_miss'
     require(0 <= now - number(report['observedAt']) < 300)
     base, trial = report['full'], report['incremental']
+    require(isinstance(base, dict) and isinstance(trial, dict))
+    require(scope_of(base) == scope_of(trial))
     for arm in (base, trial):
-        require(isinstance(arm, dict))
-        for key in ('cohort', 'model', 'currency'):
-            require(isinstance(arm[key], str) and arm[key].strip() and arm[key] == base[key])
         size = number(arm['samples'])
         require(number(arm['parsed']) <= size and number(arm['fallback']) <= size)
         if size:
@@ -60,11 +68,7 @@ def aggregate(data, now):
     """Build one matched cohort without exporting per-case identifiers."""
     observed = number(data['observedAt'])
     require(0 <= now - observed < 300)
-    scope = {}
-    for field in ('tenant', 'repository', 'cohort', 'model', 'currency'):
-        value = data[field]
-        require(isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable() and value == value.strip())
-        scope[field] = value
+    scope = scope_of(data)
     report = dict(observedAt=observed, tenantViolations=number(data['tenantViolations']),
                   newConfirmedHighRiskMisses=number(data['newConfirmedHighRiskMisses']))
     cases = None

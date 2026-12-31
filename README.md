@@ -318,12 +318,12 @@ Worker 获取并核对 diff 后、进入审查前，按任务、状态、持有�
   "observedAt": 0,
   "tenantViolations": 0,
   "newConfirmedHighRiskMisses": 0,
-  "full": {"cohort":"sample-v1","model":"offline","currency":"CNY","samples":30,"parsed":30,"fallback":0,"p95Ms":100,"costMicros":3000},
-  "incremental": {"cohort":"sample-v1","model":"offline","currency":"CNY","samples":30,"parsed":30,"fallback":0,"p95Ms":100,"costMicros":2000}
+  "full": {"tenant":"sample","repository":"owner/repo","cohort":"sample-v1","model":"offline","currency":"CNY","samples":30,"parsed":30,"fallback":0,"p95Ms":100,"costMicros":3000},
+  "incremental": {"tenant":"sample","repository":"owner/repo","cohort":"sample-v1","model":"offline","currency":"CNY","samples":30,"parsed":30,"fallback":0,"p95Ms":100,"costMicros":2000}
 }
 ```
 
-运行 `python3 -I -B scripts/incremental-guard.py REPORT.json` 只输出判定。任何租户越界或新增已确认高危漏报立即触发。两组各满 30 个样本后，解析率下降或兜底率上升超过 5 个百分点、P95 上升超过 30%、平均费用上升超过 20% 均触发。报告无效、缺失或过期也触发。
+运行 `python3 -I -B scripts/incremental-guard.py REPORT.json` 只输出判定。直接导入时两组必须包含相同的 tenant、repository、cohort、model 和 currency，各字段为 1 至 128 个可打印字符且首尾无空白。缺少范围的旧报告须重新生成。任何租户越界或新增已确认高危漏报立即触发。两组各满 30 个样本后，解析率下降或兜底率上升超过 5 个百分点、P95 上升超过 30%、平均费用上升超过 20% 均触发。报告无效、缺失或过期也触发。
 
 仅在独立授权后安装 `config/systemd/repoguard-incremental-guard.{service,timer}`。约定 root 控制的 `/run/repoguard` 包含 `incremental-report.json` 与 `incremental.permit`。Worker 须配置下文许可路径并只读挂载所在目录。每分钟检查一次，触发时将许可改名为 `incremental.blocked`，后续初审回到全量。人工核实后才可恢复许可，程序不会自动重新开放。守护进程停机期间无法撤销许可，未接入可信报告前保持灰度关闭。
 
