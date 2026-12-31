@@ -43,6 +43,7 @@ jobs:
           systemd-analyze calendar '*-*-* *:00/5:00'
           python3 -I -B .github/checks/host_observation_test.py -v
           python3 -I -B .github/checks/incremental_guard_test.py -v
+          python3 -I -B .github/checks/release_acceptance_test.py -v
 
   host-observation:
     name: Isolated host observation and timer recovery

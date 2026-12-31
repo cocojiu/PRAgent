@@ -942,6 +942,7 @@ jobs:
           health_url="${health_url%% *}"
           test -n "${health_url}" || { echo "HEALTH_URL resolved to an empty value"; exit 1; }
           release_manifest=".deploy-state/release-manifest-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+          acceptance=.github/checks/release_acceptance.py
           ssh_args=(-o BatchMode=yes -o ConnectTimeout=15 -o ConnectionAttempts=1
             -o ServerAliveInterval=15 -o ServerAliveCountMax=80
             -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}")
@@ -950,6 +951,8 @@ jobs:
           timeout --signal=TERM --kill-after=10s 120s scp -o BatchMode=yes -o ConnectTimeout=15 -o ConnectionAttempts=1 \
             -i ~/.ssh/deploy_key -P "${DEPLOY_PORT:-22}" "$RUNNER_TEMP/release/release-manifest.json" \
             "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/${release_manifest}"
+          timeout 60s ssh "${ssh_args[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cd '${DEPLOY_PATH}' && python3 -I -B - before" < "$acceptance" > "$RUNNER_TEMP/before.json"
           printf '%s' "${ALIYUN_REGISTRY_PASSWORD}" | timeout --signal=TERM --kill-after=10s 120s \
             ssh "${ssh_args[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "docker login '${ALIYUN_DEPLOY_REGISTRY}' -u '${ALIYUN_REGISTRY_USERNAME}' --password-stdin"
@@ -969,6 +972,15 @@ jobs:
              MIGRATE_LEGACY_SECRET_FILES='${MIGRATE_LEGACY_SECRET_FILES}' \
              INITIALIZE_MISSING_ENCRYPTION_SALT='${INITIALIZE_MISSING_ENCRYPTION_SALT}' \
              sh scripts/deploy-prod.sh"
+          # The deploy script has completed its release identity and schema checks.
+          echo "### Post-cutover checks (failures require manual review)" >> "$GITHUB_STEP_SUMMARY"
+          timeout 120s ssh "${ssh_args[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cd '${DEPLOY_PATH}' && python3 -I -B - check-release --schema $RELEASE_BACKUP_SCHEMA" \
+            < scripts/scheduled-mysql-backup.py
+          timeout 60s ssh "${ssh_args[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cd '${DEPLOY_PATH}' && python3 -I -B - after" < "$acceptance" > "$RUNNER_TEMP/after.json"
+          python3 -I -B "$acceptance" "$RUNNER_TEMP/before.json" "$RUNNER_TEMP/after.json" \
+            "$RUNNER_TEMP/release/release-manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install approved blind diagnostic inputs
         if: ${{ inputs.install_blind_inputs && github.ref == 'refs/heads/main' && !inputs.deploy_existing_tag }}
