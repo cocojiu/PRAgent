@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# First install only. Run from the verified bundle, never source the application environment.
+# Managed host observation and daily audit. Run from the verified bundle, never source the application environment.
 set -euo pipefail
 umask 077
 root=/opt/repoguard
@@ -9,14 +9,19 @@ unit=repoguard-host-observation
 units=/etc/systemd/system
 fail() { echo "host_install=$1" >&2; exit 1; }
 
-[[ $EUID == 0 && $# == 1 && ( $1 == INSTALL-HOST-OBSERVATION || $1 == UPGRADE-HOST-OBSERVATION ) ]] || fail confirmation_required
+[[ $EUID == 0 && $# == 1 && ( $1 == INSTALL-HOST-OBSERVATION || $1 == UPGRADE-HOST-OBSERVATION ||
+    $1 == INSTALL-DAILY-AUDIT || $1 == DAILY-AUDIT-STATUS ) ]] || fail confirmation_required
 for directory in /opt "$root" "$root/scripts" "$state"; do
     [[ -d "$directory" && "$(realpath -e "$directory")" == "$directory" &&
        "$(stat -c %u "$directory")" == 0 ]] || fail unsafe_directory
     (( (8#$(stat -c %a "$directory") & 0022) == 0 )) || fail writable_directory
 done
 [[ ! -L "$root/.deploy.lock" ]] || fail unsafe_lock
-exec 9>>"$root/.deploy.lock"
+if [[ $1 == DAILY-AUDIT-STATUS ]]; then
+    exec 9<"$root/.deploy.lock"
+else
+    exec 9>>"$root/.deploy.lock"
+fi
 flock -n 9 || fail deployment_in_progress
 
 managed_file() {
@@ -28,6 +33,96 @@ verify_timer() {
     systemctl is-enabled --quiet "$unit.timer"
     systemctl is-active --quiet "$unit.timer"
 }
+
+audit_rollback() {
+    local code=$?
+    trap - EXIT HUP INT TERM
+    set +e
+    systemctl disable --now "$audit.timer" 2>/dev/null
+    systemctl stop "$audit.service" 2>/dev/null
+    rm -f -- "$units/$audit.timer" "$units/$audit.service" "$audit_script"
+    systemctl daemon-reload
+    echo daily_audit=rolled_back >&2
+    exit "$code"
+}
+
+audit_status() {
+    managed_file "$audit_script"
+    cmp -s scripts/host-daily-audit.py "$audit_script" || fail modified_audit
+    for name in "$audit".{service,timer}; do
+        managed_file "$units/$name"
+        cmp -s "config/systemd/$name" "$units/$name" || fail modified_audit_unit
+        [[ "$(systemctl show -p FragmentPath --value "$name")" == "$units/$name" &&
+           -z "$(systemctl show -p DropInPaths --value "$name")" &&
+           "$(systemctl show -p NeedDaemonReload --value "$name")" == no ]] || fail unexpected_audit_unit
+    done
+    systemctl is-enabled --quiet "$audit.timer"
+    systemctl is-active --quiet "$audit.timer"
+    systemctl show "$audit.timer" -p NextElapseUSecRealtime -p LastTriggerUSec
+    managed_file "$state/host-daily-audit.json"
+    python3 -I -B - "$state/host-daily-audit.json" <<'PY'
+from datetime import datetime, timezone, timedelta
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+if path.stat().st_size > 1048576:
+    sys.exit('daily_audit=oversize')
+day = str(datetime.now(timezone(timedelta(hours=8))).date() - timedelta(days=1))
+record = json.loads(path.read_bytes())[day]
+summary = record['day']
+if summary['date'] != day or record['result'] != 'OK' or summary['sampled'] != 288 or summary['missing'] != 0:
+    sys.exit('daily_audit=review_required')
+print(f'daily_audit_date={day} sampled=288 missing=0 result=OK')
+PY
+}
+
+install_audit() {
+    for file in "$audit_script" "$units/$audit".{service,timer} "$units/$audit".{service,timer}.d \
+        "$units/timers.target.wants/$audit.timer"; do
+        [[ ! -e "$file" && ! -L "$file" ]] || fail audit_already_present
+    done
+    for name in "$audit".{service,timer}; do
+        [[ "$(systemctl show -p LoadState --value "$name")" == not-found &&
+           -z "$(systemctl show -p DropInPaths --value "$name")" ]] || fail audit_override
+    done
+    for file in "$state"/host-daily-audit.{json,lock}; do
+        if [[ -e "$file" || -L "$file" ]]; then managed_file "$file"; fi
+    done
+    systemd-analyze verify "config/systemd/$audit.service" "config/systemd/$audit.timer"
+    trap audit_rollback EXIT
+    trap 'exit 1' HUP INT TERM
+    install -m 0644 scripts/host-daily-audit.py "$audit_script"
+    for name in "$audit".{service,timer}; do
+        install -m 0644 "config/systemd/$name" "$units/$name"
+    done
+    systemctl daemon-reload
+    for name in "$audit".{service,timer}; do
+        [[ "$(systemctl show -p FragmentPath --value "$name")" == "$units/$name" &&
+           -z "$(systemctl show -p DropInPaths --value "$name")" ]] || fail unexpected_audit_unit
+    done
+    systemctl start "$audit.service"
+    systemctl enable --now "$audit.timer"
+    audit_status
+    trap - EXIT HUP INT TERM
+    echo daily_audit=verified
+}
+
+if [[ $1 == INSTALL-DAILY-AUDIT || $1 == DAILY-AUDIT-STATUS ]]; then
+    audit=repoguard-host-daily-audit
+    audit_script="$root/scripts/host-daily-audit.py"
+    managed_file "$collector"
+    cmp -s scripts/host-observation.py "$collector" || fail upgrade_collector_first
+    verify_timer
+    timeout 20s python3 -I -B "$collector" status >/dev/null
+    if [[ $1 == INSTALL-DAILY-AUDIT ]]; then
+        install_audit
+    else
+        audit_status
+    fi
+    exit 0
+fi
 
 upgrade_cleanup() {
     local code=$?

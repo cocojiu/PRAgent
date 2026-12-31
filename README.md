@@ -279,7 +279,7 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 
 `host_operation` 选择 `status` 时只读检查定时器和已有快照，不主动采样。首次安装后至少跨过一个五分钟时段，核对 `LastTriggerUSec` 和新快照的 `latest.slot`。从运行制品 `host-observation-<运行编号>-<尝试次数>` 下载 `host-status.json`，保留三天。若快照过期或存在告警，检查会失败并尝试保存报告。停用使用 `systemctl disable --now repoguard-host-observation.timer`。
 
-可选的独立日报复核不依赖个人电脑。需另行批准后，在已安装采集器的主机把同版本 `scripts/host-daily-audit.py` 安装至 `/opt/repoguard/scripts/`，将 `config/systemd/repoguard-host-daily-audit.{service,timer}` 安装至 `/etc/systemd/system/`，均由 root 持有且其他用户不可写。执行 `systemctl daemon-reload` 和 `systemctl enable --now repoguard-host-daily-audit.timer`，停用使用 `systemctl disable --now repoguard-host-daily-audit.timer`。合并或发布镜像不会启用。
+独立日报复核不依赖个人电脑。在 main 上先确认新版采集器已安装且昨日覆盖完整，使用同一工作流选择 `install-audit` 并填写 `INSTALL-DAILY-AUDIT`，经 production 审核后首次安装。安装器要求采集器版本一致，拒绝覆盖已有单元，首轮复核正常后启用 `repoguard-host-daily-audit.timer`。失败时尝试撤销本次安装，保留原始采样与回执。使用 `audit-status` 只读核对脚本、定时器与昨日回执。停用使用 `systemctl disable --now repoguard-host-daily-audit.timer`。合并或发布镜像不会自行启用。
 
 每天北京时间 00:17 自动复核昨日 288 个时段，06:17、12:17、18:17 补查，开机可补触发。相同日期在文件锁内去重，完整回执固定，缺测回执仅在缺口严格缩小时更新。`.deploy-state/host-daily-audit.json` 保留最近 31 天。运行 `python3 -I -B /opt/repoguard/scripts/host-daily-audit.py --date YYYY-MM-DD` 复核昨日或读取已存回执。OK 返回 0，DEGRADED 表示存在失败或未知，INCOMPLETE 列出从 0 开始的缺测序号，MISSED 表示两次复核之间漏跑且无法重建，三者均返回 2。首次运行不推算此前日期。仅检查昨日，不保证当前仍然健康，也不发送通知。
 

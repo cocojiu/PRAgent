@@ -89,6 +89,38 @@ systemctl is-active --quiet "$unit.timer"
 sudo -n cmp scripts/host-observation.py "$collector"
 "${installer[@]}" "$upgrade" | grep -x host_upgrade=already_current
 sudo -n jq -e --argjson first "$first" 'any(.rows[]; .slot == $first)' "$state/host-observation.json"
+audit=repoguard-host-daily-audit
+if "${installer[@]}" INSTALL-DAILY-AUDIT > "$RUNNER_TEMP/incomplete.log" 2>&1; then exit 1; fi
+grep -qx daily_audit=rolled_back "$RUNNER_TEMP/incomplete.log"
+sudo -n test ! -e "$root/scripts/host-daily-audit.py"
+sudo -n test ! -e "/etc/systemd/system/$audit.timer"
+sudo -n test ! -e "/etc/systemd/system/$audit.service"
+systemctl is-active --quiet "$unit.timer"
+# Populate only the previous Beijing day in the disposable runner.
+sudo -n python3 -I -B - "$state" <<'PY'
+from datetime import datetime, timedelta, timezone
+import fcntl
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+with (root / 'host-observation.lock').open('r+') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    path = root / 'host-observation.json'
+    data = json.loads(path.read_bytes())
+    start = int(datetime.now(timezone(timedelta(hours=8))).replace(
+        hour=0, minute=0, second=0, microsecond=0).timestamp()) // 300
+    current = [r for r in data['rows'] if r['slot'] >= start]
+    data['rows'] = [dict(data['rows'][-1], slot=i) for i in range(start - 288, start)] + current
+    path.write_text(json.dumps(data))
+PY
+"${installer[@]}" INSTALL-DAILY-AUDIT | grep -x daily_audit=verified
+"${installer[@]}" DAILY-AUDIT-STATUS | grep -F 'sampled=288 missing=0 result=OK'
+if "${installer[@]}" INSTALL-DAILY-AUDIT > "$RUNNER_TEMP/duplicate.log" 2>&1; then exit 1; fi
+grep -qx host_install=audit_already_present "$RUNNER_TEMP/duplicate.log"
+systemctl is-active --quiet "$audit.timer"
+sudo -n systemctl disable --now "$audit.timer"
 for i in {1..70}; do
     sleep 5
     "${status[@]}" < scripts/host-observation.py > "$RUNNER_TEMP/report.json"

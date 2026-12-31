@@ -4,13 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       host_operation:
-        description: Keep inventory mode, read a local report, install the timer, or upgrade its collector
+        description: Inspect or maintain managed host observation and daily audits
         type: choice
         options:
           - inventory
           - status
           - install
           - upgrade
+          - install-audit
+          - audit-status
         default: inventory
         required: false
       report_date:
@@ -18,7 +20,7 @@ on:
         type: string
         required: false
       confirmation:
-        description: Type INSTALL-HOST-OBSERVATION for installation or UPGRADE-HOST-OBSERVATION for upgrade
+        description: Type INSTALL-HOST-OBSERVATION for installation or UPGRADE-HOST-OBSERVATION for upgrade or INSTALL-DAILY-AUDIT for daily audits
         type: string
         required: false
       capacity_only:
@@ -36,7 +38,7 @@ concurrency:
 
 jobs:
   host-observation:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.capacity_only == false && (inputs.host_operation == 'status' || (inputs.host_operation == 'install' && inputs.confirmation == 'INSTALL-HOST-OBSERVATION') || (inputs.host_operation == 'upgrade' && inputs.confirmation == 'UPGRADE-HOST-OBSERVATION')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.capacity_only == false && (inputs.host_operation == 'status' || (inputs.host_operation == 'install' && inputs.confirmation == 'INSTALL-HOST-OBSERVATION') || (inputs.host_operation == 'upgrade' && inputs.confirmation == 'UPGRADE-HOST-OBSERVATION') || inputs.host_operation == 'audit-status' || (inputs.host_operation == 'install-audit' && inputs.confirmation == 'INSTALL-DAILY-AUDIT')) }}
     environment: production
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -76,12 +78,16 @@ jobs:
             action=INSTALL-HOST-OBSERVATION
           elif [[ "$OPERATION" == upgrade && "$CONFIRMATION" == UPGRADE-HOST-OBSERVATION ]]; then
             action=UPGRADE-HOST-OBSERVATION
+          elif [[ "$OPERATION" == install-audit && "$CONFIRMATION" == INSTALL-DAILY-AUDIT ]]; then
+            action=INSTALL-DAILY-AUDIT
+          elif [[ "$OPERATION" == audit-status ]]; then
+            action=DAILY-AUDIT-STATUS
           else
             exit 2
           fi
           bundle="$RUNNER_TEMP/host-observation.tar.gz"
-          tar -czf "$bundle" scripts/{host-observation.py,install-host-observation.sh} \
-            config/systemd/repoguard-host-observation.{service,timer}
+          tar -czf "$bundle" scripts/{host-observation.py,host-daily-audit.py,install-host-observation.sh} \
+            config/systemd/repoguard-host-{observation,daily-audit}.{service,timer}
           digest=$(sha256sum "$bundle" | cut -d ' ' -f1)
           "${remote[@]}" "set -eu; umask 077; work=\$(mktemp -d); trap 'rm -rf -- \"\$work\"' EXIT;
             cd \"\$work\"; cat > bundle.tar.gz; echo '$digest  bundle.tar.gz' | sha256sum --check --status;
