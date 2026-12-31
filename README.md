@@ -608,6 +608,25 @@ $env:REPOGUARD_LOG_PATH = "../logs/backend"
 
 ## 镜像发布与回滚
 
+用 `python3 -I -B scripts/compare-release-observations.py before.json after.json evidence.json` 离线比较两个主机 status 快照。每个文件最多 4 MiB。选择等长、完整且导出时最新时段已采样的窗口，避开切换时段。两侧按同一租户、仓库与筛选条件导出全部终态任务，每侧至少 20 次成功，最多 10000 条。证据文件结构如下，示例只列一条任务，使用时需补齐。
+
+```json
+{
+  "hours": 1,
+  "cutoverSlot": 6000012,
+  "before": {
+    "scope": "sample-a", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "startSlot": 6000000,
+    "reviews": [{"id": "task-001", "slot": 6000001, "success": true, "durationMs": 35000}]
+  },
+  "after": {
+    "scope": "sample-a", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "startSlot": 6000013,
+    "reviews": [{"id": "task-002", "slot": 6000015, "success": true, "durationMs": 32000}]
+  }
+}
+```
+
+`hours` 可选 1、6、24，`startSlot` 取快照对应窗口的同名字段。切换和任务完成时间均取 Unix 秒除以 300 后向下取整。使用跨窗口唯一的匿名任务编号，版本和范围由导出方提供，工具无法独立验证。输出各指标前后值与差值，百分比的差值为百分点。网关或成功审查 P95 上升至少 20%、最低可用内存下降至少 20%、CPU 峰值上升至少 10 个百分点、任一服务探测或审查失败率上升时返回 1。无提示返回 0，缺测、未知状态或证据不合格返回 2。仅供人工复核，流量结构变化也可能影响结果，不触发回退。
+
 手动部署完成服务切换后，工作流再次检查备份恢复版本、API、Worker 和前端的健康及镜像提交，并从运行器访问公网首页、存活和就绪接口。摘要显示切换前后的可用磁盘和内存。数据库沿用部署脚本的 Flyway 最低版本检查。若失败出现在 Post-cutover checks 之后，新版本可能已上线，需人工核对线上版本和异常项，不会自动重试或回退。
 
 普通 PR 只进入 `Pull Request Quality` CI 主链路；应用镜像发布仅由 `main`/`master`、`v*` 标签或手动 `Release Images` 触发，`PRAgent-test` 推送不会发布镜像。生产部署默认关闭，不会因构建或测试自动连接服务器；需要时由维护者在 GitHub Actions 中手动启用，并在受保护环境配置凭据。各维护工作流的手动/定时入口和调用关系见 `.github/workflow-catalog.txt`。

@@ -39,3 +39,4 @@ record-recovery-check.py|Backup operations|Production backup and binlog checks|R
 rehearse-offsite-mysql.sh|MySQL recovery operations|Verified full snapshot download in upload-immutable-backup-object.sh|Retire after a replacement verifies both downloads with isolated MySQL.
 upload-immutable-backup-object.sh|Immutable backup object upload|production-mysql-backup.yml and production-mysql-binlog-archive.yml|Retire after the replacement object-lock upload path is verified for backup and binlog artifacts.
 observability-alert-inventory.py|Production observability inventory|production-observability-inventory.yml manual dispatch|Retire when an equivalent read-only inventory verifies per-organization Grafana rule counts and live Loki rule health.
+compare-release-observations.py|Offline release comparison|Operator with two exported host snapshots and anonymized review evidence|Retire after release reports include equivalent aligned performance and failure comparisons.
