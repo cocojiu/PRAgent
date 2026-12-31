@@ -16,6 +16,7 @@
         </div>
       </header>
       <DashboardModuleNotice :state="qualityState" />
+      <p v-if="warning" role="status" class="attention">{{ warning }}</p>
       <p v-if="limited" role="status">效率统计仅含最近 2,000 条符合条件的任务。</p>
       <dl>
         <div v-for="card in cards" :key="card.name">
@@ -27,8 +28,11 @@
       <section aria-label="服务健康">
         <h3>服务健康 <small>{{ healthState.lastSuccessAt || "尚未更新" }}</small></h3>
         <DashboardModuleNotice :state="healthState" />
+        <p v-if="attention.length" role="status" class="attention">
+          {{ healthState.error ? "上次记录" : "需关注" }} · {{ attention.map(item => item.name).join("、") }}
+        </p>
         <ul v-if="services.length">
-          <li v-for="item in services" :key="item.name">
+          <li v-for="item in services" :key="item.name" :class="{ attention: attention.includes(item) }">
             {{ item.name }} <strong>{{ item.status }}</strong>
           </li>
         </ul>
@@ -37,6 +41,7 @@
       <div class="plots">
         <section>
           <h3>模型调用与已记费用</h3>
+          <p v-if="trend">{{ trend }}</p>
           <DeferredEChartPanel
             v-if="days.length" accessible-label="每日调用量与已记费用"
             :option="efficiencyTrend(days)" :summary="costSummary"
@@ -52,13 +57,13 @@
           <p v-else>暂无质量样本</p>
         </section>
       </div>
-      <p v-if="warning" role="status">{{ warning }}</p>
     </template>
   </dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
+import { boardTrend } from "../boardTrend";
 import type { LlmQualityTrendPoint, ReviewEfficiency, SystemHealthItem } from "@/types";
 import type { DashboardModuleState } from "../composables/useDashboardOverview";
 import DeferredEChartPanel from "@/components/DeferredEChartPanel.vue";
@@ -80,6 +85,9 @@ const visible = ref(false);
 const automatic = ref(false);
 const busy = computed(() => props.healthState.loading || props.qualityState.loading);
 const days = computed(() => props.efficiency.filter(row => row.dimension === "day"));
+const trend = computed(() => boardTrend(days.value, props.limited));
+const attention = computed(() => props.services.filter(item =>
+  ["异常", "未知", "DOWN", "UNKNOWN", "OUT_OF_SERVICE"].includes(item.status)));
 const warning = computed(() => qualityWarning(props.quality));
 const costSummary = computed(() => days.value.map(d => d.label + " " + yuan(costNumber(d.accountedCost))).join("，"));
 const qualitySummary = computed(() => props.quality.map(d =>
@@ -98,20 +106,36 @@ const cards = computed(() => {
   ];
 });
 
-let timer: ReturnType<typeof setInterval> | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let lastRefresh = 0;
 function refresh() {
-  if (visible.value && !busy.value && !document.hidden) emit("refresh");
+  if (!visible.value || busy.value || document.hidden) return;
+  lastRefresh = Date.now();
+  emit("refresh");
+}
+function refreshIfDue() {
+  if (automatic.value && Date.now() - lastRefresh >= 60000) refresh();
+}
+function schedule() {
+  clearTimeout(timer);
+  if (document.hidden || !visible.value) return;
+  refreshIfDue();
+  const remaining = lastRefresh + 60000 - Date.now();
+  timer = setTimeout(schedule, remaining > 0 ? Math.min(remaining, 60000) : 60000);
 }
 function open() {
   if (!dialog.value || visible.value) return;
   dialog.value.showModal();
   visible.value = true;
-  timer = setInterval(() => { if (automatic.value) refresh(); }, 60000);
+  lastRefresh = Date.now();
+  document.addEventListener("visibilitychange", schedule);
+  schedule();
 }
 function stop() {
   visible.value = false;
   automatic.value = false;
-  clearInterval(timer);
+  document.removeEventListener("visibilitychange", schedule);
+  clearTimeout(timer);
 }
 onBeforeUnmount(stop);
 </script>
@@ -144,5 +168,14 @@ li { padding: 8px 12px; border-radius: 8px; background: var(--el-fill-color-ligh
   dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .plots { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 480px) { dl { grid-template-columns: minmax(0, 1fr); } }
+.attention { color: var(--el-color-danger); font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .operations-board { padding: 12px; }
+  dl { grid-template-columns: minmax(0, 1fr); }
+  dl > div, section { padding: 14px; }
+  header, .actions { gap: 8px; width: 100%; }
+  .actions button { flex: 1; min-height: 44px; }
+  .actions label { width: 100%; }
+  li { min-width: 0; max-width: 100%; box-sizing: border-box; }
+}
 </style>
