@@ -86,6 +86,9 @@ export function releaseReport(text: string, now = Date.now()) {
       || Object.keys(object(item.metrics)).length !== Object.keys(metrics).length
       || (item.decision !== undefined && item.decision !== (warnings.length ? "REVIEW_ROLLBACK" : "NO_REGRESSION")))
       throw new Error("版本或指标错误");
+    const precision = item.precision === undefined ? 1 : item.precision;
+    if (precision !== 1 && precision !== 2) throw new Error("未知精度");
+    let ambiguous = false;
     const changes = Object.entries(metrics).map(([id, label]) => {
       const metric = object(object(item.metrics)[id]);
       if (![metric.before, metric.after].every(n => typeof n === "number" && Number.isFinite(n) && n >= 0))
@@ -95,11 +98,28 @@ export function releaseReport(text: string, now = Date.now()) {
       const max = id.endsWith("Percent") ? 100 : id === "reviewP95Ms" ? 86400000 : 1e12;
       if (Math.max(left, right) > max || typeof metric.delta !== "number" || !Number.isFinite(metric.delta)
         || Math.abs(right - left - metric.delta) > 0.00101) throw new Error("变化量不一致");
-      const warning = degraded(id, left, metric.delta);
+      let warning = degraded(id, left, right - left);
+      if (precision === 2) {
+        if (metric.delta !== right - left) throw new Error("原始精度不一致");
+        if (id.endsWith("FailurePercent")) {
+          if (!Array.isArray(metric.failed) || metric.failed.length !== 2) throw new Error("缺少失败数");
+          const reviews = id === "reviewFailurePercent";
+          const [a, b] = reviews ? samples : [hours * 12, hours * 12];
+          const [x, y] = metric.failed.map(count);
+          if (x > a || y > b || (reviews && (a - x < 20 || b - y < 20))
+            || left !== 100 * x / a || right !== 100 * y / b) throw new Error("失败率与计数不符");
+          warning = y * a > x * b;
+        }
+      } else if ((id === "reviewFailurePercent" && samples[0] !== samples[1] && metric.delta === 0 && left > 0)
+        || (id === "peakCpuPercent" && Math.abs(metric.delta - 10) <= 0.0005)) {
+        ambiguous = true;
+        return { label, before: left, after: right, warning: warnings.includes(id) };
+      }
       if (warning !== warnings.includes(id)) throw new Error("告警与指标不一致");
       return { label, before: left, after: right, warning };
     });
-    return { hours, before, after, changes, status: warnings.length ? "需人工复核" : "报告未提示退化" };
+    return { hours, before, after, changes,
+      status: ambiguous ? "证据不足，旧报告精度有限" : warnings.length ? "需人工复核" : "报告未提示退化" };
   });
   const trust = simulation || data.simulation === true ? "模拟数据" : "内容已校验，来源未验证";
   const freshness = !end ? "缺少有效窗口" : now - end * 300000 > 86400000 ? "历史窗口已过期" : "窗口结束未超过 24 小时";
