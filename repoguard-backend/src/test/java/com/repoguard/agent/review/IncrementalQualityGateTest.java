@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
 class IncrementalQualityGateTest {
     private record Pair(String id, String category, String before, String after,
                         String helperBefore, String helperAfter, String provider, String truth) {}
-    private record Snapshot(ReviewResult review, int calls, int checks) {}
+    private record Snapshot(ReviewResult review, int calls, int checks, OfflinePromptMeasurement.Totals usage) {}
     private final ObjectMapper mapper = new ObjectMapper();
     private final LlmReviewPromptBuilder prompts = new LlmReviewPromptBuilder();
     private final LlmReviewResultParser parser = new LlmReviewResultParser(mapper, new LlmReviewJsonExtractor(),
@@ -44,6 +44,7 @@ class IncrementalQualityGateTest {
             });
         var cold = new ArrayList<LlmEvaluationObservation>();
         var warm = new ArrayList<LlmEvaluationObservation>();
+        var report = new OfflinePromptMeasurement();
         int saved = 0;
         try (var _ = TenantContext.withTenant(91L)) {
             for (var pair : pairs) {
@@ -58,6 +59,12 @@ class IncrementalQualityGateTest {
                     assertThat(candidate.review().riskLevel()).as(pair.id()).isEqualTo(baseline.review().riskLevel());
                     assertThat(candidate.checks()).isEqualTo(baseline.checks())
                         .isEqualTo(pair.provider().charAt(revision) == '-' ? 0 : 1);
+                    boolean expected = pair.truth().charAt(revision) == '1';
+                    String risk = expected ? "HIGH" : "NONE";
+                    report.add(pair.id(), revision, "full", "java", risk,
+                        !baseline.review().findings().isEmpty() == expected, baseline.usage());
+                    report.add(pair.id(), revision, "incremental", "java", risk,
+                        !candidate.review().findings().isEmpty() == expected, candidate.usage());
                     int hits = baseline.calls() - candidate.calls();
                     if (revision == 0 || "ACCESS".equals(pair.category())) assertThat(hits).isZero();
                     assertThat(candidate.review().llmTotalTokens()).isEqualTo(baseline.review().llmTotalTokens() - hits * 120);
@@ -80,6 +87,7 @@ class IncrementalQualityGateTest {
         assertThat(saved).isGreaterThanOrEqualTo(50);
         assertThat(actual.totalTokens()).isLessThan(baseline.totalTokens());
         assertThat(actual.totalCost()).isPositive().isLessThan(baseline.totalCost());
+        report.write();
         System.out.printf("OFFLINE_BENEFIT pairs=%d savedTokens=%d savedCost=%s%n",
             pairs.length, baseline.totalTokens() - actual.totalTokens(), baseline.totalCost().subtract(actual.totalCost()));
         System.out.printf("OFFLINE_COST baseline=%s candidate=%s%n", baseline.totalCost(), actual.totalCost());
@@ -138,12 +146,14 @@ class IncrementalQualityGateTest {
         var prompt = new LlmReviewContext(slices, "", List.of(), false, 24000, 8);
         var caller = new RecordedCaller(pair.provider().charAt(revision));
         var pending = new PullRequestReviewer.PendingReuse();
+        long start = System.nanoTime();
         var result = pending.collect(() -> aggregator.aggregate(new ReviewPipelineContext(task, diff,
             LlmUsageBudgetMathTest.settings(), "offline", System.nanoTime(), caller, prompt), diff, chunks,
             parser, ReviewBudget.startingAt(System.nanoTime(), Duration.ofSeconds(30))));
         assertThat(result.llmParseStatus()).as(pair.id()).isNull();
         pending.persisted(ReviewResult.completed(result.riskLevel(), result.findings(), null, null, null, "parsed", ""));
-        return new Snapshot(result, caller.calls, caller.checks);
+        caller.usage.nanos = System.nanoTime() - start;
+        return new Snapshot(result, caller.calls, caller.checks, caller.usage);
     }
 
     private PullRequestChangedFile file(String path, String sha, String source) {
@@ -151,7 +161,15 @@ class IncrementalQualityGateTest {
             ChangedFileContext.available(path, sha, source));
     }
 
-    private static final class RecordedCaller implements LlmReviewCaller {
+    private final class RecordedCaller implements LlmReviewCaller {
+        private final OfflinePromptMeasurement.Totals usage = new OfflinePromptMeasurement.Totals();
+
+        @Override public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff,
+                LlmReviewContext context) {
+            var result = callLlm(settings, task, diff);
+            usage.record(prompts.systemPrompt(), prompts.buildPrompt(task, diff, context), result.content());
+            return result;
+        }
         private final char response;
         private int calls;
         private int checks;
@@ -180,11 +198,14 @@ class IncrementalQualityGateTest {
             PullRequestDiff diff, ReviewFindingResult finding, LlmReviewContext context) {
             checks++;
             boolean verified = response == 'V';
-            return new LlmCallResult("""
+            var result = new LlmCallResult("""
                 {"schemaVersion":"finding-verifier-v2","verdict":"%s","evidenceSupported":%s,
                 "preconditionsSatisfied":%s,"addedLineValid":true,"protectionPresent":false,
                 "existingProtection":"none","confidence":"HIGH","reason":"Recorded offline decision"}
                 """.formatted(verified ? "VERIFIED" : "REJECTED", verified, verified), 20, 10, 30);
+            usage.record(prompts.verificationSystemPrompt(),
+                prompts.buildVerificationPrompt(task, diff, finding, context), result.content());
+            return result;
         }
     }
 }
