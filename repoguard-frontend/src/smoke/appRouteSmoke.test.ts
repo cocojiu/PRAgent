@@ -94,11 +94,18 @@ describe("application route smoke", () => {
   );
 
   it.each([
+    ["/repoguard/operations", routeNames.operations],
     ["/repoguard/integrations", routeNames.integrations],
     ["/repoguard/settings", routeNames.settings]
   ])("opens personal route %s", async (path, name) => {
     saveAuthToken("access-token", false);
     await expectResolvedRoute(path, name);
+  });
+
+  it.each(["TENANT_ADMIN", "RULE_ADMIN"])("limits operations access for %s", async role => {
+    saveAuthToken("access-token", false);
+    vi.stubGlobal("fetch", vi.fn(async () => okResponse({ ...currentAdminUser, role })));
+    expect((await navigate("/repoguard/operations")).name).toBe(routeNames.overview);
   });
 
   it("keeps advanced pages behind lazy route boundaries", async () => {

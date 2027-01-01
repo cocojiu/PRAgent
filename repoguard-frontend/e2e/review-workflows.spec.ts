@@ -711,3 +711,31 @@ test("SSE progress refreshes the terminal review without putting credentials in 
   await expect(page.getByText("已完成", { exact: true }).first()).toBeVisible();
   expect(seed.state.contractViolations).toEqual([]);
 });
+
+test("operations center reads health, backup and local evidence without posting reports", async ({ page }) => {
+  await installWorkflowSeedApi(page);
+  await page.route("**/api/v1/system/health/summary", route => fulfillJson(route, [{ name: "Fixture API", status: "UP" }]));
+  await page.route("**/api/v1/system/backup-status", route => fulfillJson(route, { status: "DISABLED" }));
+  await page.route("**/api/v1/dashboard/**", route => fulfillJson(route,
+    route.request().url().includes("llm-quality") ? { byModel: [], byRepository: [], trend: [], efficiency: [] } : []));
+  await login(page);
+  await page.goto("/repoguard/operations");
+  const main = page.locator(".ops");
+  await expect(main).toContainText("Fixture API");
+  await main.getByRole("button", { name: "备份与恢复" }).click();
+  await expect(main).toContainText("未配置状态数据源");
+  const leaks: string[] = [];
+  page.on("request", request => {
+    if (request.postData()?.includes("local-marker") || request.url().includes("local-marker")) leaks.push(request.method());
+  });
+  await main.getByRole("button", { name: "巡检历史" }).click();
+  const date = "2027-01-01";
+  await main.getByLabel(/选择主机日报回执/).setInputFiles({ name: "audit.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ [date]: { date, result: "MISSED", note: "local-marker" } })) });
+  await expect(main.getByText("漏跑")).toBeVisible();
+  await main.getByRole("button", { name: "发布对比" }).click();
+  await main.getByLabel(/选择发布观察器/).setInputFiles({ name: "release.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ current: "a".repeat(40), reports: { 1: { hours: 1, decision: "INSUFFICIENT_EVIDENCE" } } })) });
+  await expect(main).toContainText("证据不足");
+  expect(leaks).toEqual([]);
+});

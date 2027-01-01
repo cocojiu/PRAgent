@@ -163,6 +163,12 @@ export const router = createRouter({
           meta: { title: "集成配置", requiresAuth: true, requiresManage: true }
         },
         {
+          path: "operations",
+          name: routeNames.operations,
+          component: () => import("@/pages/OperationsCenterPage.vue"),
+          meta: { title: "运维中心", requiresAuth: true, requiresManage: true, requiresRole: ["ADMIN", "PLATFORM_ADMIN"] }
+        },
+        {
           path: "message-queue",
           name: routeNames.messageQueue,
           component: MessageQueueHealthPage,
