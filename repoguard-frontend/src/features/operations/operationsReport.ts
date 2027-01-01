@@ -39,7 +39,7 @@ export function auditRows(text: string) {
   }).sort((a, b) => b.date.localeCompare(a.date));
 }
 
-const metrics = {
+export const metrics = {
   edgeP95Ms: "网关 P95 (ms)", peakCpuPercent: "CPU 峰值 (%)", minRamFreeMiB: "最低可用内存 (MiB)",
   reviewP95Ms: "审查 P95 (ms)", reviewFailurePercent: "审查失败率 (%)",
   ...Object.fromEntries(services.map(name => [name + "FailurePercent", name + " 失败率 (%)"]))

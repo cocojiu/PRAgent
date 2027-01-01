@@ -735,7 +735,10 @@ test("operations center reads health, backup and local evidence without posting 
   await expect(main.getByText("漏跑")).toBeVisible();
   await main.getByRole("button", { name: "发布对比" }).click();
   await main.getByLabel(/选择发布观察器/).setInputFiles({ name: "release.json", mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({ current: "a".repeat(40), reports: { 1: { hours: 1, decision: "INSUFFICIENT_EVIDENCE" } } })) });
+    buffer: Buffer.from(JSON.stringify({ current: "a".repeat(40), cutover: 200, history: [{ cutover: 100, reports: {} }],
+      reports: { 1: { hours: 1, decision: "INSUFFICIENT_EVIDENCE" } } })) });
+  await expect(main.getByRole("table", { name: "多版本对比明细" })).toContainText("无可比证据");
+  await main.getByLabel("观察窗口").selectOption({ label: "6 小时" });
   await expect(main).toContainText("证据不足");
   await main.getByRole("button", { name: "阶段耗时" }).click();
   const empty = { samples: 0, failures: 0, retries: 0, p50Ms: null, p95Ms: null, p99Ms: null,

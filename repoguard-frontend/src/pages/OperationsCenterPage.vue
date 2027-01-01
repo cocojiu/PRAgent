@@ -46,6 +46,30 @@
       </div>
       <template v-if="index === 1 && release">
         <p>导出时运行提交 <code>{{ release.current }}</code> · {{ release.trust }} · {{ release.freshness }}</p>
+        <section v-if="periods.length" aria-label="多版本发布趋势">
+          <h3>最近 {{ periods.length }} 次发布</h3>
+          <label>观察窗口
+            <select v-model="hours"><option v-for="h in [1, 6, 24]" :key="h" :value="h">{{ h }} 小时</option></select>
+          </label>
+          <label>对比指标
+            <select v-model="trendMetric"><option v-for="(label, i) in indicators" :key="label" :value="i">{{ label }}</option></select>
+          </label>
+          <DeferredEChartPanel
+            v-if="selected === 4 && trend.some(r => r.after != null)"
+            :accessible-label="indicators[trendMetric] + '多版本趋势'"
+            :option="bars(trend.map(r => r.version), [['发布前', trend.map(r => r.before)], ['发布后', trend.map(r => r.after)]])"
+            summary="从早到晚排列，蓝色为发布前，绿色为发布后。缺测、模拟及不连续版本不参与连续退化判断。"
+          />
+          <div class="scroll">
+            <table aria-label="多版本对比明细">
+              <thead><tr><th>北京时间</th><th>版本</th><th>发布前</th><th>发布后</th><th>建议</th></tr></thead>
+              <tbody><tr v-for="r in trend" :key="r.date">
+                <td>{{ r.date }}</td><td><code :title="r.fullVersion">{{ r.version }}</code></td>
+                <td>{{ r.before ?? "—" }}</td><td>{{ r.after ?? "—" }}</td><td>{{ r.note }}</td>
+              </tr></tbody>
+            </table>
+          </div>
+        </section>
         <p v-if="!release.rows.length">尚无已结束的对比窗口</p>
         <details v-for="row in release.rows" :key="row.hours">
           <summary>{{ row.hours }} 小时 · {{ row.status }}
@@ -96,7 +120,8 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, shallowRef } from "vue";
+import { history as releaseHistory, indicators, trajectory } from "@/features/operations/releaseTrends";
 import DeferredEChartPanel from "@/components/DeferredEChartPanel.vue";
 import { bars, stageReport } from "@/features/operations/stageReport";
 import { APP_VERSION } from "@/config/appVersion";
@@ -124,11 +149,18 @@ const errors = ref([false, false, false]);
 const generation = [0, 0, 0];
 const audit = ref<ReturnType<typeof auditRows>>([]);
 const release = ref<ReturnType<typeof releaseReport>>();
+const periods = shallowRef<ReturnType<typeof releaseHistory>>([]);
+const hours = ref(1);
+const trendMetric = ref(0);
+const trend = computed(() => trajectory(periods.value, hours.value, trendMetric.value));
 async function load(event: Event, index: number) {
   const id = ++generation[index];
   const file = (event.target as HTMLInputElement).files?.[0];
   if (index === 0) audit.value = [];
-  else if (index === 1) release.value = undefined;
+  else if (index === 1) {
+    release.value = undefined;
+    periods.value = [];
+  }
   else timing.value = undefined;
   errors.value[index] = false;
   if (!file) return;
@@ -137,7 +169,11 @@ async function load(event: Event, index: number) {
     const source = await file.text();
     if (generation[index] !== id) return;
     if (index === 0) audit.value = auditRows(source);
-    else if (index === 1) release.value = releaseReport(source);
+    else if (index === 1) {
+      const report = releaseReport(source);
+      periods.value = releaseHistory(source);
+      release.value = report;
+    }
     else timing.value = stageReport(source);
   } catch {
     if (generation[index] === id) errors.value[index] = true;
@@ -159,5 +195,6 @@ table { width: 100%; font-variant-numeric: tabular-nums; border-collapse: collap
 th, td, summary { text-align: left; padding: 12px 6px; border-bottom: 1px solid var(--el-border-color); }
 td strong { color: var(--el-color-warning-dark-2); }
 summary { cursor: pointer; }
-input { max-width: 100%; }
+input, select { max-width: 100%; }
+select { padding: 6px 10px; margin: 4px 12px 10px 2px; border: 1px solid var(--el-border-color); border-radius: 6px; color: inherit; background: var(--el-bg-color); }
 </style>
