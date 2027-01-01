@@ -239,6 +239,13 @@ class ProductionRuntimeContextIntegrationTest {
                     }
                 }
             }
+            try (var third = start("api", scaleOutArguments); var fourth = start("api", scaleOutArguments)) {
+                var apps = List.of(instanceA, instanceB, third, fourth);
+                ConcurrentRateLimitProbe.exercise(apps);
+                for (var app : apps) {
+                    assertThat(databaseFailureCount(app.getBean(MeterRegistry.class))).isZero();
+                }
+            }
         }
     }
 
