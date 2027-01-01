@@ -42,3 +42,4 @@ upload-immutable-backup-object.sh|Immutable backup object upload|production-mysq
 observability-alert-inventory.py|Production observability inventory|production-observability-inventory.yml manual dispatch|Retire when an equivalent read-only inventory verifies per-organization Grafana rule counts and live Loki rule health.
 compare-release-observations.py|Offline release comparison|Operator with two exported host snapshots and anonymized review evidence|Retire after release reports include equivalent aligned performance and failure comparisons.
 release-observer.py|Local release performance observations|Optional repoguard-release-observer.timer|Retire after the deployment dashboard collects aligned host and review windows.
+review-stage-report.py|Review performance diagnostics|Operator with scoped redacted stage events|Retire when review diagnostics provide per-stage percentiles and retry and failure rates.
