@@ -13,6 +13,10 @@ import static org.mockito.Mockito.when;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,6 +24,67 @@ import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionOperations;
 
 class DatabaseRateLimitWindowStoreTest {
+
+    @Test
+    void interruptedWaitRejectsWithoutOpeningTransactionAndPreservesInterrupt() {
+        var jdbc = mock(JdbcTemplate.class);
+        var auth = new AuthProperties();
+        auth.setTokenSecret("0123456789abcdef0123456789abcdef");
+        var registry = new SimpleMeterRegistry();
+        var store = new DatabaseRateLimitWindowStore(jdbc, auth, registry);
+        Thread.currentThread().interrupt();
+        try {
+            assertThat(store.tryAcquire("auth-ip", "client", 42L, 1)).isFalse();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        verifyNoInteractions(jdbc);
+        assertThat(registry.get("repoguard.security.shared_rate_limit.fail_closed")
+            .tag("operation", "queue").counter().count()).isEqualTo(1);
+    }
+
+    @Test
+    void queuesHotBucketBeforeJdbcWithoutBlockingOtherKeysOrMinutes() throws Exception {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        AuthProperties auth = new AuthProperties();
+        auth.setTokenSecret("0123456789abcdef0123456789abcdef");
+        var store = new DatabaseRateLimitWindowStore(jdbc, auth, new SimpleMeterRegistry());
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        when(jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class)).thenAnswer(invocation -> {
+            int call = calls.incrementAndGet();
+            if (call == 1) {
+                entered.countDown();
+                assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            }
+            return (long) call;
+        });
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = executor.submit(() -> store.tryAcquire("auth-ip", "hot", 42L, 1));
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                var started = new CountDownLatch(1);
+                var second = executor.submit(() -> {
+                    started.countDown();
+                    return store.tryAcquire("auth-ip", "hot", 42L, 1);
+                });
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+                    () -> second.get(100, TimeUnit.MILLISECONDS));
+                assertThat(store.tryAcquire("auth-ip", "other", 42L, 10)).isTrue();
+                assertThat(store.tryAcquire("auth-ip", "hot", 43L, 10)).isTrue();
+                assertThat(calls.get()).isEqualTo(3);
+                release.countDown();
+                assertThat(first.get(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(second.get(5, TimeUnit.SECONDS)).isFalse();
+                assertThat(calls.get()).isEqualTo(4);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
 
     @Test
     void storesOnlyFixedLengthKeyDigestAndEnforcesReturnedGlobalCount() {

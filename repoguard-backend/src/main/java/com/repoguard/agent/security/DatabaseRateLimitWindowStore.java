@@ -1,14 +1,18 @@
 package com.repoguard.agent.security;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.repoguard.agent.config.ApiRuntimeEnabled;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.sql.SQLException;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Supplier;
+import java.util.concurrent.locks.ReentrantLock;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
@@ -19,6 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
@@ -45,6 +50,9 @@ public class DatabaseRateLimitWindowStore {
     private final TransactionOperations transactionOperations;
     private final SecretKeySpec keySecret;
     private final AtomicLong lastFailureLogMinute = new AtomicLong(Long.MIN_VALUE);
+    private final Cache<Bucket, ReentrantLock> queues = Caffeine.newBuilder().maximumSize(4096).build();
+
+    private record Bucket(ByteBuffer digest, long minute) {}
 
     @Autowired
     public DatabaseRateLimitWindowStore(
@@ -79,10 +87,7 @@ public class DatabaseRateLimitWindowStore {
         this.meterRegistry = Objects.requireNonNull(meterRegistry, "meterRegistry must not be null");
         this.upsertTimer = meterRegistry.timer(PHASE_DURATION, "phase", "upsert");
         this.readTimer = meterRegistry.timer(PHASE_DURATION, "phase", "read");
-        this.transactionOperations = Objects.requireNonNull(
-            transactionOperations,
-            "transactionOperations must not be null"
-        );
+        this.transactionOperations = Objects.requireNonNull(transactionOperations, "transactionOperations");
         this.keySecret = new SecretKeySpec(
             Objects.requireNonNull(authProperties, "authProperties must not be null")
                 .getTokenSecret()
@@ -101,22 +106,19 @@ public class DatabaseRateLimitWindowStore {
         Timer.Sample sample = Timer.start(meterRegistry);
         String outcome = "fail_closed";
         try {
-            Long count = transactionOperations.execute(status ->
-                observeDatabaseOperation("acquire", () -> incrementAndRead(
-                    normalizedScope,
-                    bucketKey,
-                    windowEpochMinute
-                )));
+            Long count = acquireCount(normalizedScope, bucketKey, windowEpochMinute);
             if (count == null) {
                 throw new IllegalStateException("Shared rate-limit transaction returned no count");
             }
             boolean allowed = count <= limit;
             outcome = allowed ? "allowed" : "limited";
             return allowed;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            meterRegistry.counter(FAIL_CLOSED, "scope", metricScope, "operation", "queue").increment();
+            return false;
         } catch (RuntimeException ex) {
-            String operation = ex instanceof DatabaseOperationException databaseException
-                ? databaseException.operation()
-                : "transaction";
+            String operation = ex instanceof DatabaseOperationException ? "acquire" : "transaction";
             recordDatabaseFailure(metricScope, operation, ex);
             return false;
         } finally {
@@ -127,16 +129,34 @@ public class DatabaseRateLimitWindowStore {
         }
     }
 
+    private Long acquireCount(String scope, byte[] bucketKey, long minute) throws InterruptedException {
+        // Never wait locally while an outer transaction may already hold database locks.
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            return incrementInTransaction(scope, bucketKey, minute);
+        }
+        var bucket = new Bucket(ByteBuffer.wrap(bucketKey).asReadOnlyBuffer(), minute);
+        var queue = queues.get(bucket, ignored -> new ReentrantLock(true));
+        boolean acquired = false;
+        try {
+            // On eviction or timeout, MySQL still enforces the global limit.
+            acquired = queue.tryLock(1, TimeUnit.SECONDS);
+            return incrementInTransaction(scope, bucketKey, minute);
+        } finally {
+            if (acquired) {
+                queue.unlock();
+            }
+        }
+    }
+
+    private Long incrementInTransaction(String scope, byte[] bucketKey, long minute) {
+        return transactionOperations.execute(status -> observeAcquire(scope, bucketKey, minute));
+    }
+
     private Long incrementAndRead(String scope, byte[] bucketKey, long windowEpochMinute) {
         upsertTimer.record(() -> jdbcTemplate.update(
             """
             INSERT INTO api_rate_limit_window (
-                rate_limit_scope,
-                bucket_key,
-                window_epoch_minute,
-                request_count,
-                created_at,
-                updated_at
+                rate_limit_scope, bucket_key, window_epoch_minute, request_count, created_at, updated_at
             ) VALUES (?, ?, ?, LAST_INSERT_ID(1), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             ON DUPLICATE KEY UPDATE
                 request_count = LAST_INSERT_ID(request_count + 1),
@@ -153,22 +173,19 @@ public class DatabaseRateLimitWindowStore {
         return count;
     }
 
-    private <T> T observeDatabaseOperation(String operation, Supplier<T> supplier) {
+    private Long observeAcquire(String scope, byte[] bucketKey, long minute) {
         Timer.Sample sample = Timer.start(meterRegistry);
         String outcome = "failure";
         try {
-            T result = supplier.get();
+            Long result = incrementAndRead(scope, bucketKey, minute);
             outcome = "success";
             return result;
         } catch (RuntimeException ex) {
-            if (ex instanceof DatabaseOperationException) {
-                throw ex;
-            }
-            throw new DatabaseOperationException(operation, ex);
+            throw new DatabaseOperationException(ex);
         } finally {
             sample.stop(Timer.builder(DATABASE_DURATION)
                 .description("Shared rate-limit database operation latency, including lock waits")
-                .tags("operation", operation, "outcome", outcome)
+                .tags("operation", "acquire", "outcome", outcome)
                 .register(meterRegistry));
         }
     }
@@ -180,13 +197,8 @@ public class DatabaseRateLimitWindowStore {
         long currentMinute = System.currentTimeMillis() / 60_000L;
         long previousMinute = lastFailureLogMinute.get();
         if (previousMinute != currentMinute && lastFailureLogMinute.compareAndSet(previousMinute, currentMinute)) {
-            LOGGER.error(
-                "Shared rate-limit database operation failed; request rejected scope={} operation={} reason={}",
-                metricScope,
-                operation,
-                reason,
-                ex
-            );
+            LOGGER.error("Shared rate-limit database operation failed; request rejected scope={} operation={} reason={}",
+                metricScope, operation, reason, ex);
         }
     }
 
@@ -241,15 +253,9 @@ public class DatabaseRateLimitWindowStore {
     private static final class DatabaseOperationException extends RuntimeException {
 
         private static final long serialVersionUID = 1L;
-        private final String operation;
 
-        private DatabaseOperationException(String operation, RuntimeException cause) {
-            super("Shared rate-limit database operation failed: " + operation, cause);
-            this.operation = operation;
-        }
-
-        private String operation() {
-            return operation;
+        private DatabaseOperationException(RuntimeException cause) {
+            super("Shared rate-limit database operation failed: acquire", cause);
         }
     }
 }
