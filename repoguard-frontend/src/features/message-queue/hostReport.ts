@@ -82,6 +82,16 @@ function incidents(value: unknown, end: number, samples: unknown[]) {
       || event.recovery !== (present(next) ? next : null)) throw new Error("事件时间无效");
     for (let slot = first; slot < next; slot++) if (!present(slot)) throw new Error("事件跨越缺测");
     const changes = [event.restarted && "重新启动", event.imageChanged && "镜像变化"].filter(Boolean);
+    if (Array.isArray(event.signals)) {
+      for (const [code, label] of [["oom_killed", "内存溢出"], ["cpu_high", "CPU 高"],
+        ["memory_low", "内存低"], ["disk_low", "磁盘低"], ["stopped", "已停止"], ["unhealthy", "健康检查失败"],
+        ...reasonLabels]) {
+        if (event.signals.includes(code)) changes.push(label);
+      }
+    }
+    if (event.context === "maintenance_lock") changes.push("维护锁");
+    if (event.exitCode != null) changes.push("退出码 " + count(event.exitCode));
+    if (event.restartCount != null) changes.push("累计重启 " + count(event.restartCount));
     return { name: services[event.service as keyof typeof services], first: slotTime(first),
       failed, unknown, minutes: (next - first) * 5, changes: changes.join("、") || "—",
       recovery: event.recovery === null ? (next === end ? "截止时未恢复" : "后续缺测") : slotTime(next) };

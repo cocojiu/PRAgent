@@ -5,6 +5,7 @@ export const routeNames = {
   taskDetail: "task-detail",
   rules: "rules",
   integrations: "integrations",
+  operations: "operations",
   messageQueue: "message-queue",
   notificationOps: "notification-ops",
   users: "users",
