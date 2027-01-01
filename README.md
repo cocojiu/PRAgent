@@ -575,6 +575,18 @@ LLM 评测与模型发布中心：
 
 隔离 MySQL 并发演练使用同一逻辑分钟、跨实例轮转和每客户端 20 ms 间隔。10、25 个并发客户端各运行 30 秒，50、100 个各运行 60 秒，分别使用 2、2、3、4 个独立 API 上下文。10 和 100 个客户端争用同一键，另两组各用独立键。concurrent-limit.csv 记录实际重叠峰值、放行数、P50/P95/P99、最大延迟、连接池累计耗时、全局锁等待和死锁差值。检查总计数和每键限额，不能将并发客户端数当成实际吞吐量。
 
+### 审查阶段耗时
+
+在本地通过 `python3 -I -B scripts/review-stage-report.py events.json` 汇总单个租户和仓库的脱敏事件。示例输入如下。
+
+```json
+{"scope":"scope1","startMs":1700000000000,"endMs":1700003600000,"events":[
+  {"scope":"scope1","task":"t1","event":"e1","stage":"model","finishedMs":1700000010000,"durationMs":900,"result":"ok","retry":false}
+]}
+```
+
+使用同一范围的匿名标识，task 内每次调用使用独立 event，重复投递沿用原编号。按完成时间左闭右开选取，最多 31 天、50000 条、16 MiB。stage 依次为 webhook、create、queue、diff_fetch、rules、model、db_write、comment、notification。可从已有执行记录映射 diffFetchMs、persistMs 和 queuedAt 到 startedAt 的差值。规则、模型、外部投递等须使用独立调用记录，不能把 reviewMs 拆成虚构样本。result 为 ok 或 failed，retry 标明本次是否重试。输出按调用次数统计最近秩分位数、失败率和重试率，缺少数据时为 null。并行调用耗时不可直接相加。该工具不会自动采集或上传事件。
+
 MySQL 集成演练对单实例和双实例分别以 5、10 RPS 各测三轮，沿用每轮 P95、P99 均低于一秒的断言。每轮仅 5 或 10 个样本，尾延迟易受单次抖动影响。CI 的 optimization-mysql 制品包含 rate-limit.csv，记录各轮最慢请求、超过 100 ms 的请求数、窗口写入及计数读取总耗时、连接池获取累计耗时和 MySQL 全局行锁等待增量。计时单位见列名，NA 表示指标缺失或计数器重置。连接池和行锁计数可能包含同一时段的其他操作，不直接推断某次请求的原因。
 
 共享限流默认使用 `local`。选择 `REPOGUARD_RATE_LIMIT_STORE=database` 时，认证请求仅在同一事务中递增和读取当前窗口计数；数据库或提交失败仍拒绝请求。过期窗口由 `worker`/`combined` 的全局租约任务清理，API 角色不执行清理。

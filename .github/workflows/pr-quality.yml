@@ -44,6 +44,7 @@ jobs:
           python3 -I -B .github/checks/host_observation_test.py -v
           python3 -I -B .github/checks/incremental_guard_test.py -v
           python3 -I -B .github/checks/release_acceptance_test.py -v
+          python3 -I -B .github/checks/review_stage_test.py -v
           python3 -I -B .github/checks/runtime_cache_test.py -v
 
   host-observation:
