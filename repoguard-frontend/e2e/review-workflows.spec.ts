@@ -737,5 +737,16 @@ test("operations center reads health, backup and local evidence without posting 
   await main.getByLabel(/选择发布观察器/).setInputFiles({ name: "release.json", mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({ current: "a".repeat(40), reports: { 1: { hours: 1, decision: "INSUFFICIENT_EVIDENCE" } } })) });
   await expect(main).toContainText("证据不足");
+  await main.getByRole("button", { name: "阶段耗时" }).click();
+  const empty = { samples: 0, failures: 0, retries: 0, p50Ms: null, p95Ms: null, p99Ms: null,
+    failurePercent: null, retryPercent: null };
+  const stages = Object.fromEntries(["webhook", "create", "queue", "diff_fetch", "rules", "model",
+    "db_write", "comment", "notification"].map(key => [key, empty]));
+  await main.getByLabel("选择阶段耗时报告").setInputFiles({ name: "local-marker.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ schema: "review-stages-v1", tasks: 1, startMs: 1, endMs: 2, duplicates: 0,
+      stages: { ...stages, model: { ...empty, samples: 1, p50Ms: 123, p95Ms: 123, p99Ms: 123,
+        failurePercent: 0, retryPercent: 0 } } })) });
+  await expect(main.getByRole("table", { name: "阶段耗时明细" })).toContainText("123");
+  await expect(main).toContainText("历史数据已超过");
   expect(leaks).toEqual([]);
 });
