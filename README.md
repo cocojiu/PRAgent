@@ -635,6 +635,10 @@ $env:REPOGUARD_LOG_PATH = "../logs/backend"
 
 `hours` 可选 1、6、24，`startSlot` 取快照对应窗口的同名字段。切换和任务完成时间均取 Unix 秒除以 300 后向下取整。使用跨窗口唯一的匿名任务编号，版本和范围由导出方提供，工具无法独立验证。输出各指标前后值与差值，百分比的差值为百分点。网关或成功审查 P95 上升至少 20%、最低可用内存下降至少 20%、CPU 峰值上升至少 10 个百分点、任一服务探测或审查失败率上升时返回 1。无提示返回 0，缺测、未知状态或证据不合格返回 2。仅供人工复核，流量结构变化也可能影响结果，不触发回退。
 
+可选的发布观察器使用 scripts/release-observer.py 和 config/systemd/repoguard-release-observer.{timer,service}。默认关闭，安装需独立授权。要求已有五分钟主机采样、同目录的 host-observation.py 与 compare-release-observations.py、Docker 及本机 MySQL 客户端。由管理员为 mysql 的 repoguard-observer 登录路径配置仅能读取 repoguard.review_task 必要列的本地账号，时间按北京时间解释。在仅 root 可写的 /etc/repoguard/release-observer.env 设置 REVIEW_SCOPE=租户数字编号/组织/仓库。单机仅观察一个范围，范围改变时拒绝混用历史。
+
+观察器在每轮主机采样两分钟后读取 API、Worker 和前端容器提交标签，将最新 601 个时段保存在 .deploy-state/release-observer.json。发现版本切换后避开过渡时段，在 1、6、24 小时窗口闭合后查询窗口内开始且完成的任务，排除已被取代和未开始任务。仅保留汇总，不保存任务编号或凭据。任一窗口证据不足标为 INSUFFICIENT_EVIDENCE，退化标为 REVIEW_ROLLBACK，提醒人工核查，不自动回退。切换前需预留相同长度的观察期，连续发布会重置观察。定时器不会因合并自动安装。
+
 手动部署完成服务切换后，工作流再次检查备份恢复版本、API、Worker 和前端的健康及镜像提交，并从运行器访问公网首页、存活和就绪接口。摘要显示切换前后的可用磁盘和内存。数据库沿用部署脚本的 Flyway 最低版本检查。若失败出现在 Post-cutover checks 之后，新版本可能已上线，需人工核对线上版本和异常项，不会自动重试或回退。
 
 普通 PR 只进入 `Pull Request Quality` CI 主链路；应用镜像发布仅由 `main`/`master`、`v*` 标签或手动 `Release Images` 触发，`PRAgent-test` 推送不会发布镜像。生产部署默认关闭，不会因构建或测试自动连接服务器；需要时由维护者在 GitHub Actions 中手动启用，并在受保护环境配置凭据。各维护工作流的手动/定时入口和调用关系见 `.github/workflow-catalog.txt`。

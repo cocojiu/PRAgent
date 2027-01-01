@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect release evidence after the five minute host sample
+
+[Timer]
+OnCalendar=*-*-* *:02/5:00
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

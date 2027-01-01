@@ -16,6 +16,8 @@ sudo -n test ! -e "/etc/systemd/system/$unit.service"
 sudo -n test ! -e "/etc/systemd/system/$unit.timer"
 systemd-analyze calendar '*-*-* 00,06,12,18:17:00 Asia/Shanghai'
 sudo -n systemd-analyze verify config/systemd/repoguard-host-daily-audit.{service,timer}
+systemd-analyze calendar '*-*-* *:02/5:00'
+sudo -n systemd-analyze verify config/systemd/repoguard-release-observer.{service,timer}
 installer=(sudo -n bash scripts/install-host-observation.sh)
 status=(sudo -n python3 -I -B - status)
 sudo -n stat -c '%n owner=%u mode=%a' /opt "$root" "$state" "$root/scripts"

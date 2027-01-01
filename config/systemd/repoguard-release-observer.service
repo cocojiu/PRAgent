@@ -1,0 +1,20 @@
+[Unit]
+Description=Compare closed RepoGuard release windows
+After=repoguard-host-observation.service
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+EnvironmentFile=/etc/repoguard/release-observer.env
+ExecStart=/usr/bin/python3 -I -B /opt/repoguard/scripts/release-observer.py ${REVIEW_SCOPE}
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ReadWritePaths=/opt/repoguard/.deploy-state
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+TimeoutStartSec=75
+MemoryMax=192M
