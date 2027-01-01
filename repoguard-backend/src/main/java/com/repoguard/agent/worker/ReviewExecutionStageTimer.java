@@ -30,7 +30,7 @@ record ReviewExecutionStageTimer(
         } finally {
             Duration duration = Duration.between(startedAt, clock.now());
             metricsRecorder.recordStage(duration, stage, result);
-            if (stages != null) stages.add(stage, duration);
+            if (stages != null) stages.finish(stage, duration, "success".equals(result));
         }
     }
 

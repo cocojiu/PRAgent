@@ -1,5 +1,7 @@
 package com.repoguard.agent.github.comment;
 
+import com.repoguard.agent.review.execution.ReviewAttemptStageDurations;
+
 import com.repoguard.agent.common.BusinessException;
 import com.repoguard.agent.common.ErrorCode;
 import com.repoguard.agent.dto.GithubCommentPreviewItem;
@@ -57,18 +59,9 @@ public class GithubCommentPublishServiceImpl implements GithubCommentPublishServ
         GithubCommentPublicationRecorder publicationRecorder,
         GithubCommentComparisonGate comparisonGate
     ) {
-        this(
-            reviewTaskMapper,
-            metricsRecorder,
-            notificationDispatchService,
-            (Executor) publishExecutor,
-            publishCandidateLoader,
-            publishGuard,
-            publishPlanBuilder,
-            draftPublisher,
-            publicationRecorder,
-            comparisonGate
-        );
+        this(reviewTaskMapper, metricsRecorder, notificationDispatchService, (Executor) publishExecutor,
+            publishCandidateLoader, publishGuard, publishPlanBuilder, draftPublisher, publicationRecorder,
+            comparisonGate);
     }
 
     GithubCommentPublishServiceImpl(
@@ -106,18 +99,9 @@ public class GithubCommentPublishServiceImpl implements GithubCommentPublishServ
         GithubCommentDraftPublisher draftPublisher,
         GithubCommentPublicationRecorder publicationRecorder
     ) {
-        this(
-            reviewTaskMapper,
-            metricsRecorder,
-            notificationDispatchService,
-            publishExecutor,
-            publishCandidateLoader,
-            publishGuard,
-            publishPlanBuilder,
-            draftPublisher,
-            publicationRecorder,
-            GithubCommentComparisonGate.disabled()
-        );
+        this(reviewTaskMapper, metricsRecorder, notificationDispatchService, publishExecutor,
+            publishCandidateLoader, publishGuard, publishPlanBuilder, draftPublisher, publicationRecorder,
+            GithubCommentComparisonGate.disabled());
     }
 
     @Override
@@ -181,7 +165,15 @@ public class GithubCommentPublishServiceImpl implements GithubCommentPublishServ
             comparisonGate.ensureCompared(task);
             GithubCommentPublishCandidateOverview overview = publishCandidateLoader.loadOverview(task);
             totalFindings = overview.totalFindings();
-            GithubCommentPublishResponse response = executeGithubCommentPublishBatch(task, batchId, overview);
+            String key = ReviewAttemptStageDurations.identity(taskId, task.getOrganization(), task.getRepository());
+            GithubCommentPublishResponse response = null;
+            long start = System.nanoTime();
+            try {
+                response = executeGithubCommentPublishBatch(task, batchId, overview);
+            } finally {
+                ReviewAttemptStageDurations.emit(key, "comment", (System.nanoTime() - start) / 1_000_000,
+                    response != null && (response.failedCount() == null || response.failedCount() == 0), false);
+            }
             publicationRecorder.completeBatch(batchId, response);
             publishGithubCommentNotification(task, response, batchId);
             metricsRecorder.recordDuration(startedAt, response.failedCount() != null && response.failedCount() > 0);

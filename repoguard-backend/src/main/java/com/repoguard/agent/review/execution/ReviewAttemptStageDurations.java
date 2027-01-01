@@ -12,6 +12,49 @@ public final class ReviewAttemptStageDurations {
     private final LongSummaryStatistics rules = new LongSummaryStatistics();
     private final LongSummaryStatistics model = new LongSummaryStatistics();
     private LocalDateTime queuedAt;
+    private String identity;
+    private boolean retry;
+
+    public static String identity(Long task, String owner, String repo) {
+        String enabled = System.getProperty("repoguard.stage.scope");
+        if (enabled == null || task == null || owner == null || repo == null) return null;
+        Long tenant = com.repoguard.agent.tenancy.TenantContext.currentTenantId();
+        if (tenant == null || !enabled.equals(tenant + "/" + owner + "/" + repo)) return null;
+        try {
+            var sha = java.security.MessageDigest.getInstance("SHA-256");
+            var hex = java.util.HexFormat.of();
+            return hex.formatHex(sha.digest(enabled.getBytes(java.nio.charset.StandardCharsets.UTF_8))) + " "
+                + hex.formatHex(sha.digest((enabled + "/" + task).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException ignored) {
+            return null;
+        }
+    }
+
+    public static void emit(String key, String stage, long ms, boolean success, boolean retry) {
+        if (key == null || ms < 0) return;
+        var context = org.slf4j.MDC.getCopyOfContextMap();
+        try {
+            org.slf4j.MDC.clear();
+            org.slf4j.LoggerFactory.getLogger("repoguard.stages").info("STAGE_V1 {} {} {} {} {} {} {}", key,
+                java.util.UUID.randomUUID(), stage, System.currentTimeMillis(), ms, success ? "ok" : "failed", retry);
+        } finally {
+            if (context != null) org.slf4j.MDC.setContextMap(context);
+        }
+    }
+
+    public void bind(com.repoguard.agent.entity.ReviewTask task, com.repoguard.agent.entity.ReviewExecutionAttempt attempt) {
+        if (attempt == null) return;
+        identity = identity(task.getId(), task.getOrganization(), task.getRepository());
+        retry = attempt.getAttemptNo() != null && attempt.getAttemptNo() > 1;
+        if (identity != null && attempt.getQueuedAt() != null && attempt.getStartedAt() != null)
+            emit(identity, "queue", Duration.between(attempt.getQueuedAt(), attempt.getStartedAt()).toMillis(), true, retry);
+    }
+
+    public void finish(String stage, Duration duration, boolean success) {
+        add(stage, duration);
+        if ("diff_fetch".equals(stage) || "db_write".equals(stage))
+            emit(identity, stage, duration.toMillis(), success, retry);
+    }
     private long diffFetchMs;
     private long reviewMs;
     private long persistMs;
@@ -61,11 +104,15 @@ public final class ReviewAttemptStageDurations {
         var scope = CURRENT.get();
         var counter = phase == Phase.RULES ? scope.rules : scope.model;
         long start = System.nanoTime();
+        boolean success = false;
         try {
-            return work.get();
+            T result = work.get();
+            success = true;
+            return result;
         } finally {
             long nanos = System.nanoTime() - start;
             synchronized (counter) { counter.accept(nanos); }
+            emit(scope.identity, phase == Phase.RULES ? "rules" : "model", nanos / 1_000_000, success, scope.retry);
         }
     }
 
