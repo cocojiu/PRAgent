@@ -24,9 +24,60 @@ final class ConcurrentRateLimitProbe {
         Files.createDirectories(FILE.getParent());
         Files.writeString(FILE, "instances,clients,seconds,hot,requests,accepted,peak,p50Ns,p95Ns,p99Ns,maxNs,"
             + "poolNs,lockWaits,lockMs,deadlocks\n");
-        for (int clients : List.of(10, 25, 50, 100)) {
+        for (int clients : List.of(10, 25, 50)) {
             int instances = clients <= 25 ? 2 : clients == 50 ? 3 : 4;
             run(apps.subList(0, instances), clients, clients <= 25 ? 30 : 60, clients == 10 || clients == 100);
+        }
+        var rounds = new ArrayList<Round>();
+        for (int i = 0; i < 3; i++) rounds.add(run(apps, 100, 60, true));
+        String summary = summary(rounds);
+        System.out.println("LIMIT_MEDIAN " + summary);
+        Files.writeString(FILE.resolveSibling("limit-median.txt"), summary);
+        mixedWindows(apps);
+    }
+
+    record Round(long requests, long p95, long p99) {}
+
+    static String summary(List<Round> rounds) {
+        if (rounds.size() != 3) throw new IllegalArgumentException("three rounds required");
+        long requests = rounds.stream().mapToLong(Round::requests).sorted().toArray()[1];
+        long p95 = rounds.stream().mapToLong(Round::p95).sorted().toArray()[1];
+        long p99 = rounds.stream().mapToLong(Round::p99).sorted().toArray()[1];
+        boolean regression = requests < 40000 || p95 > 200_000_000 || p99 > 350_000_000;
+        return "requests=" + requests + " p95Ns=" + p95 + " p99Ns=" + p99 + " review=" + regression;
+    }
+
+    private static void mixedWindows(List<ConfigurableApplicationContext> apps) throws Exception {
+        var jdbc = apps.getFirst().getBean(JdbcTemplate.class);
+        var stores = apps.stream().map(app -> app.getBean(DatabaseRateLimitWindowStore.class)).toList();
+        String scope = "mixed-" + Long.toUnsignedString(System.nanoTime());
+        long minute = System.currentTimeMillis() / 60000;
+        long initial = deadlocks(jdbc);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (long window : List.of(minute, minute + 1)) {
+                var tasks = new ArrayList<java.util.concurrent.Callable<Integer>>();
+                for (int i = 0; i < 100; i++) {
+                    int client = i;
+                    tasks.add(() -> {
+                        int allowed = 0;
+                        // 5,000 distinct keys on one pool exceed the local queue cache.
+                        for (int k = 0; k < 50; k++) {
+                            if (stores.get((client + k) % stores.size()).tryAcquire(scope, "hot", window, 5)) allowed++;
+                            assertThat(stores.getFirst().tryAcquire(scope, client + "-" + k, window, 1)).isTrue();
+                        }
+                        return allowed;
+                    });
+                }
+                int allowed = 0;
+                for (var result : executor.invokeAll(tasks, 120, TimeUnit.SECONDS)) allowed += result.get();
+                assertThat(allowed).isEqualTo(5);
+                assertThat(jdbc.queryForObject("select sum(request_count) from api_rate_limit_window "
+                    + "where rate_limit_scope=? and window_epoch_minute=?", Long.class, scope, window)).isEqualTo(10000);
+            }
+            assertThat(deadlocks(jdbc)).isEqualTo(initial);
+            System.out.println("LIMIT_MIXED windows=2 coldPerWindow=5000 hotPerWindow=5000");
+        } finally {
+            jdbc.update("delete from api_rate_limit_window where rate_limit_scope=?", scope);
         }
     }
 
@@ -41,7 +92,7 @@ final class ConcurrentRateLimitProbe {
             + "where name='lock_deadlocks' and status='enabled'", Long.class);
     }
 
-    private static void run(List<ConfigurableApplicationContext> apps, int clients, int seconds, boolean hot)
+    private static Round run(List<ConfigurableApplicationContext> apps, int clients, int seconds, boolean hot)
         throws Exception {
         var stores = apps.stream().map(a -> a.getBean(DatabaseRateLimitWindowStore.class)).toList();
         var jdbc = apps.getFirst().getBean(JdbcTemplate.class);
@@ -110,6 +161,7 @@ final class ConcurrentRateLimitProbe {
             assertThat(total).isEqualTo(5 * (hot ? 1 : clients));
             assertThat(jdbc.queryForObject("select sum(request_count) from api_rate_limit_window where rate_limit_scope=?",
                 Long.class, scope)).isEqualTo((long) times.size());
+            return new Round(times.size(), percentile(times, 95), percentile(times, 99));
         } finally {
             jdbc.update("delete from api_rate_limit_window where rate_limit_scope=?", scope);
         }
