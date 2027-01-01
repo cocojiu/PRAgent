@@ -31,7 +31,14 @@ final class ConcurrentRateLimitProbe {
     }
 
     private static long deadlocks(JdbcTemplate jdbc) {
-        return Long.parseLong(jdbc.queryForMap("SHOW GLOBAL STATUS LIKE 'Innodb_deadlocks'").get("Value").toString());
+        var observer = jdbc;
+        String password = System.getenv("REPOGUARD_MYSQL_DIAGNOSTICS_PASSWORD");
+        if (password != null) {
+            observer = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                System.getenv("SPRING_DATASOURCE_URL"), "root", password));
+        }
+        return observer.queryForObject("select count from information_schema.innodb_metrics "
+            + "where name='lock_deadlocks' and status='enabled'", Long.class);
     }
 
     private static void run(List<ConfigurableApplicationContext> apps, int clients, int seconds, boolean hot)
