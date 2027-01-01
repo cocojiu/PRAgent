@@ -616,6 +616,14 @@ $env:REPOGUARD_LOG_PATH = "../logs/backend"
 
 ## 镜像发布与回滚
 
+发布前执行 `python3 -I -B .github/checks/operations_preflight.py host-status.json evidence.json manifest.json`。默认仅模拟，SIMULATION_ONLY 不代表已验签。加 `--verify` 才调用 gh 验证来源工作流、提交和运行批次，成功返回 READY。任何阻塞返回 2，不连接生产、不改变原部署门槛。预检针对同版本数据库，升级迁移需另行复核。内存预警线取 512 MiB，磁盘沿用 8 GiB。实测证据由操作人从可信运行汇总，工具无法证明手填数据真实性。
+
+证据 JSON 示例（替换 Unix 秒、备份恢复状态、Docker 状态、各挂载点最小剩余字节、当前与演练数据库版本、发布编号及版本信息）：
+
+```json
+{"observedAt":0,"backup":"READY","restoreVerified":true,"dockerReady":true,"minimumAvailableBytes":8589934592,"schema":112,"rehearsedSchema":112,"runId":1,"mainSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"v1"}
+```
+
 用 `python3 -I -B scripts/compare-release-observations.py before.json after.json evidence.json` 离线比较两个主机 status 快照。每个文件最多 4 MiB。选择等长、完整且导出时最新时段已采样的窗口，避开切换时段。两侧按同一租户、仓库与筛选条件导出全部终态任务，每侧至少 20 次成功，最多 10000 条。证据文件结构如下，示例只列一条任务，使用时需补齐。
 
 ```json
