@@ -34,6 +34,13 @@ final class LlmSourceContextSlicer {
         }
         LineRange anchors = addedLineRange(file.patch(), lines.size());
         LineRange range = selectRange(lines, anchors);
+        // Retain the full context for sensitive paths. Compact only ordinary, single-hunk edits.
+        if (riskPriority == 4 && content.length() > maxSliceChars / 2 && file.patch() != null
+            && file.patch().lines().filter(line -> HUNK_HEADER.matcher(line).matches()).count() == 1
+            && file.additions() != null && file.additions() > 0
+            && anchors.start() >= range.start() && anchors.end() <= range.end()) {
+            range = new LineRange(Math.max(range.start(), anchors.start() - 40), Math.min(range.end(), anchors.end() + 40));
+        }
         String numbered = renderNumbered(lines, range);
         return new LlmContextSlice(
             file.filename(),

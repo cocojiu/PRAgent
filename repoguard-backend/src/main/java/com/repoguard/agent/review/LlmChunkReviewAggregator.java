@@ -316,6 +316,8 @@ class LlmChunkReviewAggregator {
                 || !slice.owner().equals(full.owner()) || !slice.repository().equals(full.repository())
                 || !slice.prNumber().equals(full.prNumber())) return null;
 
+            var classifier = new DiffRiskClassifier();
+            if (slice.files().stream().anyMatch(file -> classifier.priority(file) < 4)) return null;
             var fingerprint = new Fingerprint();
             var settings = context.settings();
             fingerprint.add(tenant, slice.owner(), slice.repository(), slice.prNumber(), task.getBranchName(),
@@ -327,7 +329,7 @@ class LlmChunkReviewAggregator {
                 if (file.patch() == null || file.patch().isBlank() || file.filename() == null
                     || source.status() != ChangedFileContext.Status.AVAILABLE || source.content().isBlank()
                     || !slice.headSha().equals(source.headSha()) || !file.filename().equals(source.filePath())) return null;
-                fingerprint.add(file.filename(), file.status(), file.additions(), file.deletions(), file.patch(), source.content());
+                fingerprint.add(file.filename(), file.status(), file.additions(), file.deletions(), file.patch(), sourceText(file));
             }
             // Normalize only the metadata field. Identical strings in titles, patches and evidence stay significant.
             var normalized = new PullRequestDiff(slice.owner(), slice.repository(), slice.prNumber(), "HEAD", slice.files());
@@ -342,10 +344,16 @@ class LlmChunkReviewAggregator {
                 var source = file.context();
                 if (!source.available() || !slice.headSha().equals(source.headSha())
                     || !file.filename().equals(source.filePath()) || source.content().isBlank()) return null;
-                fingerprint.add(file.filename(), file.status(), file.patch(), source.content());
+                fingerprint.add(file.filename(), file.status(), file.patch(), sourceText(file));
             }
             fingerprint.add(rendered, prompts.buildPrompt(task, normalized, prompt));
             return fingerprint.finish();
+        }
+
+        // Java treats CRLF and LF as equivalent. Keep patches, rendered prompts and non-Java bytes exact.
+        private static String sourceText(PullRequestChangedFile file) {
+            String text = file.context().content();
+            return file.filename().endsWith(".java") ? text.replace("\r\n", "\n") : text;
         }
 
         private static final class Fingerprint {

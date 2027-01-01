@@ -70,11 +70,7 @@ class LlmReviewContextBuilder {
                 && context.available()
                 && StringUtils.hasText(diff == null ? null : diff.headSha())
                 && !diff.headSha().equals(context.headSha())) {
-                limitations.add(new LlmReviewContext.ContextLimitation(
-                    file.filename(),
-                    "UNAVAILABLE",
-                    "head_sha_mismatch"
-                ));
+                limitations.add(new LlmReviewContext.ContextLimitation(file.filename(), "UNAVAILABLE", "head_sha_mismatch"));
                 continue;
             }
             if (context == null || !context.available()) {
@@ -90,39 +86,29 @@ class LlmReviewContextBuilder {
             }
             LlmContextSlice slice = sourceSlicer.slice(file, riskClassifier.priority(file));
             if (slice == null) {
-                limitations.add(new LlmReviewContext.ContextLimitation(
-                    file.filename(),
-                    "UNAVAILABLE",
-                    "empty_text_context"
-                ));
+                limitations.add(new LlmReviewContext.ContextLimitation(file.filename(), "UNAVAILABLE", "empty_text_context"));
                 continue;
             }
-            int nextChars = slice.numberedContent().length();
-            if (retainedChars + nextChars > contextBudget) {
-                truncated = true;
-                continue;
-            }
-            retainedChars += nextChars;
             slices.add(slice);
         }
         RepositorySemanticContext semanticContext = semanticContext(diff);
         if (semanticContext != null) {
             limitations.addAll(semanticContext.limitations());
-            if (semanticContext.truncated()) {
+            truncated = semanticContext.truncated();
+            slices.addAll(semanticContext.slices());
+        }
+        var retained = new ArrayList<LlmContextSlice>();
+        for (var slice : slices) {
+            int next = slice.numberedContent().length();
+            if (next > contextBudget - retainedChars) {
                 truncated = true;
+                continue;
             }
-            for (LlmContextSlice slice : semanticContext.slices()) {
-                int nextChars = slice.numberedContent().length();
-                if (retainedChars + nextChars > contextBudget) {
-                    truncated = true;
-                    continue;
-                }
-                retainedChars += nextChars;
-                slices.add(slice);
-            }
+            retainedChars += next;
+            retained.add(slice);
         }
         return new LlmReviewContext(
-            slices,
+            retained,
             rulePolicyContext(),
             limitations,
             truncated,
