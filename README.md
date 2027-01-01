@@ -293,6 +293,8 @@ powershell -ExecutionPolicy Bypass -File scripts/production-readiness-check.ps1 
 
 状态快照附带近 24 小时最新 24 段异常，管理台显示首次观测、失败和未知次数及首次恢复采样。每时段按 5 分钟估算，缺测即分段。仅对同一服务相邻样本比较启动时间与镜像摘要，包含恢复时段。镜像变化是发布或回退的线索，无法据此判定根因或识别同镜像重新部署。旧采样无关联证据。
 
+状态 JSON 的 latest.diagnostics 提供 Docker OOM 标志、退出码、重启计数和连续健康失败数，不采集探针输出。timeline.events 汇总异常及首次恢复采样内的原因、CPU ≥85%、可用内存低于 512 MiB、磁盘低于 5 GiB 等信号。context 标记是否观测到部署维护锁，可能包含其他运维操作。结合镜像变化判断发布关联，缺少证据时保留未知。重启计数随容器重建重置，退出码 137 不能单独证明 OOM。
+
 容器状态未知时，新采集器只记录固定原因码，区分启动中、未配置健康检查、查询超时、查询失败和未识别状态。启动中不能证明发生过重启。旧版采集器和历史数据没有原因码，管理台显示“未记录原因”。只更新工作流不会替换主机采集器。
 
 升级已有采集器时，先用 `status` 核对最新采样和定时器。获得生产升级授权后，在 main 的 **Production Observability Inventory** 选择 `host_operation=upgrade`，填写 `UPGRADE-HOST-OBSERVATION`，保持 `capacity_only` 关闭、日期留空，按环境规则单独审核。首次安装仍只用 `install`。

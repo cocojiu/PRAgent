@@ -214,6 +214,36 @@ class ObservationTest(unittest.TestCase):
         result = host.timeline({i: sample(edge=bool(i % 2)) for i in range(288)}, 288)
         self.assertEqual((24, 120), (len(result['events']), result['omitted']))
 
+    def test_diagnostics_use_allowlisted_numeric_fields_and_no_raw_output(self):
+        for oom in ('true', 'false'):
+            evidence = {}
+            response = 'stopped|private|private|' + oom + '|137|3|4'
+            with patch.object(subprocess, 'check_output', return_value=response) as probe:
+                self.assertEqual((False, None), host.probe_container('mysql', {}, evidence))
+                self.assertNotIn('.Output', str(probe.call_args))
+            row = sample(mysql=False, diagnostics=evidence, deploymentLock=True, ramFreeMiB=100,
+                         diskFreeMiB=1000, cpuPercent=95)
+            event = host.timeline({1: row, 2: sample()}, 3)['events'][0]
+            self.assertEqual((137, 3, 4), (event['exitCode'], event['restartCount'], event['maxHealthFailures']))
+            self.assertEqual(oom == 'true', 'oom_killed' in event['signals'])
+            self.assertTrue({'cpu_high', 'memory_low', 'disk_low'} <= set(event['signals']))
+            self.assertEqual('maintenance_lock', event['context'])
+            self.assertNotIn('private', str(event))
+
+    def test_read_only_lock_association(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertIsNone(host.deployment_active(root))
+            (root / '.deploy.lock').touch()
+            with patch.object(host.os, 'major', return_value=8, create=True), \
+                    patch.object(host.os, 'minor', return_value=16, create=True), \
+                    patch.object(Path, 'read_text') as locks:
+                inode = (root / '.deploy.lock').stat().st_ino
+                locks.return_value = f'1: FLOCK ADVISORY WRITE 10 08:10:{inode} 0 EOF'
+                self.assertTrue(host.deployment_active(root))
+                locks.return_value = ''
+                self.assertFalse(host.deployment_active(root))
+
     def test_lifecycle_accepts_only_docker_metadata(self):
         lifecycle = {}
         with patch.object(host.subprocess, 'check_output', return_value='healthy|2026-12-31T23:00:00.123Z|sha256:' + 'f'*64):

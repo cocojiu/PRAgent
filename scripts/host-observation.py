@@ -24,18 +24,43 @@ CHECKS = SERVICES + ('edge',)
 UNKNOWN_REASONS = ('starting', 'no_healthcheck', 'inspect_timeout', 'inspect_error', 'unrecognized')
 
 
-def probe_container(service, lifecycle=None):
+def deployment_active(root):
+    # Observe the deployment flock without taking a lock that could block a deployment.
+    try:
+        info = (root / '.deploy.lock').lstat()
+        target = (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
+        for line in Path('/proc/locks').read_text().splitlines():
+            fields = line.split()
+            if fields[1] == 'FLOCK' and fields[3] == 'WRITE':
+                major, minor, inode = fields[5].split(':')
+                if (int(major, 16), int(minor, 16), int(inode)) == target:
+                    return True
+        return False
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def probe_container(service, lifecycle=None, diagnostics=None):
     try:
         status = subprocess.check_output(
             ['docker', 'inspect', '--type', 'container', '--format',
              '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}no_healthcheck{{end}}{{else}}stopped{{end}}'
-             '|{{.State.StartedAt}}|{{.Image}}',
+             '|{{.State.StartedAt}}|{{.Image}}|{{.State.OOMKilled}}|{{.State.ExitCode}}|{{.RestartCount}}'
+             '|{{if .State.Health}}{{.State.Health.FailingStreak}}{{else}}0{{end}}',
              'repoguard-' + service], stderr=subprocess.DEVNULL, timeout=5, text=True).strip()
     except subprocess.TimeoutExpired:
         return None, 'inspect_timeout'
     except (OSError, subprocess.SubprocessError):
         return None, 'inspect_error'
     status, *details = status.split('|')
+    if len(details) == 6:
+        started, image, oom, code, restarts, streak = details
+        details = [started, image]
+        if diagnostics is not None and oom in ('true', 'false') and all(
+                re.fullmatch(r'[0-9]{1,10}', n) for n in (code, restarts, streak)):
+            reason = status if status in ('healthy', 'unhealthy', 'stopped', 'starting', 'no_healthcheck') else 'unrecognized'
+            diagnostics[service] = dict(oom=oom == 'true', exitCode=int(code), restarts=int(restarts),
+                                        failures=int(streak), state=reason)
     if lifecycle is not None and len(details) == 2:
         started, image = details
         if re.fullmatch(r'[2-9][0-9]{3}-[0-9-]{5}T[0-9:]{8}(?:[.][0-9]{1,9})?Z', started) and re.fullmatch(
@@ -74,8 +99,9 @@ def collect(root):
     sample = dict(cpuPercent=round(100 * (1 - (end_idle - idle) / (last - first)), 1) if last > first else None,
                   ramFreeMiB=memory['MemAvailable'] // 1024, ramTotalMiB=memory['MemTotal'] // 1024,
                   diskFreeMiB=usage.free // 1048576, diskTotalMiB=usage.total // 1048576)
+    sample.update(deploymentLock=deployment_active(root), diagnostics={}, lifecycle={})
     for service in SERVICES:
-        sample[service], reason = probe_container(service, sample.setdefault('lifecycle', {}))
+        sample[service], reason = probe_container(service, sample['lifecycle'], sample['diagnostics'])
         if reason:
             sample.setdefault('unknownReasons', {})[service] = reason
     start = time.monotonic()
@@ -130,6 +156,28 @@ def summarize(state, start, end):
                 edgeP95Ms=latency[math.ceil(.95 * len(latency)) - 1] if latency else None)
 
 
+def correlate(event, row, key):
+    flags = event['signals']
+    diagnosis = row.get('diagnostics', {}).get(key, {})
+    reason = row.get('unknownReasons', {}).get(key) or diagnosis.get('state')
+    if reason in UNKNOWN_REASONS + ('unhealthy', 'stopped') and reason not in flags:
+        flags.append(reason)
+    for signal, hit in [('oom_killed', diagnosis.get('oom') is True),
+                        ('cpu_high', (row.get('cpuPercent') or 0) >= 85),
+                        ('memory_low', row['ramFreeMiB'] < 512), ('disk_low', row['diskFreeMiB'] < 5120)]:
+        if hit and signal not in flags:
+            flags.append(signal)
+    if row.get('deploymentLock') is True:
+        event['context'] = 'maintenance_lock'
+    elif row.get('deploymentLock') is None and event['context'] != 'maintenance_lock':
+        event['context'] = 'unknown'
+    if diagnosis:
+        event['restartCount'] = diagnosis['restarts']
+        event['maxHealthFailures'] = max(event.get('maxHealthFailures', 0), diagnosis['failures'])
+        if diagnosis['state'] == 'stopped':
+            event['exitCode'] = diagnosis['exitCode']
+
+
 def timeline(rows, end):
     events = []
     for key in CHECKS:
@@ -142,10 +190,12 @@ def timeline(rows, end):
             if row[key] is not True:
                 if not current:
                     current = dict(service=key, start=slot, failed=0, unknown=0,
-                                   recovery=None, restarted=False, imageChanged=False)
+                                   recovery=None, restarted=False, imageChanged=False,
+                                   signals=[], context="no_lock_observed")
                     events.append(current)
                 current['failed' if row[key] is False else 'unknown'] += 1
             if current:
+                correlate(current, row, key)
                 before = rows.get(slot - 1, {}).get('lifecycle', {}).get(key)
                 after = row.get('lifecycle', {}).get(key)
                 if before and after:
