@@ -100,8 +100,42 @@ class ObserverTest(unittest.TestCase):
             self.assertEqual('b'*40, self.obs['revision'](1700000000))
             self.assertIsNone(self.obs['revision'](1))
 
+    def test_recovery_keeps_samples_and_separates_long_reviews(self):
+        state = {}
+        def unavailable(*args):
+            raise TimeoutError()
+        for slot in range(388, 414):
+            state = self.obs['advance'](state, self.sample(slot), ('a' if slot < 400 else 'b')*40,
+                                        '1/team/demo', unavailable)
+        self.assertEqual('query_unavailable', state['reports']['1']['reason'])
+        self.assertEqual(413, state['rows'][-1]['slot'])
+        def recovered(*args):
+            return self.query(*args) + [dict(crossing=True, success=False, durationMs=8000000)]
+        state = self.obs['advance'](state, self.sample(414), 'b'*40, '1/team/demo', recovered)
+        report = state['reports']['1']
+        self.assertEqual([20, 20], report['samples'])
+        self.assertEqual(1, report['tasks'][1]['crossingFailed'])
+        self.assertEqual(0, report['tasks'][1]['failed'])
+        self.assertEqual('REVIEW_ROLLBACK', report['decision'])
+        state = self.obs['advance'](state, self.sample(415), 'c'*40, '1/team/demo', recovered)
+        self.assertEqual(400, state['history'][0]['cutover'])
+        self.assertEqual(['edgeP95Ms'], state['history'][0]['reports']['1']['warnings'])
+        self.assertNotIn('reviews', str(state['history']))
+
+    def test_failures_and_insufficient_evidence_remain_visible(self):
+        def failures(*args):
+            return [dict(row, success=False) for row in self.query(*args)]
+        state = {}
+        for slot in range(388, 419):
+            state = self.obs['advance'](state, self.sample(slot), ('a' if slot < 400 else 'b')*40,
+                                        '1/team/demo', failures)
+        report = state['reports']['1']
+        self.assertEqual('insufficient_successes', report['reason'])
+        self.assertEqual(20, report['tasks'][1]['failed'])
+        self.assertEqual('INSUFFICIENT_EVIDENCE', report['decision'])
+
     def test_query_is_scoped_and_read_only(self):
-        with patch('subprocess.check_output', return_value='1\t200\t1\t150\n') as run:
+        with patch('subprocess.check_output', return_value='1\t200\t1\t150\t0\n2\t200\t0\t3000000\t1\n') as run:
             with self.assertRaises(ValueError):
                 self.obs['reviews']("1/name'/repo", 200, 202)
             run.assert_not_called()

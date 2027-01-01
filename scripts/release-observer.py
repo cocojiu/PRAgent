@@ -42,28 +42,31 @@ def reviews(scope, start, end):
         START TRANSACTION READ ONLY;
         SELECT /*+ MAX_EXECUTION_TIME(5000) */ id, FLOOR(UNIX_TIMESTAMP(finished_at)/300),
           status IN ('COMPLETED','APPROVED','REJECTED','CHANGES_REQUESTED','PENDING_HUMAN_REVIEW'),
-          TIMESTAMPDIFF(MICROSECOND,started_at,finished_at) DIV 1000
+          TIMESTAMPDIFF(MICROSECOND,started_at,finished_at) DIV 1000,
+          started_at < FROM_UNIXTIME({start*300})
         FROM review_task WHERE tenant_id={tenant} AND organization='{owner}' AND repository='{repo}'
           AND finished_at >= FROM_UNIXTIME({start*300}) AND finished_at < FROM_UNIXTIME({end*300})
           AND status IN ('COMPLETED','FAILED','EXECUTION_TIMEOUT','APPROVED','REJECTED',
                          'CHANGES_REQUESTED','PENDING_HUMAN_REVIEW')
-          AND started_at >= FROM_UNIXTIME({start*300}) LIMIT 10001;
+          AND started_at IS NOT NULL LIMIT 10001;
         COMMIT;"""
     output = subprocess.check_output(['mysql', '--login-path=repoguard-observer', '--batch',
                                       '--skip-column-names', 'repoguard'], input=sql,
                                      text=True, stderr=subprocess.DEVNULL, timeout=15)
     result = []
     for line in output.splitlines():
-        key, slot, ok, duration = line.split('\t')
-        if ok not in ('0', '1'):
+        key, slot, ok, duration, crossing = line.split('\t')
+        if ok not in ('0', '1') or crossing not in ('0', '1') or int(duration) < 0:
             raise ValueError('invalid_status')
-        result.append(dict(id=key, slot=int(slot), success=ok == '1', durationMs=int(duration)))
+        result.append(dict(id=key, slot=int(slot), success=ok == '1', durationMs=int(duration),
+                           crossing=crossing == '1'))
     return result
 
 
 def evaluate(rows, scope, cutover, hours, query):
     size = hours * 12
     groups = []
+    tasks = []
     snapshots = []
     for start in (cutover - size, cutover + 1):
         samples = [rows.get(i) for i in range(start, start + size)]
@@ -75,10 +78,21 @@ def evaluate(rows, scope, cutover, hours, query):
         summary = host['summarize'](dict(rows=samples), start, start + size)
         snapshots.append(dict(windows=[dict(hours=hours, startSlot=start, **summary)],
                               stale=False, latest=dict(slot=start + size - 1)))
-        groups.append(dict(scope='selected', startSlot=start, revision=samples[0]['revision'],
-                           reviews=query(scope, start, start + size)))
-    result = compare(*snapshots, dict(hours=hours, cutoverSlot=cutover, before=groups[0], after=groups[1]))
-    return dict(result, decision='REVIEW_ROLLBACK' if result['warnings'] else 'NO_REGRESSION')
+        records = query(scope, start, start + size)
+        if len(records) > 10000:
+            raise ValueError('sample_limit')
+        crossing = [r for r in records if r.get('crossing')]
+        local = [r for r in records if not r.get('crossing')]
+        tasks.append(dict(completed=len(local), failed=sum(not r['success'] for r in local),
+                          crossing=len(crossing), crossingFailed=sum(not r['success'] for r in crossing),
+                          crossingMaxMs=max((r['durationMs'] for r in crossing), default=0)))
+        groups.append(dict(scope='selected', startSlot=start, revision=samples[0]['revision'], reviews=local))
+    try:
+        result = compare(*snapshots, dict(hours=hours, cutoverSlot=cutover, before=groups[0], after=groups[1]))
+    except ValueError as exc:
+        reason = str(exc) if str(exc) in ('invalid_sample_size', 'insufficient_successes') else 'invalid_evidence'
+        return dict(hours=hours, decision='INSUFFICIENT_EVIDENCE', reason=reason, tasks=tasks)
+    return dict(result, tasks=tasks, decision='REVIEW_ROLLBACK' if result['warnings'] else 'NO_REGRESSION')
 
 
 def advance(state, sample, sha, scope, query=reviews):
@@ -88,23 +102,32 @@ def advance(state, sample, sha, scope, query=reviews):
         raise ValueError('duplicate_or_reversed_slot')
     previous = next((rows[i] for i in sorted(rows, reverse=True) if rows[i]['revision']), None)
     cutover = state.get('cutover')
-    reports = state.get('reports', {})
+    reports = dict(state.get('reports', {}))
+    history = list(state.get('history', []))
     if previous and sha and previous['revision'] != sha:
         # A single mixed transition sample may be excluded, never fill missing slots.
         boundary = rows.get(slot - 1)
+        if cutover is not None:
+            history.append(dict(cutover=cutover, reports=reports))
         cutover = slot - 1 if boundary and boundary['revision'] is None else slot
         reports = {}
     rows[slot] = dict(sample, revision=sha)
     if cutover is not None:
         for hours in PERIODS:
             # The final review interval must be closed before querying tasks.
-            if str(hours) in reports or slot <= cutover + hours * 12:
+            prior = reports.get(str(hours), {})
+            if (prior and (prior.get('reason') != 'query_unavailable' or prior['attempts'] >= 3)
+                    or slot <= cutover + hours * 12):
                 continue
             try:
                 reports[str(hours)] = evaluate(rows, scope, cutover, hours, query)
-            except ValueError:
-                reports[str(hours)] = dict(hours=hours, decision='INSUFFICIENT_EVIDENCE')
-    return dict(rows=list(rows.values()), cutover=cutover, reports=reports, scope=scope)
+            except (OSError, subprocess.SubprocessError):
+                reports[str(hours)] = dict(hours=hours, decision='INSUFFICIENT_EVIDENCE',
+                                           reason='query_unavailable', attempts=prior.get('attempts', 0) + 1)
+            except ValueError as exc:
+                reason = str(exc) if str(exc) in ('missing_samples', 'mixed_versions', 'sample_limit') else 'invalid_evidence'
+                reports[str(hours)] = dict(hours=hours, decision='INSUFFICIENT_EVIDENCE', reason=reason)
+    return dict(rows=list(rows.values()), cutover=cutover, reports=reports, scope=scope, history=history[-10:])
 
 
 def main():
@@ -133,7 +156,8 @@ def main():
         keys = (*host['CHECKS'], 'slot', 'cpuPercent', 'edgeMs', 'diskFreeMiB', 'ramFreeMiB')
         result = advance(state, {k: sample[k] for k in keys}, revision(observation['sampled']), args.scope)
         host['publish'](path, result)
-        print(json.dumps(dict(cutover=result['cutover'], reports=result['reports'], current=result['rows'][-1]['revision'])))
+        print(json.dumps(dict(cutover=result['cutover'], reports=result['reports'],
+                              history=result['history'], current=result['rows'][-1]['revision'])))
         return int(any(row['decision'] != 'NO_REGRESSION' for row in result['reports'].values()))
 
 
