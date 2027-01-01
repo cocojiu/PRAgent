@@ -45,6 +45,44 @@ class DatabaseRateLimitWindowStoreTest {
     }
 
     @Test
+    void recordsTimeoutWithoutBypassingDatabaseAndCountsEvictions() throws Exception {
+        var jdbc = mock(JdbcTemplate.class);
+        var auth = new AuthProperties();
+        auth.setTokenSecret("0123456789abcdef0123456789abcdef");
+        var metrics = new SimpleMeterRegistry();
+        var store = new DatabaseRateLimitWindowStore(jdbc, auth, metrics);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        when(jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class)).thenAnswer(invocation -> {
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown();
+                assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+                return 1L;
+            }
+            return 2L;
+        });
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = executor.submit(() -> store.tryAcquire("auth-ip", "hot", 42, 1));
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(store.tryAcquire("auth-ip", "hot", 42, 1)).isFalse();
+                assertThat(metrics.get("repoguard.security.shared_rate_limit.queue.timeouts").counter().count()).isOne();
+            } finally {
+                release.countDown();
+            }
+            assertThat(first.get(5, TimeUnit.SECONDS)).isTrue();
+        }
+        for (String phase : java.util.List.of("queue", "transaction_start", "read", "upsert")) {
+            assertThat(metrics.get("repoguard.security.shared_rate_limit.phase.duration")
+                .tag("phase", phase).timer().count()).isEqualTo(2);
+        }
+        for (int i = 0; i < 4500; i++) store.tryAcquire("auth-ip", "cold-" + i, 42, 1);
+        org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+            assertThat(metrics.get("repoguard.security.shared_rate_limit.queue.evictions").counter().count()).isPositive());
+    }
+
+    @Test
     void queuesHotBucketBeforeJdbcWithoutBlockingOtherKeysOrMinutes() throws Exception {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         AuthProperties auth = new AuthProperties();
