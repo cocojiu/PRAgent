@@ -165,6 +165,18 @@ class ComparisonTest(unittest.TestCase):
     def compare(self):
         return self.cli['compare'](self.before, self.after, self.evidence)
 
+    def test_sub_millipercent_regression_keeps_evidence(self):
+        for side, size in [('before', 1000), ('after', 999)]:
+            group = self.evidence[side]
+            group['reviews'] = [dict(id=side + str(i), success=i > 0, slot=group['startSlot'], durationMs=100)
+                                for i in range(size)]
+        result = self.compare()
+        metric = result['metrics']['reviewFailurePercent']
+        self.assertIn('reviewFailurePercent', result['warnings'])
+        self.assertEqual([1, 1], metric['failed'])
+        self.assertGreater(metric['delta'], 0)
+        self.assertEqual([1000, 999], result['samples'])
+
     def test_cli_with_collector_windows(self):
         import json
         import subprocess

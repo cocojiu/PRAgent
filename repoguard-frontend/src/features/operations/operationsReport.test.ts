@@ -51,6 +51,20 @@ it("allows only known metrics, versions and periods in release comparisons", () 
   expect(releaseReport(JSON.stringify(data)).rows[1].status).toBe("证据不足");
 });
 
+it("resolves sub-millipercent regressions from counts and flags legacy ambiguity", () => {
+  const metrics = Object.fromEntries(["edgeP95Ms", "peakCpuPercent", "minRamFreeMiB", "reviewP95Ms",
+    "reviewFailurePercent", ...services.map(s => s + "FailurePercent")].map(k =>
+    [k, { before: 0, after: 0, delta: 0, ...(k.endsWith("FailurePercent") ? { failed: [0, 0] } : {}) }]));
+  const report = { hours: 1, before: "a".repeat(40), after: "b".repeat(40), samples: [1000, 999],
+    startSlots: [100, 113], cutoverSlot: 112, warnings: ["reviewFailurePercent"] };
+  const parse = (metric: unknown, precision = 2) => releaseReport(JSON.stringify({ ...report, precision,
+    metrics: { ...metrics, reviewFailurePercent: metric } })).rows[0];
+  const raw = { before: 0.1, after: 100 / 999, delta: 100 / 999 - 0.1, failed: [1, 1] };
+  expect(parse(raw).status).toBe("需人工复核");
+  expect(() => parse({ ...raw, failed: [1, 2] })).toThrow();
+  expect(parse({ before: 0.1, after: 0.1, delta: 0 }, 1).status).toContain("证据不足");
+});
+
 it("blocks tenant and rule managers from the platform view", () => {
   const meta = { requiresAuth: true, requiresManage: true, requiresRole: ["ADMIN", "PLATFORM_ADMIN"] };
   for (const role of ["TENANT_ADMIN", "RULE_ADMIN", "ADMIN", "PLATFORM_ADMIN"]) {

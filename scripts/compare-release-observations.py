@@ -26,10 +26,12 @@ def metrics(snapshot, group, hours):
         raise ValueError('incomplete_window')
     metrics = dict(edgeP95Ms=number(window['edgeP95Ms']), peakCpuPercent=number(window['peakCpuPercent'], 100, False),
                    minRamFreeMiB=number(window['minRamFreeMiB']))
+    failures = {}
     for name in SERVICES:
         check = window['checks'][name]
         if sum(number(check[k]) for k in ('ok', 'failed', 'unknown')) != size or check['unknown']:
             raise ValueError('unknown_or_inconsistent_checks')
+        failures[name + 'FailurePercent'] = check['failed']
         metrics[name + 'FailurePercent'] = 100 * check['failed'] / size
     rows = group['reviews']
     if not isinstance(rows, list) or not 20 <= len(rows) <= 10000:
@@ -50,7 +52,8 @@ def metrics(snapshot, group, hours):
         raise ValueError('insufficient_successes')
     metrics['reviewP95Ms'] = sorted(durations)[math.ceil(.95 * len(durations)) - 1]
     metrics['reviewFailurePercent'] = 100 * (len(rows) - len(durations)) / len(rows)
-    return metrics, ids
+    failures['reviewFailurePercent'] = len(rows) - len(durations)
+    return metrics, ids, failures
 
 
 def compare(before, after, evidence):
@@ -64,17 +67,19 @@ def compare(before, after, evidence):
             raise ValueError('invalid_identity')
     if base['scope'] != candidate['scope'] or base['revision'] == candidate['revision']:
         raise ValueError('incompatible_groups')
-    left, old_ids = metrics(before, base, hours)
-    right, new_ids = metrics(after, candidate, hours)
+    left, old_ids, old_failed = metrics(before, base, hours)
+    right, new_ids, new_failed = metrics(after, candidate, hours)
     if old_ids & new_ids or not base['startSlot'] + hours * 12 <= cutover < candidate['startSlot']:
         raise ValueError('overlapping_samples_or_cutover')
     warnings = []
     changes = {}
     for key, value in left.items():
         delta = right[key] - value
-        changes[key] = dict(before=round(value, 3), after=round(right[key], 3), delta=round(delta, 3))
+        changes[key] = dict(before=value, after=right[key], delta=delta)
         if key.endswith('FailurePercent'):
-            worse = delta > 0
+            changes[key]['failed'] = [old_failed[key], new_failed[key]]
+            worse = (new_failed[key] * len(old_ids) > old_failed[key] * len(new_ids)
+                     if key == 'reviewFailurePercent' else new_failed[key] > old_failed[key])
         elif key == 'peakCpuPercent':
             worse = delta >= 10
         elif key == 'minRamFreeMiB':
@@ -83,7 +88,7 @@ def compare(before, after, evidence):
             worse = delta > 0 and delta >= .2 * value
         if worse:
             warnings.append(key)
-    return dict(hours=hours, cutoverSlot=cutover, startSlots=[base['startSlot'], candidate['startSlot']],
+    return dict(precision=2, hours=hours, cutoverSlot=cutover, startSlots=[base['startSlot'], candidate['startSlot']],
                 before=base['revision'], after=candidate['revision'],
                 samples=[len(old_ids), len(new_ids)], metrics=changes, warnings=warnings)
 
