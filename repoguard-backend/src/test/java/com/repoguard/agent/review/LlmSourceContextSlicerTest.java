@@ -8,6 +8,30 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class LlmSourceContextSlicerTest {
+    @Test
+    void narrowsOrdinaryMethodsAndProseButKeepsSensitiveAndMultiHunkContext() {
+        var slicer = new LlmSourceContextSlicer(new LlmReviewContextProperties());
+        String path = "src/Formatter.java";
+        String text = "class Formatter {\n" + "    private int value;\n".repeat(45)
+            + "    @Override\n    public String format() {\n        return display();\n    }\n"
+            + "    private int other;\n".repeat(45) + "}";
+        var file = new PullRequestChangedFile(path, "modified", 1, 0, "@@ -49 +49 @@\n+        return display();",
+            ChangedFileContext.available(path, "head", text));
+        var focus = slicer.slice(file, 4);
+        assertThat(focus.numberedContent()).contains("L47:     @Override", "L48:     public", "L49:", "L50:")
+            .doesNotContain("L80:");
+        assertThat(focus.symbols()).contains("Formatter");
+        assertThat(slicer.slice(file, 1).numberedContent()).contains("L80:");
+        var multi = new PullRequestChangedFile(path, "modified", 2, 0, file.patch() + "\n@@ -80 +80 @@\n+other",
+            file.context());
+        assertThat(slicer.slice(multi, 4).numberedContent()).contains("L1:", "L80:");
+        var doc = new PullRequestChangedFile("guide.md", "modified", 1, 0, "@@ -45 +45 @@\n+new",
+            ChangedFileContext.available("guide.md", "head", "text here\n".repeat(100)));
+        assertThat(slicer.slice(doc, 4).numberedContent()).contains("L45:").doesNotContain("L1:", "L90:");
+        var context = new LlmReviewContextBuilder().build(new PullRequestDiff("team", "demo", 1, List.of(file, file)));
+        assertThat(context.slices()).hasSize(1);
+    }
+
 
     @Test
     void selectsCompleteChangedMethodWithStableLineNumbers() {

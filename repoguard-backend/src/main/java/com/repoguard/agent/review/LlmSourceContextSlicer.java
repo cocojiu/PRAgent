@@ -33,29 +33,35 @@ final class LlmSourceContextSlicer {
             return null;
         }
         LineRange anchors = addedLineRange(file.patch(), lines.size());
-        LineRange range = selectRange(lines, anchors);
-        // Retain the full context for sensitive paths. Compact only ordinary, single-hunk edits.
-        if (riskPriority == 4 && content.length() > maxSliceChars / 2 && file.patch() != null
+        LineRange range = selectRange(lines, anchors, false);
+        boolean prose = file.filename() != null && file.filename().matches("(?i).*\\.(md|txt|rst)$");
+        if (riskPriority == 4 && (prose || content.length() > maxSliceChars / 8) && file.patch() != null
             && file.patch().lines().filter(line -> HUNK_HEADER.matcher(line).matches()).count() == 1
             && file.additions() != null && file.additions() > 0
             && anchors.start() >= range.start() && anchors.end() <= range.end()) {
-            range = new LineRange(Math.max(range.start(), anchors.start() - 40), Math.min(range.end(), anchors.end() + 40));
+            if (prose) range = around(range, anchors, 12);
+            else if (file.filename() != null && file.filename().endsWith(".java")) {
+                LineRange scope = selectRange(lines, anchors, true);
+                String declaration = lines.get(scope.start() - 1).trim();
+                if (declaration.contains("(") && declaration.endsWith("{") && scope.end() >= anchors.end()
+                    && lines.get(scope.end() - 1).trim().equals("}")) {
+                    int start = scope.start();
+                    while (start > 1 && lines.get(start - 2).trim().startsWith("@")) start--;
+                    range = new LineRange(start, scope.end());
+                } else if (content.length() > maxSliceChars / 2) range = around(range, anchors, 40);
+            } else if (content.length() > maxSliceChars / 2) range = around(range, anchors, 40);
         }
-        String numbered = renderNumbered(lines, range);
-        return new LlmContextSlice(
-            file.filename(),
-            range.start(),
-            range.end(),
-            role(file.filename(), content),
-            numbered,
-            symbols(file.filename(), content),
-            riskPriority
-        );
+        String path = file.filename();
+        return new LlmContextSlice(path, range.start(), range.end(), role(path, content),
+            renderNumbered(lines, range), symbols(path, content), riskPriority);
     }
 
-    private LineRange selectRange(List<String> lines, LineRange anchors) {
-        String whole = String.join("\n", lines);
-        if (whole.length() <= maxSliceChars) {
+    private LineRange around(LineRange range, LineRange anchors, int radius) {
+        return new LineRange(Math.max(range.start(), anchors.start() - radius), Math.min(range.end(), anchors.end() + radius));
+    }
+
+    private LineRange selectRange(List<String> lines, LineRange anchors, boolean focus) {
+        if (!focus && String.join("\n", lines).length() <= maxSliceChars) {
             return new LineRange(1, lines.size());
         }
         int start = Math.max(1, anchors.start() - 30);
@@ -180,13 +186,7 @@ final class LlmSourceContextSlicer {
     }
 
     private int count(String value, char target) {
-        int count = 0;
-        for (int i = 0; i < value.length(); i++) {
-            if (value.charAt(i) == target) {
-                count++;
-            }
-        }
-        return count;
+        return (int) value.chars().filter(c -> c == target).count();
     }
 
     private record LineRange(int start, int end) {
