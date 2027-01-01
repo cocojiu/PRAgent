@@ -8,7 +8,7 @@ import com.repoguard.agent.dto.ManualReviewResponse;
 import com.repoguard.agent.review.ReviewTaskSource;
 import com.repoguard.agent.service.ReviewService;
 import com.repoguard.agent.tenancy.TenantContext;
-import com.repoguard.agent.tenancy.TenantRepositoryBinding;
+import com.repoguard.agent.review.execution.ReviewAttemptStageDurations;
 import com.repoguard.agent.tenancy.TenantRepositoryResolver;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -44,6 +44,7 @@ public class GithubPullRequestWebhookService {
     }
 
     public GithubWebhookResponse handlePullRequest(JsonNode payload, String deliveryId) {
+        long received = System.nanoTime();
         if (!properties.isEnabled()) {
             return GithubWebhookResponse.skipped("GitHub webhook auto review is disabled", deliveryId, action(payload));
         }
@@ -75,86 +76,45 @@ public class GithubPullRequestWebhookService {
         LocalDateTime headUpdatedAt = requiredTimestamp(pullRequest, "updated_at");
         Long installationId = optionalLong(payload.get("installation"), "id");
 
-        ManualReviewRequest request = new ManualReviewRequest(
-            organization,
-            repositoryName,
-            prNumber,
-            title,
-            commit,
-            branch,
-            ReviewTaskSource.GITHUB_WEBHOOK.dtoCode()
-        );
-        ManualReviewResponse response = triggerInTenant(
-            request,
-            headUpdatedAt,
-            organization,
-            repositoryName,
-            installationId
-        );
-        return new GithubWebhookResponse(
-            response.status(),
-            response.message(),
-            response.taskId(),
-            response.existing(),
-            deliveryId,
-            action
-        );
+        var request = new ManualReviewRequest(organization, repositoryName, prNumber, title, commit, branch,
+            ReviewTaskSource.GITHUB_WEBHOOK.dtoCode());
+        ManualReviewResponse response;
+        if (tenantRepositoryResolver == null) {
+            response = reviewService.triggerWebhookReview(request, headUpdatedAt);
+        } else {
+            var binding = tenantRepositoryResolver.resolve(organization, repositoryName, installationId);
+            try (TenantContext.Scope _ = TenantContext.withTenant(binding.tenantId())) {
+                long creating = System.nanoTime();
+                response = reviewService.triggerWebhookReview(request, headUpdatedAt);
+                long created = System.nanoTime();
+                if (!Boolean.TRUE.equals(response.existing())) {
+                    var key = ReviewAttemptStageDurations.identity(response.taskId(), organization, repositoryName);
+                    ReviewAttemptStageDurations.emit(key, "webhook", (creating - received) / 1_000_000, true, false);
+                    ReviewAttemptStageDurations.emit(key, "create", (created - creating) / 1_000_000, true, false);
+                }
+            }
+        }
+        return new GithubWebhookResponse(response.status(), response.message(), response.taskId(), response.existing(),
+            deliveryId, action);
     }
 
-    private ManualReviewResponse triggerInTenant(
-        ManualReviewRequest request,
-        LocalDateTime headUpdatedAt,
-        String organization,
-        String repository,
-        Long installationId
-    ) {
-        if (tenantRepositoryResolver == null) {
-            return reviewService.triggerWebhookReview(request, headUpdatedAt);
-        }
-        TenantRepositoryBinding binding = tenantRepositoryResolver.resolve(
-            organization,
-            repository,
-            installationId
-        );
-        try (TenantContext.Scope _ = TenantContext.withTenant(binding.tenantId())) {
-            return reviewService.triggerWebhookReview(request, headUpdatedAt);
-        }
+    private boolean allowed(java.util.List<String> values, String candidate) {
+        return StringUtils.hasText(candidate) && values.stream().filter(StringUtils::hasText)
+            .anyMatch(value -> value.trim().toLowerCase(Locale.ROOT).equals(candidate.toLowerCase(Locale.ROOT)));
     }
 
     private boolean isAllowedAction(String action) {
-        if (!StringUtils.hasText(action)) {
-            return false;
-        }
-        String normalized = action.toLowerCase(Locale.ROOT);
-        return properties.getAllowedActions().stream()
-            .filter(StringUtils::hasText)
-            .map(value -> value.trim().toLowerCase(Locale.ROOT))
-            .anyMatch(normalized::equals);
+        return allowed(properties.getAllowedActions(), action);
     }
 
     private boolean isAllowedRepository(String organization, String repository) {
-        if (properties.getAllowedRepositories().isEmpty()) {
-            return true;
-        }
-        String fullName = (organization + "/" + repository).toLowerCase(Locale.ROOT);
-        return properties.getAllowedRepositories().stream()
-            .filter(StringUtils::hasText)
-            .map(value -> value.trim().toLowerCase(Locale.ROOT))
-            .anyMatch(fullName::equals);
+        var values = properties.getAllowedRepositories();
+        return values.isEmpty() || allowed(values, organization + "/" + repository);
     }
 
     private boolean isAllowedHeadBranch(String branch) {
-        if (properties.getAllowedHeadBranches().isEmpty()) {
-            return true;
-        }
-        if (!StringUtils.hasText(branch)) {
-            return false;
-        }
-        String normalized = branch.trim().toLowerCase(Locale.ROOT);
-        return properties.getAllowedHeadBranches().stream()
-            .filter(StringUtils::hasText)
-            .map(value -> value.trim().toLowerCase(Locale.ROOT))
-            .anyMatch(normalized::equals);
+        var values = properties.getAllowedHeadBranches();
+        return values.isEmpty() || allowed(values, branch);
     }
 
     private String action(JsonNode payload) {

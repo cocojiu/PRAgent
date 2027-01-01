@@ -1,5 +1,7 @@
 package com.repoguard.agent.notification.delivery;
 
+import com.repoguard.agent.review.execution.ReviewAttemptStageDurations;
+
 import com.repoguard.agent.entity.NotificationChannelBinding;
 import com.repoguard.agent.entity.NotificationEvent;
 import com.repoguard.agent.mapper.NotificationDeliveryLogMapper;
@@ -42,7 +44,16 @@ public class NotificationBindingDeliveryService {
             || successfulDeliveryQuery.exists(event.getId(), binding.getId())) {
             return Optional.empty();
         }
-        NotificationSendResult result = adapterRegistry.get(binding.getProvider()).send(message, binding);
+        String key = message == null || !java.util.Objects.equals(event.getTaskId(), message.taskId()) ? null
+            : ReviewAttemptStageDurations.identity(event.getTaskId(), message.organization(), message.repository());
+        long start = System.nanoTime();
+        NotificationSendResult result = null;
+        try {
+            result = adapterRegistry.get(binding.getProvider()).send(message, binding);
+        } finally {
+            ReviewAttemptStageDurations.emit(key, "notification", (System.nanoTime() - start) / 1_000_000,
+                result != null && result.success(), event.getRetryCount() != null && event.getRetryCount() > 0);
+        }
         deliveryLogMapper.insert(deliveryLogFactory.create(event, binding, result));
         return Optional.of(result);
     }

@@ -335,6 +335,14 @@ Loki 规则分别检查消费者连续两分钟为零、最老任务超过五分
 
 使用同一范围的匿名标识，task 内每次调用使用独立 event，重复投递沿用原编号。按完成时间左闭右开选取，最多 31 天、50000 条、16 MiB。stage 依次为 webhook、create、queue、diff_fetch、rules、model、db_write、comment、notification。可从已有执行记录映射 diffFetchMs、persistMs 和 queuedAt 到 startedAt 的差值。规则、模型、外部投递等须使用独立调用记录，不能把 reviewMs 拆成虚构样本。result 为 ok 或 failed，retry 标明本次是否重试。输出按调用次数统计最近秩分位数、失败率和重试率，缺少数据时为 null。并行调用耗时不可直接相加。该工具不会自动采集或上传事件。
 
+可选自动采集默认关闭。在隔离环境的 API 和 Worker 以相同 JVM 参数 `-Drepoguard.stage.scope=1/team/demo` 选择一个租户和仓库，大小写必须一致。仅处理已确定任务归属的调用。将可信应用标准输出中的 STAGE_V1 原始行在本地汇集到 events.log，按毫秒时间窗生成可导入运维中心的报告。
+
+```bash
+python3 -I -B scripts/review-stage-report.py events.log --capture 1/team/demo --start-ms 1700000000000 --end-ms 1700003600000
+```
+
+事件行使用范围和任务摘要，不含请求正文或 MDC。原始日志可能包含其他敏感信息，不要上传。重复行按事件编号去重，冲突或混入其他范围即拒绝。Webhook 时长从 PR 处理器入口到创建前，创建含触发服务，仅记录新建成功的任务。排队按已认领执行记录统计，规则与模型沿用调用计时，写库与获取代码沿用 Worker 阶段。重试指后续执行批次或通知重投，评论按单次批次调用计，不推断内部重试。无租户上下文、缺失记录和未关联任务不计入；未采到数据不代表没有失败。
+
 ### 审查预算与并发
 
 Worker 获取并核对 diff 后、进入审查前，按任务、状态、持有者和执行批次校验并续期一次。已过期的执行不能续期，模型调用阻塞时也不会后台无限续期。恢复扫描仍受 `REPOGUARD_REVIEW_EXECUTION_TIMEOUT_MS` 限制。前两次连续执行超时允许重新入队，第三次超时转为失败并记录 `EXECUTION_RECOVERY_EXHAUSTED`，需排查后人工重试。消息发布重试次数单独计算。

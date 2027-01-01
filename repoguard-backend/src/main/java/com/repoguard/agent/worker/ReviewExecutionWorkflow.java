@@ -94,6 +94,7 @@ class ReviewExecutionWorkflow {
                 return;
             }
             ReviewExecutionAttempt attempt = claimed.attempt();
+            stages.bind(task, attempt);
             executionLog.started(task, message);
 
             PullRequestDiff diff = null;
@@ -120,17 +121,8 @@ class ReviewExecutionWorkflow {
                         "executionBudgetExceededStage=persist"
                     );
                 }
-                ReviewExecutionResultWriter.WriteResult writeResult = terminalCoordinator.complete(
-                    task,
-                    diff,
-                    reviewResult,
-                    startedAt,
-                    claimId,
-                    attempt,
-                    stages,
-                    budgetStage,
-                    terminalDeadline
-                );
+                var writeResult = terminalCoordinator.complete(task, diff, reviewResult, startedAt,
+                    claimId, attempt, stages, budgetStage, terminalDeadline);
                 if (budgetStage == null && !executionDeadline.exhausted()) pending.persisted(reviewResult);
                 executionLog.completed(task, reviewResult, writeResult, startedAt);
             } catch (GithubPullRequestHeadChangedException ex) {
@@ -143,17 +135,8 @@ class ReviewExecutionWorkflow {
                 PullRequestDiff retainedDiff = diff == null ? reviewProcessor.emptyDiff(task) : diff;
                 ReviewResult partial = ReviewResult.fallback("INFO", ex.getMessage(), List.of())
                     .withIncompleteInput(ex.getMessage(), "executionBudgetExceededStage=" + ex.stage());
-                ReviewExecutionResultWriter.WriteResult writeResult = terminalCoordinator.complete(
-                    task,
-                    retainedDiff,
-                    partial,
-                    startedAt,
-                    claimId,
-                    attempt,
-                    stages,
-                    ex.stage(),
-                    terminalDeadline
-                );
+                var writeResult = terminalCoordinator.complete(task, retainedDiff, partial, startedAt,
+                    claimId, attempt, stages, ex.stage(), terminalDeadline);
                 executionLog.completed(task, partial, writeResult, startedAt);
             } catch (ReviewTaskClaimLostException ex) {
                 executionLog.resultClaimLost(task);
