@@ -55,6 +55,62 @@ class AcceptanceTest(unittest.TestCase):
                 self.assertEqual(expected, check['public_check']('/actuator/health/readiness'))
 
 
+class ObserverTest(unittest.TestCase):
+    def setUp(self):
+        import sys
+        from unittest.mock import Mock
+        with patch.dict(sys.modules, {'fcntl': Mock()}):
+            self.obs = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/release-observer.py'))
+
+    @staticmethod
+    def sample(slot):
+        return dict(slot=slot, edge=True, backend=True, mysql=True, rabbitmq=True, cpuPercent=10,
+                    edgeMs=10 if slot < 400 else 15, ramFreeMiB=1024, diskFreeMiB=8192,
+                    **{'backend-worker': True})
+
+    @staticmethod
+    def query(scope, start, end):
+        return [dict(id=f'{start}-{i}', durationMs=500, slot=start, success=True) for i in range(20)]
+
+    def test_three_closed_windows_and_new_cutover(self):
+        state = {}
+        for slot in range(112, 690):
+            sha = 'a'*40 if slot < 400 else None if slot == 400 else 'b'*40
+            state = self.obs['advance'](state, self.sample(slot), sha, '1/team/demo', self.query)
+            if slot == 412:
+                self.assertEqual({}, state['reports'])
+        self.assertEqual({'1', '6', '24'}, set(state['reports']))
+        for report in state['reports'].values():
+            self.assertEqual('REVIEW_ROLLBACK', report['decision'])
+            self.assertEqual(['edgeP95Ms'], report['warnings'])
+            self.assertEqual(400, report['cutoverSlot'])
+        self.assertEqual({}, self.obs['advance'](state, self.sample(690), 'c'*40, '1/team/demo', self.query)['reports'])
+
+    def test_missing_sample_and_mixed_identity(self):
+        state = {}
+        for slot in range(388, 414):
+            if slot != 394:
+                state = self.obs['advance'](state, self.sample(slot), ('a' if slot < 400 else 'b')*40,
+                                            '1/team/demo', self.query)
+        self.assertEqual('INSUFFICIENT_EVIDENCE', state['reports']['1']['decision'])
+        line = 'true|2020-01-01T00:00:00Z|' + 'b'*40 + '\n'
+        with patch('subprocess.check_output', return_value=line*2 + line.replace('b', 'c')):
+            self.assertIsNone(self.obs['revision'](1700000000))
+        with patch('subprocess.check_output', return_value=line*3):
+            self.assertEqual('b'*40, self.obs['revision'](1700000000))
+            self.assertIsNone(self.obs['revision'](1))
+
+    def test_query_is_scoped_and_read_only(self):
+        with patch('subprocess.check_output', return_value='1\t200\t1\t150\n') as run:
+            with self.assertRaises(ValueError):
+                self.obs['reviews']("1/name'/repo", 200, 202)
+            run.assert_not_called()
+            self.assertEqual(150, self.obs['reviews']('1/team/demo', 200, 202)[0]['durationMs'])
+            sql = run.call_args.kwargs['input']
+            for clause in ('READ ONLY', "tenant_id=1", "organization='team'", "repository='demo'", 'LIMIT 10001'):
+                self.assertIn(clause, sql)
+
+
 class ComparisonTest(unittest.TestCase):
     def setUp(self):
         script = Path(__file__).resolve().parents[2] / 'scripts' / 'compare-release-observations.py'
