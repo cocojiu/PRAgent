@@ -156,7 +156,7 @@ def main():
         keys = (*host['CHECKS'], 'slot', 'cpuPercent', 'edgeMs', 'diskFreeMiB', 'ramFreeMiB')
         result = advance(state, {k: sample[k] for k in keys}, revision(observation['sampled']), args.scope)
         host['publish'](path, result)
-        print(json.dumps(dict(cutover=result['cutover'], reports=result['reports'],
+        print(json.dumps(dict(observedSlot=sample['slot'], cutover=result['cutover'], reports=result['reports'],
                               history=result['history'], current=result['rows'][-1]['revision'])))
         return int(any(row['decision'] != 'NO_REGRESSION' for row in result['reports'].values()))
 
