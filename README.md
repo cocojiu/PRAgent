@@ -591,6 +591,8 @@ LLM 评测与模型发布中心：
 
 100 客户端场景独立运行三轮。limit-median.txt 记录各指标中位数，每分钟少于 40000 次、P95 超过 200 ms 或 P99 超过 350 ms 时输出 review=true，供人工复核。另用两个相邻逻辑分钟各执行 5000 次热点和 5000 次不同键请求。计数偏差、数据库失败与死锁仍直接阻止通过。
 
+共享限流可按 repoguard.security.shared_rate_limit.phase.duration 的 queue、transaction_start、upsert、read 查看 P95/P99。transaction_start 是进入事务回调前的总耗时，可能包含连接获取。连接池整体等待另看 hikaricp.connections.acquire，不要与事务耗时相加。队列超时和淘汰分别计入 repoguard.security.shared_rate_limit.queue.timeouts 与 repoguard.security.shared_rate_limit.queue.evictions。
+
 MySQL 集成演练对单实例和双实例分别以 5、10 RPS 各测三轮，沿用每轮 P95、P99 均低于一秒的断言。每轮仅 5 或 10 个样本，尾延迟易受单次抖动影响。CI 的 optimization-mysql 制品包含 rate-limit.csv，记录各轮最慢请求、超过 100 ms 的请求数、窗口写入及计数读取总耗时、连接池获取累计耗时和 MySQL 全局行锁等待增量。计时单位见列名，NA 表示指标缺失或计数器重置。连接池和行锁计数可能包含同一时段的其他操作，不直接推断某次请求的原因。
 
 共享限流默认使用 `local`。选择 `REPOGUARD_RATE_LIMIT_STORE=database` 时，认证请求仅在同一事务中递增和读取当前窗口计数；数据库或提交失败仍拒绝请求。过期窗口由 `worker`/`combined` 的全局租约任务清理，API 角色不执行清理。

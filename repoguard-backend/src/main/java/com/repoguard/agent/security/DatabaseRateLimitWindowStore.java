@@ -50,7 +50,9 @@ public class DatabaseRateLimitWindowStore {
     private final TransactionOperations transactionOperations;
     private final SecretKeySpec keySecret;
     private final AtomicLong lastFailureLogMinute = new AtomicLong(Long.MIN_VALUE);
-    private final Cache<Bucket, ReentrantLock> queues = Caffeine.newBuilder().maximumSize(4096).build();
+    private final Cache<Bucket, ReentrantLock> queues;
+    private final Timer queueTimer;
+    private final Timer transactionStartTimer;
 
     private record Bucket(ByteBuffer digest, long minute) {}
 
@@ -61,12 +63,8 @@ public class DatabaseRateLimitWindowStore {
         MeterRegistry meterRegistry,
         PlatformTransactionManager transactionManager
     ) {
-        this(
-            jdbcTemplate,
-            authProperties,
-            meterRegistry,
-            new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager must not be null"))
-        );
+        this(jdbcTemplate, authProperties, meterRegistry,
+            new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager must not be null")));
     }
 
     DatabaseRateLimitWindowStore(
@@ -88,12 +86,13 @@ public class DatabaseRateLimitWindowStore {
         this.upsertTimer = meterRegistry.timer(PHASE_DURATION, "phase", "upsert");
         this.readTimer = meterRegistry.timer(PHASE_DURATION, "phase", "read");
         this.transactionOperations = Objects.requireNonNull(transactionOperations, "transactionOperations");
-        this.keySecret = new SecretKeySpec(
-            Objects.requireNonNull(authProperties, "authProperties must not be null")
-                .getTokenSecret()
-                .getBytes(StandardCharsets.UTF_8),
-            HMAC_ALGORITHM
-        );
+        this.queueTimer = meterRegistry.timer(PHASE_DURATION, "phase", "queue");
+        this.transactionStartTimer = meterRegistry.timer(PHASE_DURATION, "phase", "transaction_start");
+        var evictions = meterRegistry.counter("repoguard.security.shared_rate_limit.queue.evictions");
+        this.queues = Caffeine.newBuilder().maximumSize(4096)
+            .evictionListener((key, value, cause) -> evictions.increment()).build();
+        String secret = Objects.requireNonNull(authProperties, "authProperties must not be null").getTokenSecret();
+        this.keySecret = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), HMAC_ALGORITHM);
     }
 
     public boolean tryAcquire(String scope, String key, long windowEpochMinute, int limit) {
@@ -139,7 +138,13 @@ public class DatabaseRateLimitWindowStore {
         boolean acquired = false;
         try {
             // On eviction or timeout, MySQL still enforces the global limit.
-            acquired = queue.tryLock(1, TimeUnit.SECONDS);
+            Timer.Sample wait = Timer.start(meterRegistry);
+            try {
+                acquired = queue.tryLock(1, TimeUnit.SECONDS);
+            } finally {
+                wait.stop(queueTimer);
+            }
+            if (!acquired) meterRegistry.counter("repoguard.security.shared_rate_limit.queue.timeouts").increment();
             return incrementInTransaction(scope, bucketKey, minute);
         } finally {
             if (acquired) {
@@ -149,7 +154,11 @@ public class DatabaseRateLimitWindowStore {
     }
 
     private Long incrementInTransaction(String scope, byte[] bucketKey, long minute) {
-        return transactionOperations.execute(status -> observeAcquire(scope, bucketKey, minute));
+        Timer.Sample start = Timer.start(meterRegistry);
+        return transactionOperations.execute(status -> {
+            start.stop(transactionStartTimer);
+            return observeAcquire(scope, bucketKey, minute);
+        });
     }
 
     private Long incrementAndRead(String scope, byte[] bucketKey, long windowEpochMinute) {
@@ -220,11 +229,8 @@ public class DatabaseRateLimitWindowStore {
 
     private String metricScope(String scope) {
         return switch (scope) {
-            case "auth-ip",
-                 "auth-account-ip",
-                 "admin-api-key-ip",
-                 "github-webhook-ip",
-                 "github-webhook-repository" -> scope;
+            case "auth-ip", "auth-account-ip", "admin-api-key-ip",
+                 "github-webhook-ip", "github-webhook-repository" -> scope;
             default -> "other";
         };
     }

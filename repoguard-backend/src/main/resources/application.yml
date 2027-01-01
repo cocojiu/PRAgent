@@ -56,10 +56,14 @@ management:
   metrics:
     distribution:
       percentiles:
+        repoguard.security.shared_rate_limit.phase.duration: 0.95,0.99
+        hikaricp.connections.acquire: 0.95,0.99
         repoguard.api.request.duration: 0.95,0.99
         repoguard.security.shared_rate_limit.acquire.duration: 0.95,0.99
         repoguard.security.shared_rate_limit.database.operation.duration: 0.95,0.99
       percentiles-histogram:
+        repoguard.security.shared_rate_limit.phase.duration: true
+        hikaricp.connections.acquire: true
         repoguard.api.request.duration: true
         repoguard.security.shared_rate_limit.acquire.duration: true
         repoguard.security.shared_rate_limit.database.operation.duration: true
