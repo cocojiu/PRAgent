@@ -14,6 +14,11 @@
       <p role="status">{{ retained ? '上次查询结果：' : '' }}{{ statusLabel }}</p>
       <el-alert v-if="!retained && warning" :title="warning" type="warning" :closable="false" />
       <RecoveryHealth v-if="!retained" :status="status" />
+      <ol v-if="status.startedAt" aria-label="最近一次备份与恢复时间线">
+        <li>备份开始 · {{ formatDateTime(status.startedAt) }}</li>
+        <li>执行结束 · {{ status.finishedAt ? formatDateTime(status.finishedAt) : "尚未记录" }}</li>
+        <li>查询于 {{ formatDateTime(status.checkedAt) }} · {{ status.restoreVerified ? "记录显示恢复通过" : "恢复未确认" }}</li>
+      </ol>
       <el-descriptions :column="1" border>
         <el-descriptions-item label="查询时间">{{ formatDateTime(status.checkedAt) }}</el-descriptions-item>
         <el-descriptions-item label="开始时间">{{ status.startedAt ? formatDateTime(status.startedAt) : '—' }}</el-descriptions-item>

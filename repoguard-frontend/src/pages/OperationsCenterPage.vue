@@ -51,6 +51,12 @@
           <summary>{{ row.hours }} 小时 · {{ row.status }}
             <code v-if="row.before">{{ row.before }} → {{ row.after }}</code>
           </summary>
+          <DeferredEChartPanel
+            v-if="row.changes.length"
+            accessible-label="发布前后延迟对比"
+            :option="latencyChart(row.changes)"
+            summary="网关与审查 P95，单位毫秒。蓝色为发布前，绿色为发布后。"
+          />
           <table v-if="row.changes.length">
             <thead><tr><th>指标</th><th>发布前</th><th>发布后</th></tr></thead>
             <tbody><tr v-for="metric in row.changes" :key="metric.label">
@@ -61,11 +67,38 @@
         </details>
       </template>
     </section>
+    <section v-show="selected === 5" class="dashboard-card">
+      <h2>审查阶段耗时</h2>
+      <p>选择 review-stage-report.py 导出的 JSON。仅在本机读取，最大 1 MiB，文件来源未经验证。</p>
+      <input type="file" accept=".json" aria-label="选择阶段耗时报告" @change="load($event, 2)">
+      <p v-if="errors[2]" role="alert">阶段数据不一致，请检查统计时段、调用数与分位数。</p>
+      <template v-if="timing">
+        <p>北京时间 {{ timing.range }} · {{ timing.tasks }} 个任务 · {{ timing.stale ? "历史数据已超过 24 小时" : "最近 24 小时内结束" }}</p>
+        <DeferredEChartPanel
+          v-if="selected === 5"
+          accessible-label="审查各阶段 P95 耗时"
+          :option="bars(timing.rows.map(r => r.label), [['P95 (ms)', timing.rows.map(r => r.p95)]])"
+          summary="按调用统计，单位毫秒。无样本显示为横线，并行阶段耗时不可相加。"
+        />
+        <div class="scroll">
+          <table aria-label="阶段耗时明细">
+            <thead><tr><th>阶段</th><th>调用</th><th>P50</th><th>P95</th><th>P99</th><th>失败率</th><th>重试率</th></tr></thead>
+            <tbody><tr v-for="r in timing.rows" :key="r.label">
+              <th>{{ r.label }}</th><td>{{ r.samples }}</td><td>{{ r.p50 ?? "—" }}</td>
+              <td>{{ r.p95 ?? "—" }}</td><td>{{ r.p99 ?? "—" }}</td>
+              <td>{{ r.failure == null ? "—" : r.failure + "%" }}</td><td>{{ r.retry == null ? "—" : r.retry + "%" }}</td>
+            </tr></tbody>
+          </table>
+        </div>
+      </template>
+    </section>
   </main>
 </template>
 
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import DeferredEChartPanel from "@/components/DeferredEChartPanel.vue";
+import { bars, stageReport } from "@/features/operations/stageReport";
 import { APP_VERSION } from "@/config/appVersion";
 import { canManageTenants } from "@/stores/authState";
 import HostReport from "@/features/message-queue/HostReport.vue";
@@ -80,17 +113,23 @@ const { loadSystemHealth, loadLlmQuality, lastHealthCheckAt, moduleStates, syste
 const refresh = () => Promise.all([loadSystemHealth(), loadLlmQuality()]);
 onMounted(refresh);
 const selected = ref(0);
-const sections = ["资源与异常", "备份与恢复", "模型费用", "巡检历史", "发布对比"];
+const sections = ["资源与异常", "备份与恢复", "模型费用", "巡检历史", "发布对比", "阶段耗时"];
+const timing = ref<ReturnType<typeof stageReport>>();
+function latencyChart(changes: { label: string; before: number; after: number }[]) {
+  const latency = changes.filter(item => item.label.endsWith("(ms)"));
+  return bars(latency.map(row => row.label), [["发布前", latency.map(r => r.before)], ["发布后", latency.map(r => r.after)]]);
+}
 const files = ["主机日报回执 host-daily-audit.json", "发布观察器输出或单窗口对比 JSON"];
-const errors = ref([false, false]);
-const generation = [0, 0];
+const errors = ref([false, false, false]);
+const generation = [0, 0, 0];
 const audit = ref<ReturnType<typeof auditRows>>([]);
 const release = ref<ReturnType<typeof releaseReport>>();
 async function load(event: Event, index: number) {
   const id = ++generation[index];
   const file = (event.target as HTMLInputElement).files?.[0];
   if (index === 0) audit.value = [];
-  else release.value = undefined;
+  else if (index === 1) release.value = undefined;
+  else timing.value = undefined;
   errors.value[index] = false;
   if (!file) return;
   try {
@@ -98,7 +137,8 @@ async function load(event: Event, index: number) {
     const source = await file.text();
     if (generation[index] !== id) return;
     if (index === 0) audit.value = auditRows(source);
-    else release.value = releaseReport(source);
+    else if (index === 1) release.value = releaseReport(source);
+    else timing.value = stageReport(source);
   } catch {
     if (generation[index] === id) errors.value[index] = true;
   }
