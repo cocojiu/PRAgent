@@ -133,5 +133,48 @@ class ComparisonTest(unittest.TestCase):
                 self.compare()
 
 
+class PreflightTest(unittest.TestCase):
+    def setUp(self):
+        self.ops = runpy.run_path(str(Path(__file__).with_name('operations_preflight.py')))
+        services = self.ops['SERVICES']
+        self.host = dict(stale=False, alarms=[], today=dict(date='1970-01-02'),
+                         latest=dict(dict.fromkeys(services, True), slot=288, diskFreeMiB=8192, ramFreeMiB=512),
+                         yesterday=dict(date='1970-01-01', expected=288, sampled=288, missing=0,
+                                        checks={s: dict(ok=288, failed=0, unknown=0) for s in services}))
+        self.evidence = dict(mainSha='a'*40, version='v1', runId=12, schema=112, rehearsedSchema=112,
+                             backup='READY', restoreVerified=True, dockerReady=True,
+                             minimumAvailableBytes=8*1024**3, observedAt=86400)
+        digest = 'sha256:' + 'a'*64
+        self.manifest = dict(formatVersion=1, gitSha='a'*40, version='v1',
+            source=dict(repository='cocojiu/PRAgent', workflow='.github/workflows/release-images.yml',
+                        ref='refs/heads/main', event='push', runId=12, runAttempt=1),
+            schema=dict(requiredVersion=112, minimumRollbackVersion=100),
+            checks=dict(backendScan='passed', frontendScan='passed', backendSbom='attested', frontendSbom='attested'),
+            images={s: dict(source=dict(repository='ghcr.io/cocojiu/pragent-'+s, digest=digest),
+                            imageId=digest, platform='linux/amd64') for s in ('backend', 'frontend')})
+
+    def test_all_blockers_and_recovered_unknown(self):
+        def assess():
+            return self.ops['assess'](self.host, self.evidence, self.manifest, 86400)
+        self.assertEqual([], assess())
+        self.host['yesterday']['checks']['backend-worker'].update(ok=287, unknown=1)
+        self.assertEqual(['history_backend-worker'], assess())
+        self.evidence.update(schema=111, backup='OLD', dockerReady=False, mainSha='b'*40,
+                             minimumAvailableBytes=1, observedAt=0)
+        self.host['latest'].update(slot=280, ramFreeMiB=1, edge=False)
+        self.assertCountEqual(assess(), ['history_backend-worker', 'schema_requires_review', 'backup', 'docker',
+                                        'release_identity', 'minimumAvailableBytes', 'stale_evidence',
+                                        'stale_host', 'ramFreeMiB', 'unhealthy_service'])
+
+    def test_wrong_attestation_attempt(self):
+        import json
+        for attempt in (1, 2):
+            url = f'https://github.com/cocojiu/PRAgent/actions/runs/12/attempts/{attempt}'
+            value = dict(runDetails=dict(metadata=dict(invocationId=url)))
+            proof = [dict(verificationResult=dict(statement=dict(predicate=value)))]
+            with patch('subprocess.check_output', return_value=json.dumps(proof)):
+                self.assertEqual(attempt == 1, self.ops['signature'](Path('manifest.json'), self.manifest))
+
+
 if __name__ == '__main__':
     unittest.main()
