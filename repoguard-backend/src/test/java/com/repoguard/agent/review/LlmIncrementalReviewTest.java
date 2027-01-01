@@ -179,6 +179,37 @@ class LlmIncrementalReviewTest {
         }
     }
 
+    @Test
+    void bypassesSensitivePathsAndReusesOnlyEquivalentJavaLineEndings() {
+        try (var _ = TenantContext.withTenant(7L)) {
+            for (String path : List.of("Auth.java", "db/migration/V1.sql", "config.json", ".github/checks/a.java",
+                    "sample.txt", "Plain.java")) {
+                var first = diff(FIRST, List.of(file(path, FIRST, "read(value);\r\nreturn;")));
+                var next = diff(NEXT, List.of(file(path, NEXT, "read(value);\nreturn;")));
+                var settings = LlmUsageBudgetMathTest.settings();
+                assertThat(reused(context(first, settings, LlmReviewContext.legacy()))).isFalse();
+                assertThat(reused(context(next, settings, LlmReviewContext.legacy()))).as(path)
+                    .isEqualTo(path.equals("Plain.java"));
+                if (!path.equals("Plain.java")) {
+                    var repeat = diff(FIRST, List.of(file(path, FIRST, "read(value);\nreturn;")));
+                    assertThat(reused(context(repeat, settings, LlmReviewContext.legacy()))).as(path)
+                        .isEqualTo(path.equals("sample.txt"));
+                }
+            }
+        }
+    }
+
+    @Test
+    void keepsFullSensitiveContextAndPreservesChangedLinesForOrdinaryFiles() {
+        var slicer = new LlmSourceContextSlicer(new com.repoguard.agent.config.LlmReviewContextProperties());
+        String source = "int ordinaryValue = 1;\n".repeat(180);
+        var changed = file("Plain.java", FIRST, source);
+        var ordinary = slicer.slice(changed, 4);
+        assertThat(ordinary.startLine()).isOne();
+        assertThat(ordinary.endLine()).isEqualTo(41);
+        assertThat(slicer.slice(changed, 1).endLine()).isEqualTo(180);
+    }
+
     private static ReviewResult completed() {
         return ReviewResult.completed("INFO", List.of(), null, null, null, "parsed", "complete");
     }
