@@ -268,6 +268,82 @@ class PreflightTest(unittest.TestCase):
                                         'release_identity', 'minimumAvailableBytes', 'stale_evidence',
                                         'stale_host', 'ramFreeMiB', 'unhealthy_service'])
 
+    def test_post_release_acceptance_states(self):
+        ops = runpy.run_path(str(Path(__file__).with_name('operations_acceptance.py')))
+        now = 86400 * 4
+        self.host['today']['date'] = '1970-01-05'
+        self.host['yesterday']['date'] = '1970-01-04'
+        self.host['latest']['slot'] = now // 300
+        self.evidence.update(observedAt=now, services={s: 'healthy ' + 'a'*40 for s in ops['SERVICES']})
+        observer = ObserverTest()
+        observer.setUp()
+        state = {}
+        for slot in range(112, 690):
+            row = observer.sample(slot)
+            row['edgeMs'] = 10
+            state = observer.obs['advance'](state, row, ('b' if slot < 400 else 'a')*40,
+                                            '1/team/demo', observer.query)
+        quality = dict(current='a'*40, observedSlot=now // 300, cutover=400, reports=state['reports'])
+
+        def outcome(verified=True):
+            return ops['evaluate'](self.host, self.evidence, self.manifest, quality, now, verified)['result']
+
+        self.assertEqual('READY', outcome())
+        self.check_cli(ops, now, quality)
+        with patch.dict(self.evidence, simulation=True):
+            self.assertEqual('INSUFFICIENT_EVIDENCE', outcome())
+        with patch.dict(self.evidence, minimumAvailableBytes=8589934591):
+            self.assertEqual('BLOCKED', outcome())
+        with patch.dict(self.host['latest'], ramFreeMiB=511):
+            self.assertEqual('BLOCKED', outcome())
+        self.assertEqual('INSUFFICIENT_EVIDENCE', outcome(None))
+        self.assertEqual('BLOCKED', outcome(False))
+        with patch.dict(self.evidence['services'], {'repoguard-backend-worker': 'healthy ' + 'b'*40}):
+            self.assertEqual('BLOCKED', outcome())
+        with patch.dict(self.evidence, restoreVerified=False):
+            self.assertEqual('BLOCKED', outcome())
+        with patch.dict(self.host['yesterday'], missing=1, sampled=287):
+            self.assertEqual('BLOCKED', outcome())
+        with patch.dict(quality, observedSlot=now // 300 - 3):
+            self.assertEqual('INSUFFICIENT_EVIDENCE', outcome())
+        with patch.dict(quality, current='b'*40):
+            self.assertEqual('BLOCKED', outcome())
+        with patch.dict(quality['reports'], {'6': dict(hours=6, decision='INSUFFICIENT_EVIDENCE')}):
+            self.assertEqual('INSUFFICIENT_EVIDENCE', outcome())
+        with patch.dict(quality['reports']['24']['metrics']['edgeP95Ms'], after=15, delta=5):
+            self.assertEqual('BLOCKED', outcome())
+            with patch.dict(quality['reports']['24'], warnings=['edgeP95Ms'], decision='REVIEW_ROLLBACK'):
+                self.assertEqual('WARNING', outcome())
+                with patch.dict(self.evidence, backup='FAILED'):
+                    self.assertEqual('BLOCKED', outcome())
+
+    def check_cli(self, ops, now, quality):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory, patch('time.time', return_value=now):
+            paths = [Path(directory) / f'{n}.json' for n in range(4)]
+            for path, data in zip(paths, (self.host, self.evidence, self.manifest, quality)):
+                path.write_text(json.dumps(data), encoding='utf-8')
+            argv = ['acceptance', *map(str, paths)]
+
+            def call(code, state, verify=True):
+                output = io.StringIO()
+                with patch('sys.argv', argv + (['--verify'] if verify else [])), redirect_stdout(output):
+                    self.assertEqual(code, ops['main']())
+                self.assertEqual(state, json.loads(output.getvalue())['result'])
+
+            with patch('subprocess.check_output') as remote:
+                call(3, 'INSUFFICIENT_EVIDENCE', False)
+                remote.assert_not_called()
+            with patch.dict(ops['preflight'], signature=lambda *_: True):
+                call(0, 'READY')
+
+            def replace(path, manifest):
+                path.write_text(json.dumps(dict(manifest, version='swapped')), encoding='utf-8')
+                return True
+            with patch.dict(ops['preflight'], signature=replace):
+                call(2, 'BLOCKED')
+
     def test_wrong_attestation_attempt(self):
         import json
         for attempt in (1, 2):

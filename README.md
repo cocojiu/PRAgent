@@ -652,6 +652,10 @@ $env:REPOGUARD_LOG_PATH = "../logs/backend"
 
 发布前执行 `python3 -I -B .github/checks/operations_preflight.py host-status.json evidence.json manifest.json`。默认仅模拟，SIMULATION_ONLY 不代表已验签。加 `--verify` 才调用 gh 验证来源工作流、提交和运行批次，成功返回 READY。任何阻塞返回 2，不连接生产、不改变原部署门槛。预检针对同版本数据库，升级迁移需另行复核。内存预警线取 512 MiB，磁盘沿用 8 GiB。实测证据由操作人从可信运行汇总，工具无法证明手填数据真实性。
 
+发布后使用 `python3 -I -B .github/checks/operations_acceptance.py host-status.json evidence.json manifest.json quality.json` 统一验收。quality.json 取自本版观察器标准输出，需含 observedSlot、当前版本和 1、6、24 小时完整报告。向下方预检证据追加 services 对象，使用同次只读核查的 repoguard-backend、repoguard-backend-worker、repoguard-frontend 三个容器名为键，值为 `healthy <完整提交>`。每次使用新鲜证据，不能用目标版本替代实测版本。
+
+默认离线且不认定签名有效。显式加 `--verify` 才通过 GitHub CLI 验证清单，仍需自行保证主机和运行记录来源可信。退出码 0 READY 表示全部通过，1 WARNING 表示指标退化待人工复核，2 BLOCKED 表示存在硬性阻断，3 INSUFFICIENT_EVIDENCE 表示缺证、未验签或观察期未满。发生多个问题时阻断优先，其次是证据不足。仅输出报告，不会审批、部署或回退。
+
 证据 JSON 示例（替换 Unix 秒、备份恢复状态、Docker 状态、各挂载点最小剩余字节、当前与演练数据库版本、发布编号及版本信息）：
 
 ```json
