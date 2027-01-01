@@ -45,26 +45,63 @@ const metrics = {
   ...Object.fromEntries(services.map(name => [name + "FailurePercent", name + " 失败率 (%)"]))
 };
 
-export function releaseReport(text: string) {
+function degraded(id: string, before: number, delta: number) {
+  if (id.endsWith("FailurePercent")) return delta > 0;
+  if (id === "peakCpuPercent") return delta >= 10;
+  if (id === "minRamFreeMiB") return delta < 0 && -delta * 5 >= before;
+  return delta > 0 && delta * 5 >= before;
+}
+
+export function releaseReport(text: string, now = Date.now()) {
+  let identity: string | undefined;
+  let end = 0;
+  let simulation = false;
   const data = object(JSON.parse(text));
   const entries = data.reports === undefined ? [[String(data.hours), data] as const] : Object.entries(object(data.reports));
   const rows = entries.map(([key, value]) => {
     const item = object(value);
     const hours = count(item.hours);
     if (![1, 6, 24].includes(hours) || key !== String(hours)) throw new Error("时段错误");
+    simulation ||= item.simulation === true;
     if (item.decision === "INSUFFICIENT_EVIDENCE") return { hours, status: "证据不足", changes: [] };
+    const cut = count(item.cutoverSlot);
+    const starts = item.startSlots;
+    const samples = item.samples;
+    if (!Array.isArray(samples) || samples.length !== 2 || samples.some(n => count(n) < 20 || n > 10000)
+      || !Array.isArray(starts) || starts.length !== 2 || count(starts[0]) + hours * 12 > cut
+      || count(starts[1]) <= cut || (data.cutover !== undefined && data.cutover !== cut))
+      throw new Error("时间或样本不一致");
+    const finish = starts[1] + hours * 12;
+    if (finish > Math.floor(now / 300000)) throw new Error("窗口尚未结束");
+    end = Math.max(end, finish);
+    const pair = JSON.stringify([item.before, item.after, cut, starts[0] + hours * 12, starts[1]]);
+    if ((identity && identity !== pair) || (data.current != null && data.current !== item.after))
+      throw new Error("跨窗口版本不一致");
+    identity = pair;
     const before = sha(item.before);
     const after = sha(item.after);
     const warnings = item.warnings;
-    if (before === after || !Array.isArray(warnings) || warnings.some(w => !Object.hasOwn(metrics, w)))
+    if (item.before === item.after || !Array.isArray(warnings) || new Set(warnings).size !== warnings.length
+      || warnings.some(w => typeof w !== "string" || !Object.hasOwn(metrics, w))
+      || Object.keys(object(item.metrics)).length !== Object.keys(metrics).length
+      || (item.decision !== undefined && item.decision !== (warnings.length ? "REVIEW_ROLLBACK" : "NO_REGRESSION")))
       throw new Error("版本或指标错误");
     const changes = Object.entries(metrics).map(([id, label]) => {
       const metric = object(object(item.metrics)[id]);
       if (![metric.before, metric.after].every(n => typeof n === "number" && Number.isFinite(n) && n >= 0))
         throw new Error("指标无效");
-      return { label, before: Number(metric.before), after: Number(metric.after), warning: warnings.includes(id) };
+      const left = Number(metric.before);
+      const right = Number(metric.after);
+      const max = id.endsWith("Percent") ? 100 : id === "reviewP95Ms" ? 86400000 : 1e12;
+      if (Math.max(left, right) > max || typeof metric.delta !== "number" || !Number.isFinite(metric.delta)
+        || Math.abs(right - left - metric.delta) > 0.00101) throw new Error("变化量不一致");
+      const warning = degraded(id, left, metric.delta);
+      if (warning !== warnings.includes(id)) throw new Error("告警与指标不一致");
+      return { label, before: left, after: right, warning };
     });
     return { hours, before, after, changes, status: warnings.length ? "需人工复核" : "报告未提示退化" };
   });
-  return { current: data.current == null ? "未记录" : sha(data.current), rows };
+  const trust = simulation || data.simulation === true ? "模拟数据" : "内容已校验，来源未验证";
+  const freshness = !end ? "缺少有效窗口" : now - end * 300000 > 86400000 ? "历史窗口已过期" : "窗口结束未超过 24 小时";
+  return { current: data.current == null ? "未记录" : sha(data.current), rows, trust, freshness };
 }
