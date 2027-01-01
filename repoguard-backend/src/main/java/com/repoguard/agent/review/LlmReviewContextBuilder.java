@@ -98,7 +98,7 @@ class LlmReviewContextBuilder {
             slices.addAll(semanticContext.slices());
         }
         var retained = new ArrayList<LlmContextSlice>();
-        for (var slice : slices) {
+        for (var slice : new java.util.LinkedHashSet<>(slices)) {
             int next = slice.numberedContent().length();
             if (next > contextBudget - retainedChars) {
                 truncated = true;
@@ -107,15 +107,8 @@ class LlmReviewContextBuilder {
             retainedChars += next;
             retained.add(slice);
         }
-        return new LlmReviewContext(
-            retained,
-            rulePolicyContext(),
-            limitations,
-            truncated,
-            contextBudget,
-            properties.getMaxRelatedFiles(),
-            semanticContext == null ? "" : semanticContext.summary()
-        );
+        return new LlmReviewContext(retained, rulePolicyContext(), limitations, truncated, contextBudget,
+            properties.getMaxRelatedFiles(), semanticContext == null ? "" : semanticContext.summary());
     }
 
     private RepositorySemanticContext semanticContext(PullRequestDiff diff) {
