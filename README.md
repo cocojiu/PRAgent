@@ -323,6 +323,18 @@ Loki 规则分别检查消费者连续两分钟为零、最老任务超过五分
 
 在管理台概览打开综合监控大屏，查看服务状态、审查任务数、任务耗时、已记费用、增量命中率与质量趋势。大屏沿用概览所选时间窗口和当前账号的数据范围。数据不完整时隐藏每 PR 均费，刷新失败时标注上次成功时间。可手动刷新，或勾选每分钟刷新。标签页隐藏、上次请求未结束时跳过轮询，按 Esc 或退出大屏停止自动刷新。
 
+### 审查阶段耗时
+
+在本地通过 `python3 -I -B scripts/review-stage-report.py events.json` 汇总单个租户和仓库的脱敏事件。示例输入如下。
+
+```json
+{"scope":"scope1","startMs":1700000000000,"endMs":1700003600000,"events":[
+  {"scope":"scope1","task":"t1","event":"e1","stage":"model","finishedMs":1700000010000,"durationMs":900,"result":"ok","retry":false}
+]}
+```
+
+使用同一范围的匿名标识，task 内每次调用使用独立 event，重复投递沿用原编号。按完成时间左闭右开选取，最多 31 天、50000 条、16 MiB。stage 依次为 webhook、create、queue、diff_fetch、rules、model、db_write、comment、notification。可从已有执行记录映射 diffFetchMs、persistMs 和 queuedAt 到 startedAt 的差值。规则、模型、外部投递等须使用独立调用记录，不能把 reviewMs 拆成虚构样本。result 为 ok 或 failed，retry 标明本次是否重试。输出按调用次数统计最近秩分位数、失败率和重试率，缺少数据时为 null。并行调用耗时不可直接相加。该工具不会自动采集或上传事件。
+
 ### 审查预算与并发
 
 Worker 获取并核对 diff 后、进入审查前，按任务、状态、持有者和执行批次校验并续期一次。已过期的执行不能续期，模型调用阻塞时也不会后台无限续期。恢复扫描仍受 `REPOGUARD_REVIEW_EXECUTION_TIMEOUT_MS` 限制。前两次连续执行超时允许重新入队，第三次超时转为失败并记录 `EXECUTION_RECOVERY_EXHAUSTED`，需排查后人工重试。消息发布重试次数单独计算。
