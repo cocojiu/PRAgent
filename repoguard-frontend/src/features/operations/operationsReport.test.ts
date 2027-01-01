@@ -24,11 +24,26 @@ it("distinguishes missed audits, gaps, and degraded service from complete eviden
 
 it("allows only known metrics, versions and periods in release comparisons", () => {
   const metrics = Object.fromEntries(["edgeP95Ms", "peakCpuPercent", "minRamFreeMiB", "reviewP95Ms",
-    "reviewFailurePercent", ...services.map(s => s + "FailurePercent")].map(k => [k, { before: 1, after: 2 }]));
-  const report = { hours: 1, before: "a".repeat(40), after: "b".repeat(40), metrics, warnings: ["edgeP95Ms"] };
+    "reviewFailurePercent", ...services.map(s => s + "FailurePercent")].map(k => [k, { before: 1, after: 1, delta: 0 }]));
+  metrics.edgeP95Ms = { before: 1, after: 2, delta: 1 };
+  const report = { hours: 1, before: "a".repeat(40), after: "b".repeat(40), metrics, warnings: ["edgeP95Ms"],
+    samples: [20, 20], startSlots: [100, 113], cutoverSlot: 112 };
   const parse = (change = {}) => releaseReport(JSON.stringify({ ...report, ...change }));
   expect(parse().rows[0].changes[0].warning).toBe(true);
-  expect(parse({ warnings: [] }).rows[0].status).toContain("未提示");
+  expect(() => parse({ warnings: [] })).toThrow();
+  const stable = { ...metrics, edgeP95Ms: { before: 1, after: 1, delta: 0 } };
+  expect(parse({ metrics: stable, warnings: [] }).rows[0].status).toContain("未提示");
+  expect(parse({ simulation: true }).trust).toContain("模拟");
+  expect(parse().trust).toContain("来源未验证");
+  expect(parse().freshness).toContain("过期");
+  for (const change of [{ decision: "NO_REGRESSION" }, { samples: [19, 30] }, { startSlots: [101, 113] },
+    { current: "b".repeat(39) + "a" }, { metrics: stable }, { warnings: ["edgeP95Ms", "edgeP95Ms"] },
+    { metrics: { ...metrics, edgeP95Ms: { before: 1, after: 2, delta: 9 } } }]) {
+    expect(() => parse(change)).toThrow();
+  }
+  const later = { ...report, hours: 6, startSlots: [40, 113] };
+  for (const change of [{ before: "a".repeat(39) + "b" }, { cutoverSlot: 111 }])
+    expect(() => parse({ reports: { 1: report, 6: { ...later, ...change } } })).toThrow();
   for (const change of [{ before: "private" }, { hours: 3 }, { warnings: ["private"] }, { metrics: {} }]) {
     expect(() => parse(change)).toThrow();
   }

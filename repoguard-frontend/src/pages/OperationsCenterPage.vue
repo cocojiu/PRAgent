@@ -45,7 +45,7 @@
         </table>
       </div>
       <template v-if="index === 1 && release">
-        <p>导出时运行提交 <code>{{ release.current }}</code></p>
+        <p>导出时运行提交 <code>{{ release.current }}</code> · {{ release.trust }} · {{ release.freshness }}</p>
         <p v-if="!release.rows.length">尚无已结束的对比窗口</p>
         <details v-for="row in release.rows" :key="row.hours">
           <summary>{{ row.hours }} 小时 · {{ row.status }}
