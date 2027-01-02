@@ -254,6 +254,45 @@ class LlmIncrementalReviewTest {
     }
 
     @Test
+    void concurrentHeadsWaitForPersistenceAndChargeOnlyTheLeader() throws Exception {
+        var start = new java.util.concurrent.CountDownLatch(9);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        try (var _ = TenantContext.withTenant(7L);
+             var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var leader = new PullRequestReviewer.PendingReuse();
+            var futures = new java.util.ArrayList<java.util.concurrent.Future<String>>();
+            leader.collect(() -> {
+                var first = context(FIRST);
+                return cache.initial(first, first.diff(), parser, () -> {
+                    calls.incrementAndGet();
+                    for (int i = 0; i < 9; i++) {
+                        futures.add(executor.submit(() -> {
+                            try (var _ = TenantContext.withTenant(7L)) {
+                                return new PullRequestReviewer.PendingReuse().collect(() -> {
+                                    var next = context(NEXT);
+                                    start.countDown();
+                                    return cache.initial(next, next.diff(), parser, () -> {
+                                        calls.incrementAndGet();
+                                        return new LlmCallResult(CLEAN, 100, 20, 120);
+                                    }).callResult().usageSource();
+                                });
+                            }
+                        }));
+                    }
+                    return new LlmCallResult(CLEAN, 100, 20, 120);
+                });
+            });
+            assertThat(start.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(futures).noneMatch(java.util.concurrent.Future::isDone);
+            leader.persisted(completed());
+            for (var result : futures) {
+                assertThat(result.get(5, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo("INCREMENTAL_REUSE");
+            }
+            assertThat(calls.get()).isOne();
+        }
+    }
+
+    @Test
     void failedOrIncompleteAttemptCannotPublishCandidates() {
         try (var _ = TenantContext.withTenant(7L)) {
             var first = context(FIRST);
