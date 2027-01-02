@@ -38,10 +38,8 @@ class LlmChunkReviewAggregator {
         LlmReviewQualityScorer qualityScorer, LlmReviewCostEstimator costEstimator, RepoGuardMetrics metrics,
         Executor chunkExecutor, int maxTotalChunks, int maxInFlightChunks
     ) {
-        this(
-            promptBuilder, reviewMerger, qualityScorer, costEstimator, metrics, chunkExecutor, maxTotalChunks,
-            maxInFlightChunks, LlmHighRiskVerificationService.defaults(), new ReviewPipelineBudgetProperties()
-        );
+        this(promptBuilder, reviewMerger, qualityScorer, costEstimator, metrics, chunkExecutor, maxTotalChunks,
+            maxInFlightChunks, LlmHighRiskVerificationService.defaults(), new ReviewPipelineBudgetProperties());
     }
 
     LlmChunkReviewAggregator(LlmReviewPromptBuilder promptBuilder, LlmRuleReviewMerger reviewMerger,
@@ -51,16 +49,11 @@ class LlmChunkReviewAggregator {
     ) {
         this.reuse = policy.isIncrementalEnabled()
             ? new LlmIncrementalReview(promptBuilder, Ticker.systemTicker(), policy) : null;
-        LlmReviewPromptBuilder requiredPromptBuilder = Objects.requireNonNull(promptBuilder, "promptBuilder");
-        LlmRuleReviewMerger requiredReviewMerger = Objects.requireNonNull(reviewMerger, "reviewMerger");
         this.qualityScorer = Objects.requireNonNull(qualityScorer, "qualityScorer");
         this.verificationService = Objects.requireNonNull(verificationService, "verificationService");
-        LlmReviewCostEstimator requiredCostEstimator = Objects.requireNonNull(costEstimator, "costEstimator");
-        RepoGuardMetrics requiredMetrics = Objects.requireNonNull(metrics, "metrics");
         this.chunkReviewScheduler = new LlmChunkReviewScheduler(chunkExecutor, maxTotalChunks, maxInFlightChunks);
-        this.fallbackHandler = new LlmChunkReviewFallbackHandler(requiredMetrics);
-        this.resultAggregator = new LlmChunkReviewResultAggregator(
-            requiredPromptBuilder, requiredReviewMerger, requiredCostEstimator);
+        this.fallbackHandler = new LlmChunkReviewFallbackHandler(metrics);
+        this.resultAggregator = new LlmChunkReviewResultAggregator(promptBuilder, reviewMerger, costEstimator);
     }
 
     LlmHighRiskVerificationOutcome scoreAndVerify(ReviewPipelineContext context, PullRequestDiff slice,
@@ -72,22 +65,13 @@ class LlmChunkReviewAggregator {
         return verified;
     }
 
-    ReviewResult aggregate(
-        ReviewPipelineContext context,
-        PullRequestDiff fullDiff,
-        List<PullRequestDiffChunk> chunks,
-        LlmReviewResultParser reviewResultParser,
-        ReviewBudget budget
-    ) {
+    ReviewResult aggregate(ReviewPipelineContext context, PullRequestDiff fullDiff, List<PullRequestDiffChunk> chunks,
+                           LlmReviewResultParser reviewResultParser, ReviewBudget budget) {
         ReviewPolicySettings settings = context.settings();
         String traceId = LogContext.currentTraceId();
         var stats = new ReuseStats();
-        List<ScoredChunk> scored = chunkReviewScheduler.schedule(
-            chunks,
-            budget,
-            chunk -> reviewChunk(context, settings, chunk, reviewResultParser, traceId, budget, stats),
-            this::fallback
-        );
+        List<ScoredChunk> scored = chunkReviewScheduler.schedule(chunks, budget,
+            chunk -> reviewChunk(context, settings, chunk, reviewResultParser, traceId, budget, stats), this::fallback);
         List<LlmChunkReviewOutcome> outcomes = verifyChunks(context, fullDiff, scored, budget);
         return resultAggregator.aggregate(settings, fullDiff, chunks, outcomes, context.promptContext(),
             stats.summary());
@@ -121,13 +105,9 @@ class LlmChunkReviewAggregator {
         return outcomes;
     }
 
-    private ScoredChunk reviewChunk(
-        ReviewPipelineContext context, ReviewPolicySettings settings,
-        PullRequestDiffChunk chunk,
-        LlmReviewResultParser reviewResultParser,
-        String traceId,
-        ReviewBudget budget, ReuseStats stats
-    ) {
+    private ScoredChunk reviewChunk(ReviewPipelineContext context, ReviewPolicySettings settings,
+        PullRequestDiffChunk chunk, LlmReviewResultParser reviewResultParser, String traceId,
+        ReviewBudget budget, ReuseStats stats) {
         try (LogContext.Scope _ = LogContext.withReviewTask(context.task(), traceId)) {
             // A queued chunk may only reach a worker after its deadline.
             if (budget.exhausted()) {
@@ -143,7 +123,7 @@ class LlmChunkReviewAggregator {
                     callResult = request.get();
                     raw = caller.parseReview(reviewResultParser, callResult.content());
                 } else {
-                    var initial = reuse.initial(context, chunk.diff(), reviewResultParser, request, stats);
+                    var initial = reuse.initial(context, chunk.diff(), reviewResultParser, request, stats, budget);
                     callResult = initial.callResult();
                     raw = initial.review();
                 }
@@ -181,17 +161,20 @@ class LlmChunkReviewAggregator {
     /** Candidate and numeric token counts only. Reprice avoided usage without charging it. */
     static final class LlmIncrementalReview {
         private final Cache<String, Entry> entries;
-        private final java.util.concurrent.ConcurrentMap<String, Integer> active = new java.util.concurrent.ConcurrentHashMap<>();
         private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(LlmIncrementalReview.class);
         private final LlmReviewPromptBuilder prompts;
 
         private record Entry(String head, ReviewResult draft, LlmCallResult avoided) {}
 
         private final ReviewPipelineBudgetProperties policy;
+        private final Cache<String, Flight> flights;
+        private record Flight(String head, java.util.concurrent.CountDownLatch done) {}
 
         LlmIncrementalReview(LlmReviewPromptBuilder prompts, Ticker ticker, ReviewPipelineBudgetProperties policy) {
             this.policy = policy;
             this.prompts = prompts;
+            flights = Caffeine.newBuilder().maximumSize(256).expireAfterWrite(Duration.ofSeconds(30))
+                .ticker(ticker).build();
             entries = Caffeine.newBuilder().maximumSize(128).expireAfterWrite(Duration.ofMinutes(10))
                 .ticker(ticker).recordStats()
                 .evictionListener((key, value, cause) -> LOG.info("operation=incremental_eviction cause={}", cause))
@@ -203,64 +186,84 @@ class LlmChunkReviewAggregator {
             return entries.stats().evictionCount();
         }
 
-        private LlmCallResult load(String key, Supplier<LlmCallResult> request) {
-            if (key == null) return request.get();
-            int concurrent = active.merge(key, 1, Integer::sum);
-            try {
-                if (concurrent > 1) LOG.info("operation=incremental_concurrent_load count={}", concurrent);
-                return request.get();
-            } finally {
-                active.computeIfPresent(key, (ignored, count) -> count == 1 ? null : count - 1);
-            }
-        }
-
         LlmChunkReviewOutcome initial(ReviewPipelineContext context, PullRequestDiff slice,
                                      LlmReviewResultParser parser, Supplier<LlmCallResult> request) {
-            return initial(context, slice, parser, request, new ReuseStats());
+            return initial(context, slice, parser, request, new ReuseStats(), null);
         }
 
         private LlmChunkReviewOutcome initial(ReviewPipelineContext context, PullRequestDiff slice,
-            LlmReviewResultParser parser, Supplier<LlmCallResult> request, ReuseStats stats) {
+            LlmReviewResultParser parser, Supplier<LlmCallResult> request, ReuseStats stats, ReviewBudget budget) {
             var checkRelease = context.llmReviewCaller().incrementalReleaseCheck();
             String key = checkRelease == null || context.pending() == null ? null : key(context, slice);
-            Entry existing = key == null ? null : entries.getIfPresent(key);
-            if (existing != null && !existing.head().equals(slice.headSha())) {
-                checkRelease.accept(context.task());
-                stats.hit(existing.avoided(), context.settings());
-                return LlmChunkReviewOutcome.llm(existing.draft(),
-                    new LlmCallResult("", 0, 0, 0, LlmStructuredOutputStatus.NOT_REQUESTED, 0, "INCREMENTAL_REUSE"));
+            var mine = new Flight(slice.headSha(), new java.util.concurrent.CountDownLatch(1));
+            Flight leader = key == null ? null : flights.asMap().putIfAbsent(key, mine);
+            boolean owner = key != null && leader == null;
+            boolean staged = false;
+            try {
+                Entry existing = key == null ? null : entries.getIfPresent(key);
+                if (existing == null && leader != null && !leader.head().equals(slice.headSha())) {
+                    // Wait for publication only. Never share the caller's raw result or its budget.
+                    long wait = Math.min(1_000_000_000L, budget == null ? Long.MAX_VALUE : budget.remainingNanos() / 4);
+                    try {
+                        leader.done().await(wait, java.util.concurrent.TimeUnit.NANOSECONDS);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new java.util.concurrent.CancellationException("Incremental wait interrupted");
+                    }
+                    if ((budget != null && budget.exhausted()) || !policy.allows(TenantContext.currentTenantId(), slice))
+                        throw new java.util.concurrent.CancellationException("Incremental deadline or permission expired");
+                    existing = entries.getIfPresent(key);
+                }
+                if (existing != null && !existing.head().equals(slice.headSha())) {
+                    checkRelease.accept(context.task());
+                    stats.hit(existing.avoided(), context.settings());
+                    return LlmChunkReviewOutcome.llm(existing.draft(),
+                        new LlmCallResult("", 0, 0, 0, LlmStructuredOutputStatus.NOT_REQUESTED, 0, "INCREMENTAL_REUSE"));
+                }
+                synchronized (stats) {
+                    if (key == null) stats.bypass++;
+                    else if (existing == null) stats.misses++;
+                    else stats.sameHead++;
+                }
+                LOG.info("operation=incremental_lookup result={} entries={} capacity=128",
+                    key == null ? "bypass" : existing == null ? "miss" : "same_head", entries.estimatedSize());
+                if (leader != null) LOG.info("operation=incremental_concurrent_load result=independent");
+                LlmCallResult call = request.get();
+                if (key == null || Thread.currentThread().isInterrupted() || call.content() == null
+                    || call.content().length() > 65_536) {
+                    return LlmChunkReviewOutcome.llm(context.llmReviewCaller().parseReview(parser, call.content()), call);
+                }
+                var input = new Input(slice);
+                var review = parser.parse(call.content(), input);
+                if (input.complete && !call.content().contains(slice.headSha().substring(0, 7))
+                    && call.structuredOutputStatus() != LlmStructuredOutputStatus.FAILED
+                    && call.structuredOutputStatus() != LlmStructuredOutputStatus.FALLBACK
+                    && LlmUsageBudgetMath.complete(call)) {
+                    var entry = new Entry(slice.headSha(), review, new LlmCallResult("", call.promptTokens(),
+                        call.completionTokens(), call.totalTokens(), null, call.cachedInputTokens(), "AVOIDED"));
+                    Long tenant = TenantContext.currentTenantId();
+                    context.pending().stage(() -> {
+                        try {
+                            if (policy.allows(tenant, slice)) entries.put(key, entry);
+                            else LOG.info("operation=incremental_publish result=revoked");
+                        } finally {
+                            if (owner) finish(key, mine);
+                        }
+                    });
+                    staged = true;
+                } else {
+                    LOG.info("operation=incremental_publish result={}", !input.complete ? "incomplete"
+                        : !LlmUsageBudgetMath.complete(call) ? "unknown_usage" : "unsafe_output");
+                }
+                return LlmChunkReviewOutcome.llm(review, call);
+            } finally {
+                if (owner && !staged) finish(key, mine);
             }
-            synchronized (stats) {
-                if (key == null) stats.bypass++;
-                else if (existing == null) stats.misses++;
-                else stats.sameHead++;
-            }
-            LOG.info("operation=incremental_lookup result={} entries={} capacity=128",
-                key == null ? "bypass" : existing == null ? "miss" : "same_head", entries.estimatedSize());
-            LlmCallResult call = load(key, request);
-            if (key == null || Thread.currentThread().isInterrupted() || call.content() == null
-                || call.content().length() > 65_536) {
-                return LlmChunkReviewOutcome.llm(context.llmReviewCaller().parseReview(parser, call.content()), call);
-            }
-            var input = new Input(slice);
-            var review = parser.parse(call.content(), input);
-            if (input.complete
-                && !call.content().contains(slice.headSha().substring(0, 7))
-                && call.structuredOutputStatus() != LlmStructuredOutputStatus.FAILED
-                && call.structuredOutputStatus() != LlmStructuredOutputStatus.FALLBACK
-                && LlmUsageBudgetMath.complete(call)) {
-                var entry = new Entry(slice.headSha(), review, new LlmCallResult("", call.promptTokens(),
-                    call.completionTokens(), call.totalTokens(), null, call.cachedInputTokens(), "AVOIDED"));
-                Long tenant = TenantContext.currentTenantId();
-                context.pending().stage(() -> {
-                    if (policy.allows(tenant, slice)) entries.put(key, entry);
-                    else LOG.info("operation=incremental_publish result=revoked");
-                });
-            } else {
-                LOG.info("operation=incremental_publish result={}", !input.complete ? "incomplete"
-                    : !LlmUsageBudgetMath.complete(call) ? "unknown_usage" : "unsafe_output");
-            }
-            return LlmChunkReviewOutcome.llm(review, call);
+        }
+
+        private void finish(String key, Flight flight) {
+            flights.asMap().remove(key, flight);
+            flight.done().countDown();
         }
 
         private static final class Input implements LlmReviewResultParser.InputObserver {
