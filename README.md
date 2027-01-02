@@ -392,9 +392,11 @@ Worker 启动参数示例仅供隔离验证，所有 Worker 应使用相同配�
 
 后端测试 `LlmIncrementalReviewTest` 用固定响应回放两次提交，对照全量审查检查已修复、新增和保留的问题、风险等级、复核次数及 Token 用量。该回放验证处理逻辑，真实模型准确率和费用仍需用同一数据集的评估报告比较。
 
-`IncrementalQualityGateTest` 读取 `repoguard-backend/src/test/resources/review-quality/incremental-replay.json`，按每组的前后两个版本分别执行全量审查和增量审查。至少 100 组、200 个版本，包含至少 52 组仅依赖文件变化的场景，覆盖跨租户、权限、异步幂等、回退和并发。修复和回归方向分别验证，跨文件依赖变化时禁止复用。每组 `truth` 的两位分别表示两个版本是否应有发现。`provider` 独立记录固定响应，`-` 表示无候选，`V` 表示复核通过，`R` 表示复核剔除。PR 检查要求回放无跳过、无误报或漏报、结果与全量一致、复核不减少，且至少节省 50 次初审调用。CI 摘要中的 Token 来自固定样本，不作为模型上线或计费依据。
+`IncrementalQualityGateTest` 读取 `repoguard-backend/src/test/resources/review-quality/incremental-replay.json`，按每组的前后两个版本分别执行全量审查和增量审查。原始样本至少 100 组、200 个版本，包含至少 52 组仅依赖文件变化的场景，覆盖跨租户、权限、异步幂等、回退和并发。修复和回归方向分别验证，跨文件依赖变化时禁止复用。每组 `truth` 的两位分别表示两个版本是否应有发现。`provider` 独立记录固定响应，`-` 表示无候选，`V` 表示复核通过，`R` 表示复核剔除。PR 检查要求回放无跳过、无误报或漏报、结果与全量一致、复核不减少，且至少节省 50 次初审调用。CI 摘要中的 Token 来自固定样本，不作为模型上线或计费依据。
 
-同一测试另用测试依赖 JTokkit 对回放实际构造的系统、用户、复核提示词和固定响应分别离线分词。默认使用 gpt-4 对应编码，可传 `-Dreplay.model=gpt-4` 选择库支持的模型。用 `-Dreplay.inputPerMillion` 与 `-Dreplay.outputPerMillion` 指定同一货币的每百万输入、输出单价，缺任一项时费用为 NA。查看 `target/optimization-acceptance/prompt-pairs.csv` 和 `prompt-summary.csv`。当前样本只有 Java，按真实标签风险分组。耗时含本地分词，字符数按 Unicode 码点计，不含消息封装及工具元数据。无联网推理，估算费用不能用作账单。
+另由 `ReplayScenarios` 的 16 个边界检查模板各生成 25 个参数组合，覆盖修复和回归，共增加 800 个版本。总计 Java 300、TypeScript 与 JavaScript 200、Python 150、SQL 150、Shell 与 Docker 100、YAML 与 Actions 100。新增代码是单行变更片段，辅助文件记录包含端点的上界。严重性和响应由样本预设，参数组合不能视为独立的真实缺陷，回放通过仅证明流程与标签一致。
+
+同一测试另用测试依赖 JTokkit 对回放实际构造的系统、用户、复核提示词和固定响应分别离线分词。默认使用 gpt-4 对应编码，可传 `-Dreplay.model=gpt-4` 选择库支持的模型。用 `-Dreplay.inputPerMillion` 与 `-Dreplay.outputPerMillion` 指定同一货币的每百万输入、输出单价，缺任一项时费用为 NA。查看 `target/optimization-acceptance/prompt-pairs.csv` 和 `prompt-summary.csv`。报告按语言和预设风险分组。耗时含本地分词，字符数按 Unicode 码点计，不含消息封装及工具元数据。无联网推理，估算费用不能用作账单。
 
 回放对每个版本分别执行四种方案：`full` 使用原始提示词全量审查，`incremental` 仅启用复用，`concise` 仅压缩提示词，`combined` 同时应用两者。精简指令只在测试中使用，保留原始输出结构、脱敏上下文、Diff 和高危复核。固定响应只能验证流程和分词量，不能证明修改指令后真实模型仍能发现同样的问题。
 
