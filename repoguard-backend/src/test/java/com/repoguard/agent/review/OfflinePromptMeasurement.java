@@ -28,19 +28,23 @@ final class OfflinePromptMeasurement {
     }
 
     static final class Totals {
-        long chars, input, output, nanos, count, correct;
+        long chars, input, output, nanos, count, correct, calls;
 
         void record(String system, String user, String response) {
+            calls++;
             chars += system.codePointCount(0, system.length()) + user.codePointCount(0, user.length());
             input += ENCODER.countTokensOrdinary(system) + ENCODER.countTokensOrdinary(user);
             output += ENCODER.countTokensOrdinary(response);
         }
 
         String values() {
-            String cost = INPUT == null || OUTPUT == null ? "NA" : INPUT.multiply(BigDecimal.valueOf(input))
-                .add(OUTPUT.multiply(BigDecimal.valueOf(output))).movePointLeft(6).toPlainString();
-            return correct + "," + nanos + "," + chars + "," + input + "," + output + "," + cost;
+            return correct + "," + nanos + "," + chars + "," + input + "," + output + "," + cost(input, output);
         }
+    }
+
+    private static String cost(long input, long output) {
+        return INPUT == null || OUTPUT == null ? "NA" : INPUT.multiply(BigDecimal.valueOf(input))
+            .add(OUTPUT.multiply(BigDecimal.valueOf(output))).movePointLeft(6).toPlainString();
     }
 
     void add(String id, int revision, String mode, String type, String risk, boolean correct, Totals sample) {
@@ -50,6 +54,7 @@ final class OfflinePromptMeasurement {
         for (var key : List.of(mode + ",all,all", mode + "," + type + "," + risk)) {
             Totals sum = groups.computeIfAbsent(key, ignored -> new Totals());
             sum.count++;
+            sum.calls += sample.calls;
             sum.correct += sample.correct;
             sum.chars += sample.chars;
             sum.input += sample.input;
@@ -66,7 +71,20 @@ final class OfflinePromptMeasurement {
         groups.forEach((key, sum) -> summary.add(MODEL + "," + key + "," + sum.count + "," + sum.values()));
         Files.write(dir.resolve("prompt-summary.csv"), summary);
         summary.forEach(row -> System.out.println("PROMPT_MEASURE " + row));
-        if (groups.get("incremental,all,all").input >= groups.get("full,all,all").input)
-            throw new AssertionError("no measured input reduction");
+        var savings = new ArrayList<String>();
+        savings.add("model,mode,samples,calls,savedCalls,savedInputTokens,savedResponseTokens,estimatedSavings");
+        Totals full = groups.get("full,all,all");
+        for (String mode : List.of("full", "incremental", "concise", "combined")) {
+            Totals result = groups.get(mode + ",all,all");
+            long input = full.input - result.input;
+            long output = full.output - result.output;
+            if (result.count != full.count || result.correct != full.correct || output < 0
+                || (!mode.equals("full") && input <= 0)) {
+                throw new AssertionError("invalid comparison for " + mode);
+            }
+            savings.add(MODEL + "," + mode + "," + result.count + "," + result.calls + ","
+                + (full.calls - result.calls) + "," + input + "," + output + "," + cost(input, output));
+        }
+        Files.write(dir.resolve("prompt-savings.csv"), savings);
     }
 }

@@ -48,6 +48,12 @@ record LlmReviewContext(
         return new LlmReviewContext(List.of(), "", List.of(), false, 24_000, 8, "");
     }
 
+    LlmReviewContext distinctEvidence() {
+        var unique = slices.stream().distinct().toList();
+        return unique.size() == slices.size() ? this : new LlmReviewContext(unique, rulePolicyContext,
+            limitations, budgetTruncated, maxTotalChars, maxRelatedFiles, repositoryContextSummary);
+    }
+
     String renderFor(PullRequestDiff diff) { return renderFor(diff, null); }
 
     String renderFor(PullRequestDiff diff, java.util.function.Consumer<LlmContextSlice> dependency) {

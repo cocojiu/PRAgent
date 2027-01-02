@@ -335,7 +335,8 @@ class LlmChunkReviewAggregator {
             var normalized = new PullRequestDiff(slice.owner(), slice.repository(), slice.prNumber(), "HEAD", slice.files());
             // Include related slices even when they fall beyond the rendering budget.
             var dependencies = new java.util.HashSet<String>();
-            String rendered = prompt.renderFor(slice, related -> {
+            // Match outbound deduplication before rendering. Keep all non-identical dependencies.
+            String rendered = prompt.distinctEvidence().renderFor(slice, related -> {
                 dependencies.add(related.filePath());
                 fingerprint.add(related.filePath(), related.role(), related.startLine(), related.endLine(), related.numberedContent());
             });

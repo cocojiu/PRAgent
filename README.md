@@ -396,6 +396,12 @@ Worker 启动参数示例仅供隔离验证，所有 Worker 应使用相同配�
 
 同一测试另用测试依赖 JTokkit 对回放实际构造的系统、用户、复核提示词和固定响应分别离线分词。默认使用 gpt-4 对应编码，可传 `-Dreplay.model=gpt-4` 选择库支持的模型。用 `-Dreplay.inputPerMillion` 与 `-Dreplay.outputPerMillion` 指定同一货币的每百万输入、输出单价，缺任一项时费用为 NA。查看 `target/optimization-acceptance/prompt-pairs.csv` 和 `prompt-summary.csv`。当前样本只有 Java，按真实标签风险分组。耗时含本地分词，字符数按 Unicode 码点计，不含消息封装及工具元数据。无联网推理，估算费用不能用作账单。
 
+回放对每个版本分别执行四种方案：`full` 使用原始提示词全量审查，`incremental` 仅启用复用，`concise` 仅压缩提示词，`combined` 同时应用两者。精简指令只在测试中使用，保留原始输出结构、脱敏上下文、Diff 和高危复核。固定响应只能验证流程和分词量，不能证明修改指令后真实模型仍能发现同样的问题。
+
+在 `repoguard-backend` 执行 `./mvnw -Dtest=IncrementalQualityGateTest test`，Windows 使用 `.\mvnw.cmd`。查看 `target/optimization-acceptance/prompt-savings.csv`。调用次数包含初审与复核，节省量以同批全量审查为基准。组合收益以实测差值计算，压缩与复用存在重叠，不能将两项节省直接相加。未提供完整单价时保留 Token 差值，费用列为 NA。
+
+复用指纹与发给模型的内容一样，按首次出现顺序去除完全相同的上下文片段。路径相同但证据不同的片段仍分别参与判断。
+
 仅当 Worker 成功保存完整审查结果后才写入候选缓存。无效新增行、未知严重性或置信度、部分降级结果不能写入。即使相关文件因展示预算没有进入提示词，已识别的关联上下文和关联变更文件源码仍参与缓存判断。
 
 管理台概览的“审查效率与费用”沿用质量趋势时间窗口。按创建日取最近 2,000 条已结束且有调用记录或已完成模型审查的任务，超出时标明截断。按任务最终模型、仓库各列出任务数前 10 项。耗时为任务总秒数，P50、P95 用最近秩法。PR 按仓库和编号去重。

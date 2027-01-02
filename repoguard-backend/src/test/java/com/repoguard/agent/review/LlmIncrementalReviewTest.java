@@ -10,6 +10,7 @@ import com.repoguard.agent.observability.RepoGuardMetrics;
 import com.repoguard.agent.tenancy.TenantContext;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -196,6 +197,26 @@ class LlmIncrementalReviewTest {
                         .isEqualTo(path.equals("sample.txt"));
                 }
             }
+        }
+    }
+
+    @Test
+    void identicalDuplicateSlicesMatchOutboundDeduplicationButDifferentEvidenceInvalidatesReuse() {
+        try (var _ = TenantContext.withTenant(7L)) {
+            var settings = LlmUsageBudgetMathTest.settings();
+            var first = diff(FIRST, List.of(file("Plain.java", FIRST, "read(value);")));
+            var next = diff(NEXT, List.of(file("Plain.java", NEXT, "read(value);")));
+            var source = new LlmContextSlice("Plain.java", 1, 1, LlmContextSlice.Role.SOURCE,
+                "1 read(value);", Set.of(), 1);
+            var other = new LlmContextSlice("Plain.java", 1, 1, LlmContextSlice.Role.SOURCE,
+                "1 read(other);", Set.of(), 1);
+            var single = new LlmReviewContext(List.of(source), "", List.of(), false, 24000, 8);
+            var duplicate = new LlmReviewContext(List.of(source, source), "", List.of(), false, 24000, 8);
+            var changed = new LlmReviewContext(List.of(source, other), "", List.of(), false, 24000, 8);
+            assertThat(prompts.buildPrompt(null, first, duplicate)).isEqualTo(prompts.buildPrompt(null, first, single));
+            assertThat(reused(context(first, settings, duplicate))).isFalse();
+            assertThat(reused(context(next, settings, single))).isTrue();
+            assertThat(reused(context(next, settings, changed))).isFalse();
         }
     }
 
