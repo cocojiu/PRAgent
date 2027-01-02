@@ -20,7 +20,36 @@ import org.junit.jupiter.api.Test;
 /** Fixed provider responses exercise the review pipeline, never model promotion or billing. */
 class IncrementalQualityGateTest {
     private record Pair(String id, String category, String before, String after,
-                        String helperBefore, String helperAfter, String provider, String truth) {}
+                        String helperBefore, String helperAfter, String provider, String truth, String language, String severity, String path) {
+        Pair {
+            if (language == null) language = "java";
+            if (severity == null) severity = "HIGH";
+            if (path == null) path = "Service.java";
+        }
+
+        boolean requiresVerification() { return !severity.equals("LOW"); }
+    }
+
+    private static Pair[] expand(Pair[] originals) {
+        var rows = new ArrayList<>(List.of(originals));
+        String[] fields = ("pages retries records workers attempts exports imports sessions batches jobs "
+            + "tokens columns users rows bytes events files retriesPerJob connections shards replicas tasks "
+            + "messages requests chunks").split(" ");
+        for (var scenario : ReplayScenarios.ALL) {
+            for (int i = 0; i < fields.length; i++) {
+                String field = fields[i];
+                int limit = (i + 1) * 4;
+                boolean fix = i % 2 == 0;
+                String bad = scenario.unsafe().formatted(field, limit);
+                String good = scenario.safe().formatted(field, limit);
+                String contract = "Maximum " + field + " is " + limit + " inclusive";
+                rows.add(new Pair(scenario.id() + "-" + field, fix ? "FIX" : "REGRESSION",
+                    fix ? bad : good, fix ? good : bad, contract, contract, fix ? "V-" : "-V",
+                    fix ? "10" : "01", scenario.language(), scenario.severity(), scenario.path()));
+            }
+        }
+        return rows.toArray(Pair[]::new);
+    }
     private record Snapshot(ReviewResult review, int calls, int checks, OfflinePromptMeasurement.Totals usage) {}
     private final ObjectMapper mapper = new ObjectMapper();
     private final LlmReviewPromptBuilder prompts = new LlmReviewPromptBuilder();
@@ -54,6 +83,11 @@ class IncrementalQualityGateTest {
             pairs = mapper.readValue(input, Pair[].class);
         }
         assertThat(pairs).hasSizeGreaterThanOrEqualTo(100).extracting(Pair::id).doesNotHaveDuplicates();
+        pairs = expand(pairs);
+        assertThat(pairs).hasSizeGreaterThanOrEqualTo(500).extracting(Pair::id).doesNotHaveDuplicates();
+        assertThat(pairs).extracting(Pair::language).contains("java", "typescript", "javascript", "python",
+            "sql", "shell", "docker", "yaml", "actions");
+        assertThat(pairs).extracting(Pair::severity).contains("LOW", "MEDIUM", "HIGH", "CRITICAL");
         assertThat(pairs).extracting(Pair::category).contains("FIX", "REGRESSION", "ACCESS", "CLEAN", "PERSIST");
         assertThat(pairs).extracting(Pair::before, Pair::after, Pair::helperBefore, Pair::helperAfter)
             .doesNotHaveDuplicates();
@@ -85,16 +119,16 @@ class IncrementalQualityGateTest {
                     assertThat(candidate.review().findings()).as(pair.id()).isEqualTo(baseline.review().findings());
                     assertThat(candidate.review().riskLevel()).as(pair.id()).isEqualTo(baseline.review().riskLevel());
                     assertThat(candidate.checks()).isEqualTo(baseline.checks())
-                        .isEqualTo(pair.provider().charAt(revision) == '-' ? 0 : 1);
+                        .isEqualTo(pair.provider().charAt(revision) == '-' || !pair.requiresVerification() ? 0 : 1);
                     boolean expected = pair.truth().charAt(revision) == '1';
-                    String risk = expected ? "HIGH" : "NONE";
-                    report.add(pair.id(), revision, "full", "java", risk,
+                    String risk = expected ? pair.severity() : "NONE";
+                    report.add(pair.id(), revision, "full", pair.language(), risk,
                         !baseline.review().findings().isEmpty() == expected, baseline.usage());
-                    report.add(pair.id(), revision, "incremental", "java", risk,
+                    report.add(pair.id(), revision, "incremental", pair.language(), risk,
                         !candidate.review().findings().isEmpty() == expected, candidate.usage());
-                    report.add(pair.id(), revision, "concise", "java", risk,
+                    report.add(pair.id(), revision, "concise", pair.language(), risk,
                         !shorter.review().findings().isEmpty() == expected, shorter.usage());
-                    report.add(pair.id(), revision, "combined", "java", risk,
+                    report.add(pair.id(), revision, "combined", pair.language(), risk,
                         !optimized.review().findings().isEmpty() == expected, optimized.usage());
                     int hits = baseline.calls() - candidate.calls();
                     if (revision == 0 || "ACCESS".equals(pair.category())) assertThat(hits).isZero();
@@ -132,12 +166,13 @@ class IncrementalQualityGateTest {
         var findings = result.findings();
         assertThat(findings).as("%s rev %s", pair.id(), revision).hasSize(expected ? 1 : 0);
         assertThat(findings).allSatisfy(row -> {
-            assertThat(row.filePath()).isEqualTo("Service.java");
+            assertThat(row.filePath()).isEqualTo(pair.path());
             assertThat(row.lineNumber()).isEqualTo(1);
-            assertThat(row.verificationStatus()).isEqualTo("VERIFIED");
+            assertThat(row.severity()).isEqualTo(pair.severity());
+            assertThat(row.verificationStatus()).isEqualTo(pair.requiresVerification() ? "VERIFIED" : "NOT_REQUIRED");
         });
         String id = pair.id() + "-" + revision;
-        return new LlmEvaluationObservation(id, pair.category(), expected, expected ? "HIGH" : "NONE",
+        return new LlmEvaluationObservation(id, pair.category(), expected, expected ? pair.severity() : "NONE",
             !findings.isEmpty(), findings.isEmpty() ? "NONE" : findings.getFirst().severity(),
             !findings.isEmpty(), findings.isEmpty() ? "" : id, result.llmParseStatus() == null,
             0, result.llmTotalTokens(), result.llmEstimatedCost());
@@ -172,8 +207,8 @@ class IncrementalQualityGateTest {
         task.setPrNumber(42);
         task.setCommitSha(sha);
         task.setTriggerSource("GITHUB_WEBHOOK");
-        var primary = file("Service.java", sha, revision == 0 ? pair.before() : pair.after());
-        var gate = file("Gate.java", sha, revision == 0 ? pair.helperBefore() : pair.helperAfter());
+        var primary = file(pair.path(), sha, revision == 0 ? pair.before() : pair.after());
+        var gate = file(pair.path().equals("Service.java") ? "Gate.java" : "limits.txt", sha, revision == 0 ? pair.helperBefore() : pair.helperAfter());
         var diff = new PullRequestDiff("example", "fixture", 42, sha, List.of(primary, gate));
         var chunks = new ArrayList<PullRequestDiffChunk>();
         for (var file : diff.files()) {
@@ -184,7 +219,7 @@ class IncrementalQualityGateTest {
             LlmContextSlice.Role.SOURCE, "1 " + file.context().content(),
             "ACCESS".equals(pair.category()) ? Set.of("gate") : Set.of(), 1)).toList();
         var prompt = new LlmReviewContext(slices, "", List.of(), false, 24000, 8);
-        var caller = new RecordedCaller(pair.provider().charAt(revision), builder);
+        var caller = new RecordedCaller(pair, pair.provider().charAt(revision), builder);
         var pending = new PullRequestReviewer.PendingReuse();
         long start = System.nanoTime();
         var result = pending.collect(() -> aggregator.aggregate(new ReviewPipelineContext(task, diff,
@@ -217,7 +252,10 @@ class IncrementalQualityGateTest {
 
         private final LlmReviewPromptBuilder prompts;
 
-        RecordedCaller(char response, LlmReviewPromptBuilder prompts) {
+        private final Pair pair;
+
+        RecordedCaller(Pair pair, char response, LlmReviewPromptBuilder prompts) {
+            this.pair = pair;
             this.response = response;
             this.prompts = prompts;
         }
@@ -228,14 +266,14 @@ class IncrementalQualityGateTest {
         @Override public LlmCallResult callLlm(ReviewPolicySettings settings, ReviewTask task, PullRequestDiff diff) {
             calls++;
             var file = diff.files().getFirst();
-            boolean candidate = response != '-' && file.filename().equals("Service.java");
+            boolean candidate = response != '-' && file.filename().equals(pair.path());
             return new LlmCallResult(candidate ? """
-                {"schemaVersion":"review-schema-v2","riskLevel":"HIGH","findings":[{"severity":"HIGH",
-                "filePath":"Service.java","lineNumber":1,"relatedFiles":[],"confidence":"HIGH",
+                {"schemaVersion":"review-schema-v2","riskLevel":"%s","findings":[{"severity":"%s",
+                "filePath":"%s","lineNumber":1,"relatedFiles":[],"confidence":"HIGH",
                 "message":"Missing precondition before service operation","recommendation":"Validate inputs before use",
                 "evidence":"%s","issueType":"PRECONDITION","impact":"Unprotected operation fails",
                 "preconditions":"Caller invokes service","reviewDimension":"CORRECTNESS"}]}
-                """.formatted(file.context().content()) : """
+                """.formatted(pair.severity(), pair.severity(), pair.path(), file.context().content()) : """
                 {"schemaVersion":"review-schema-v2","riskLevel":"INFO","findings":[]}
                 """, 100, 20, 120);
         }
